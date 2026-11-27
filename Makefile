@@ -48,7 +48,7 @@ LDFLAGS := -T linker.ld -nostdlib -static --gc-sections --no-pie -z max-page-siz
 USER_CFLAGS := -O2 -std=c11 -ffreestanding -fno-builtin -nostdlib -fno-stack-protector -fno-pic -Wall
 USER_x86_64  := --target=x86_64-unknown-none -mno-mmx -mno-sse -mno-sse2 -mno-80387
 USER_aarch64 := --target=aarch64-unknown-none -mgeneral-regs-only
-UPROGS  := hola mudo intruso bench fpu privilegiado
+UPROGS  := hola mudo intruso bench fpu privilegiado eco cliente
 
 ARCHS   := x86_64 aarch64
 KSRC    := $(wildcard kernel/*.c)

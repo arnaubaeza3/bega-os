@@ -61,10 +61,11 @@ kernel/          código común a todas las CPU (lo importante)
   sched.c        planificador multinúcleo: colas por núcleo, robo de trabajo, sin tick
   smp.c          arranque de los demás núcleos
   proc.c         procesos, cargador ELF, objetos y llamadas al sistema
+  ipc.c          canales, mensajes con permisos y memoria compartida (VMO)
   userbins.S     programas de usuario incluidos en la imagen
 user/            PROGRAMAS DE USUARIO (se compilan aparte, como ELF)
   bega.h         la "libc" de Bega: llamadas al sistema propias
-  hola.c, mudo.c, intruso.c, bench.c, fpu.c, privilegiado.c
+  hola.c, mudo.c, intruso.c, bench.c, fpu.c, privilegiado.c, eco.c, cliente.c
   acpi.c         lector de tablas ACPI (describen el hardware)
 arch/x86_64/     lo específico de Intel/AMD
   entry.S        entrada (_start) y cambio de contexto
@@ -274,9 +275,31 @@ Hasta aquí todo corría **dentro** del kernel. Ahora hay **programas**: código
 
 **Pendiente / ideas:** PCID en x86 (el equivalente de los ASID), guardar los registros de FPU entre procesos (con la técnica *lazy*), y un disco, para que los programas no tengan que viajar dentro del kernel.
 
+### Etapa 7 — Comunicación entre programas (IPC) ✅
+**Canales:** un objeto con dos extremos; lo que se envía por uno se recibe por el otro. Cada extremo es un objeto con sus permisos (leer, escribir, transferir).
+
+**Los permisos viajan en los mensajes.** Un mensaje puede llevar handles, que se **mueven**: desaparecen de la tabla del que envía y aparecen en la del que recibe. Es la **única** forma de dar acceso a algo en Bega, y por eso la seguridad es fácil de auditar. Para poder enviarse, un handle necesita el permiso `R_XFER`. En las pruebas, el propio sistema bloqueó un envío al que yo había olvidado dar ese permiso.
+
+**Memoria compartida (VMO):** bloques de páginas que varios procesos pueden mapear a la vez. La interfaz gráfica los usará para que las apps y el compositor compartan imágenes **sin copiar ni un píxel**. La creación cuenta contra la cuota de memoria del proceso, y cada mapeo mantiene viva su propia referencia al VMO (así se evita un *use-after-free* si el programa cierra el handle con el VMO aún mapeado).
+
+**Técnicas de rendimiento:**
+- **Traspaso directo** (estilo L4/seL4). Si el servidor ya espera cuando el cliente llama, la CPU salta del uno al otro **sin pasar por las colas del planificador**. Medido: los 20.000 `call` del benchmark se resolvieron con traspaso directo.
+- **Tablas de excepciones** para copiar memoria de usuario. Antes se validaba cada puntero recorriendo las tablas de páginas con un cerrojo global. Ahora se copia directamente; si la dirección es mala, el fallo de página lo captura y la syscall devuelve `E_FAULT`. Es lo mismo que hace Linux: sin recorrer tablas y sin cerrojos.
+
+**Bloquear y despertar entre núcleos sin carreras:** una tarea que se está bloqueando en un núcleo puede ser despertada a la vez desde otro. Si el segundo la encolara mientras el primero aún guarda sus registros, un tercer núcleo podría ejecutarla con la pila a medias. Para evitarlo, cada tarea lleva la marca `on_cpu`. Mientras está activa, el despertar se **difiere** y lo completa el propio núcleo al terminar el cambio.
+
+**Lo que se ve al arrancar:** `eco` (sin permiso de pantalla) y `cliente` unidos por un canal.
+1. El cliente llama y el servidor responde en mayúsculas.
+2. Benchmark de 20.000 llamadas de ida y vuelta.
+3. El cliente pasa a `eco` una copia de su permiso de consola **dentro de un mensaje**, y `eco` empieza a escribir.
+4. El cliente comparte un VMO y `eco` lee su contenido sin ninguna copia.
+5. Al terminar el cliente, `eco` recibe `E_CLOSED` y acaba limpio.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
-| 7 | **Mensajes (IPC)** y drivers fuera del kernel | paso de mensajes rápido, teclado como programa |
+| 7 | ~~Mensajes (IPC)~~ ✅ | |
+| 8 | Teclado y ratón | PS/2 y virtio-input |
+| 9 | **Interfaz gráfica propia** | compositor, pantalla de inicio, login, escritorio, apps, asistente |
 | 8 | **Shell de Bega** | comandos propios, nada de POSIX |
 | 9 | Almacenamiento | objetos persistentes en disco |
