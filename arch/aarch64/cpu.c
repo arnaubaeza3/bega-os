@@ -39,6 +39,12 @@ void arm_exception(struct frame *f) {
         arch_irq_enable();                        // fallo de un PROGRAMA: muere solo él
         proc_kill(ec_name(ec), (ec == 0x24 || ec == 0x20) ? f->far : f->elr);
     }
+    extern char copy_user_start[], copy_user_end[], copy_user_fixup[];
+    if (!from_user && kind == 0 && (ec == 0x25 || ec == 0x24) &&
+        f->elr >= (u64)copy_user_start && f->elr < (u64)copy_user_end) {
+        f->elr = (u64)copy_user_fixup;    // puntero malo de un programa: error, no pánico
+        return;
+    }
     if (kind == 0 && ec == 0x3C) {
         kprintf("[ OK ] Excepcion %s capturada en %p, continuando\n", ec_name(ec), f->elr);
         f->elr += 4;

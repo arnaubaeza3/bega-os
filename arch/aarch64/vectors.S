@@ -142,3 +142,21 @@ arch_enter_user:
     mov     x29, #0
     mov     x30, #0
     eret
+
+// ---------------- Copias con memoria de usuario ----------------
+// u64 copy_user(dst, src, n): 0 = bien, 1 = dirección de usuario no válida.
+// Un fallo dentro de [copy_user_start, copy_user_end) salta a copy_user_fixup.
+.global copy_user, copy_user_start, copy_user_end, copy_user_fixup
+copy_user:
+    cbz     x2, 2f
+copy_user_start:
+1:  ldrb    w3, [x1], #1
+    strb    w3, [x0], #1
+    subs    x2, x2, #1
+    b.ne    1b
+copy_user_end:
+2:  mov     x0, #0
+    ret
+copy_user_fixup:
+    mov     x0, #1
+    ret

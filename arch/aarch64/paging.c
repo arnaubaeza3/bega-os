@@ -12,6 +12,7 @@
 #define NG      (1ull << 11)    // no global: ligada al ASID de un proceso
 #define PXN     (1ull << 53)    // el kernel no puede ejecutarla
 #define UXN     (1ull << 54)    // el usuario no puede ejecutarla
+#define SW_SHARED (1ull << 55)  // bit libre para el SO: página compartida (no se libera)
 #define ADDR    0x0000FFFFFFFFF000ull
 
 static u64 attr_normal, attr_device, kernel_root;
@@ -48,6 +49,7 @@ u64 arch_pte_leaf(u64 pa, u32 f) {
     u64 e = (pa & ADDR) | VALID | PAGE | AF | SH_IN;
     e |= (f & VMM_DEVICE) ? attr_device : attr_normal;
     if (!(f & VMM_WRITE)) e |= AP_RO;
+    if (f & VMM_SHARED) e |= SW_SHARED;
     if (f & VMM_USER) {
         e |= AP_EL0 | NG | PXN;                 // el kernel NUNCA ejecuta código de usuario
         if (!(f & VMM_EXEC)) e |= UXN;
@@ -61,6 +63,7 @@ u64 arch_pte_leaf(u64 pa, u32 f) {
 bool arch_pte_valid(u64 e) { return e & VALID; }
 bool arch_pte_is_block(u64 e, int lvl) { return lvl > 0 && (e & 3) == 1; }
 u64  arch_pte_addr(u64 e) { return e & ADDR; }
+bool arch_pte_is_shared(u64 e) { return e & SW_SHARED; }
 
 // Activar la traducción de la mitad baja (TTBR0) con páginas de 4 KiB,
 // 48 bits y ASIDs de 16 bits (si la CPU los tiene). Lo hace cada núcleo.
