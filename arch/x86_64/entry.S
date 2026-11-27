@@ -83,6 +83,24 @@ syscall_entry:
     swapgs
     sysretq
 
+// ---------------- Copias con memoria de usuario ----------------
+// u64 copy_user(dst, src, n): 0 = bien, 1 = la dirección de usuario no era válida.
+// Si la copia provoca un fallo de página, el manejador ve que el fallo
+// ocurrió DENTRO de [copy_user_start, copy_user_end) y, en vez de un
+// pánico, continúa en copy_user_fixup, que devuelve error. (Técnica de
+// Linux: "exception table". Más rápido que comprobar página a página.)
+.global copy_user, copy_user_start, copy_user_end, copy_user_fixup
+copy_user:
+    mov     %rdx, %rcx
+copy_user_start:
+    rep movsb
+copy_user_end:
+    xor     %eax, %eax
+    ret
+copy_user_fixup:
+    mov     $1, %eax
+    ret
+
 // void arch_enter_user(entry, user_sp, kstack_top): primera entrada
 .global arch_enter_user
 arch_enter_user:

@@ -294,6 +294,12 @@ void x86_interrupt(struct frame *f) {
     }
     if (f->vector >= 32) return;
     u64 cr2; __asm__ volatile("mov %%cr2, %0" : "=r"(cr2));
+    extern char copy_user_start[], copy_user_end[], copy_user_fixup[];
+    if (f->vector == 14 && !(f->cs & 3) &&
+        f->rip >= (u64)copy_user_start && f->rip < (u64)copy_user_end) {
+        f->rip = (u64)copy_user_fixup;    // puntero malo de un programa: error, no pánico
+        return;
+    }
     if (f->cs & 3) {                  // ¡el fallo es de un PROGRAMA, no del kernel!
         arch_irq_enable();            // muere solo él; el sistema sigue
         proc_kill(exc_names[f->vector], f->vector == 14 ? cr2 : f->rip);

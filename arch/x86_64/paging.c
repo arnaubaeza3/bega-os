@@ -8,6 +8,7 @@
 #define PS   (1ull << 7)    // página grande
 #define G    (1ull << 8)    // GLOBAL: sobrevive a los cambios de proceso en el TLB
 #define NX   (1ull << 63)   // no ejecutable
+#define SW_SHARED (1ull << 9)   // bit libre para el SO: página compartida (no se libera)
 #define ADDR 0x000FFFFFFFFFF000ull
 
 static bool nx_ok;
@@ -39,6 +40,7 @@ u64 arch_pte_leaf(u64 pa, u32 f) {
     else e |= G;                    // páginas del kernel: globales
     if (f & VMM_WRITE)  e |= RW;
     if (f & VMM_DEVICE) e |= PCD;
+    if (f & VMM_SHARED) e |= SW_SHARED;
     if (!(f & VMM_EXEC) && nx_ok) e |= NX;   // W^X
     return e;
 }
@@ -46,6 +48,7 @@ u64 arch_pte_leaf(u64 pa, u32 f) {
 bool arch_pte_valid(u64 e) { return e & P; }
 bool arch_pte_is_block(u64 e, int lvl) { return (lvl == 1 || lvl == 2) && (e & PS); }
 u64  arch_pte_addr(u64 e) { return e & ADDR; }
+bool arch_pte_is_shared(u64 e) { return e & SW_SHARED; }
 
 // Cambiar de proceso = cargar CR3. Esto vacía del TLB las traducciones
 // NO globales (las del programa anterior) pero conserva las del kernel,
