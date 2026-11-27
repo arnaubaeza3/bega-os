@@ -9,23 +9,27 @@ typedef unsigned long u64;
 typedef long i64;
 
 enum { SYS_EXIT = 0, SYS_WRITE, SYS_SLEEP, SYS_YIELD, SYS_TIME,
-       SYS_MEM_ALLOC, SYS_HANDLE_DUP, SYS_HANDLE_CLOSE };
+       SYS_MEM_ALLOC, SYS_HANDLE_DUP, SYS_HANDLE_CLOSE,
+       SYS_CHANNEL_CREATE, SYS_SEND, SYS_RECV, SYS_CALL, SYS_VMO_CREATE, SYS_VMO_MAP };
 #define E_BADHANDLE (-1)
 #define E_DENIED    (-2)
 #define E_QUOTA     (-3)
 #define E_FAULT     (-4)
+#define E_CLOSED    (-6)
 #define R_READ  1
 #define R_WRITE 2
 #define R_DUP   4
 #define R_ALLOC 8
+#define R_XFER  16
+#define R_MAP   32
 
 // Convención de arranque: qué handles da el kernel y en qué posición
 #define H_CONSOLE 0
 #define H_MEMORY  1
 
-static inline i64 sc(i64 n, i64 a0, i64 a1, i64 a2) {
+static inline i64 sc4(i64 n, i64 a0, i64 a1, i64 a2, i64 a3) {
 #if defined(__x86_64__)
-    register i64 r10 __asm__("r10") = 0;
+    register i64 r10 __asm__("r10") = a3;
     __asm__ volatile("syscall" : "+a"(n), "+D"(a0), "+S"(a1), "+d"(a2), "+r"(r10)
                      :: "rcx", "r11", "r8", "r9", "memory");
     return n;
@@ -34,10 +38,12 @@ static inline i64 sc(i64 n, i64 a0, i64 a1, i64 a2) {
     register i64 x0 __asm__("x0") = a0;
     register i64 x1 __asm__("x1") = a1;
     register i64 x2 __asm__("x2") = a2;
-    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2) : "memory");
+    register i64 x3 __asm__("x3") = a3;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3) : "memory");
     return x0;
 #endif
 }
+static inline i64 sc(i64 n, i64 a0, i64 a1, i64 a2) { return sc4(n, a0, a1, a2, 0); }
 
 static inline __attribute__((noreturn)) void bega_exit(i64 code) { sc(SYS_EXIT, code, 0, 0); for (;;) {} }
 static inline i64 bega_write(i64 h, const char *s, u64 n) { return sc(SYS_WRITE, h, (i64)s, (i64)n); }
@@ -45,6 +51,20 @@ static inline void bega_sleep(u64 ms) { sc(SYS_SLEEP, (i64)ms, 0, 0); }
 static inline u64 bega_time(void) { return (u64)sc(SYS_TIME, 0, 0, 0); }
 static inline i64 bega_mem_alloc(i64 h, u64 size) { return sc(SYS_MEM_ALLOC, h, (i64)size, 0); }
 static inline i64 bega_handle_dup(i64 h, u64 rights) { return sc(SYS_HANDLE_DUP, h, (i64)rights, 0); }
+
+// --- comunicación ---
+// Enviar: "xfer" = handles a TRANSFERIR (se mueven al otro proceso)
+#define XFER1(h)     ((u64)(h) + 1)
+#define XFER2(a, b)  (((u64)(a) + 1) | (((u64)(b) + 1) << 8))
+static inline i64 bega_send(i64 ch, const void *buf, u64 len, u64 xfer) { return sc4(SYS_SEND, ch, (i64)buf, (i64)len, (i64)xfer); }
+// Recibir: devuelve longitud | (handle recibido + 1) << 16
+static inline i64 bega_recv(i64 ch, void *buf, u64 max) { return sc(SYS_RECV, ch, (i64)buf, (i64)max); }
+static inline i64 recv_len(i64 r) { return r & 0xFFFF; }
+static inline i64 recv_handle(i64 r) { return ((r >> 16) & 0xFF) - 1; }   // -1 = ninguno
+// Llamada: envía buf y espera respuesta en el mismo buf (256 bytes)
+static inline i64 bega_call(i64 ch, void *buf, u64 len) { return sc(SYS_CALL, ch, (i64)buf, (i64)len); }
+static inline i64 bega_vmo_create(i64 hmem, u64 size) { return sc(SYS_VMO_CREATE, hmem, (i64)size, 0); }
+static inline void *bega_vmo_map(i64 h, int writable) { return (void *)sc(SYS_VMO_MAP, h, writable, 0); }
 
 // --- utilidades ---
 static inline u64 slen(const char *s) { u64 n = 0; while (s[n]) n++; return n; }
@@ -62,6 +82,7 @@ static inline const char *err_name(i64 e) {
     case E_DENIED:    return "E_DENIED (permiso denegado)";
     case E_QUOTA:     return "E_QUOTA (cuota superada)";
     case E_FAULT:     return "E_FAULT (puntero invalido)";
+    case E_CLOSED:    return "E_CLOSED (el otro extremo ya no existe)";
     default:          return "OK";
     }
 }

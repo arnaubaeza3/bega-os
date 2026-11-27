@@ -18,7 +18,9 @@ int main(void) {
     check("pedir otros 64 KiB (supera la cuota)", bega_mem_alloc(H_MEMORY, 65536));
     // 5) Pedir al kernel que imprima SU PROPIA memoria (robar secretos)
     check("leer memoria del kernel via syscall", bega_write(H_CONSOLE, (const char *)0xffffffff80000000ul, 16));
-    // 6) Leer la memoria del kernel directamente
+    // 6) Pasar un puntero a memoria que no existe (el kernel no debe caerse)
+    check("pasar un puntero a memoria inexistente", bega_write(H_CONSOLE, (const char *)0x1000, 16));
+    // 7) Leer la memoria del kernel directamente
     print("  [intruso] y ahora leo la memoria del kernel directamente...\n");
     volatile u64 *kernel = (volatile u64 *)0xffffffff80000000ul;
     return (int)*kernel;
