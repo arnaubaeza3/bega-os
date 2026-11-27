@@ -1,0 +1,282 @@
+# Bega OS
+
+**Creado por Arnau.**
+
+Sistema operativo propio, escrito desde cero en C. Una sola imagen (`bega.iso`) arranca en:
+
+| Plataforma | Cómo arranca |
+|---|---|
+| PC x86_64 antiguo (BIOS) | Limine BIOS |
+| PC x86_64 moderno (UEFI) | `EFI/BOOT/BOOTX64.EFI` |
+| Máquina ARM64 con UEFI (servidores, placas, VMs) | `EFI/BOOT/BOOTAA64.EFI` |
+| Cualquier VM: VirtualBox, VMware, QEMU, UTM, Parallels | según su CPU |
+
+No arranca nativo en Macs con Apple Silicon: Apple no documenta su hardware.
+
+---
+
+## Qué es Bega (y qué no es)
+
+Bega **no es Linux ni Windows**, ni una copia de ninguno. No lleva código de ellos y tiene un diseño propio:
+
+| | Linux / Unix | Windows | **Bega** |
+|---|---|---|---|
+| Idea central | "Todo es un fichero" | Registro + handles | **Todo es un objeto con permisos** |
+| API | POSIX (`fork`, `open`...) | Win32 | **Llamadas propias, pocas y claras** |
+| Drivers | Dentro del kernel | Dentro del kernel | **Fuera, como programas (micronúcleo)** |
+| Seguridad | Usuarios y permisos rwx | ACLs | **Capabilities: si no te dieron el permiso, el objeto no existe para ti** |
+
+Las ideas vienen de sistemas de investigación (seL4, Fuchsia, la familia L4), combinadas a nuestra manera.
+
+## Probarlo ya
+
+**En tu Mac, la forma fácil:** abre UTM → *Crear nueva VM* → *Virtualizar* → *Otro* → elige `bega.iso` como imagen de arranque → arrancar. Como tu Mac es ARM64, arrancará la versión ARM a velocidad nativa.
+
+**En un PC real:** graba `bega.iso` en un USB con [balenaEtcher](https://etcher.balena.io), arranca desde el USB y desactiva *Secure Boot* en la BIOS.
+
+**Compilar tú mismo (macOS):**
+```sh
+brew install llvm lld xorriso qemu
+make            # genera build/bega.iso
+make run-mac    # ARM64 acelerado por hardware en tu M4 (4 núcleos)
+make run-x86    # emula un PC (más lento, pero funciona)
+make TEST=1     # pruebas de seguridad: 1 doble free, 2 pila, 3 buffer, 4 puntero basura
+```
+
+---
+
+## Cómo está organizado
+
+```
+kernel/          código común a todas las CPU (lo importante)
+  kmain.c        punto de entrada: pide cosas al bootloader y arranca
+  console.c      pinta texto en la pantalla píxel a píxel
+  lib.c          kprintf, memcpy... (en un kernel no hay libc)
+  font.c         fuente 8x16 generada por tools/psf2c.py
+  limine.h       protocolo de arranque Limine
+  panic.c        pánico, backtrace y canario de pila
+  pmm.c          memoria física: qué páginas de RAM están libres
+  vmm.c          memoria virtual: tablas de páginas (común a x86 y ARM)
+  heap.c         kmalloc/kfree: memoria dinámica del kernel
+  sched.c        planificador multinúcleo: colas por núcleo, robo de trabajo, sin tick
+  smp.c          arranque de los demás núcleos
+  proc.c         procesos, cargador ELF, objetos y llamadas al sistema
+  userbins.S     programas de usuario incluidos en la imagen
+user/            PROGRAMAS DE USUARIO (se compilan aparte, como ELF)
+  bega.h         la "libc" de Bega: llamadas al sistema propias
+  hola.c, mudo.c, intruso.c, bench.c, fpu.c, privilegiado.c
+  acpi.c         lector de tablas ACPI (describen el hardware)
+arch/x86_64/     lo específico de Intel/AMD
+  entry.S        entrada (_start) y cambio de contexto
+  cpu.c          GDT, IDT, APIC local, calibración, puerto serie
+  paging.c       formato de las entradas de página x86
+  isr.S          entradas de interrupción en ensamblador
+arch/aarch64/    lo específico de ARM64
+  entry.S        entrada (_start) y cambio de contexto
+  gic.c          GICv2/v3 (vía ACPI) y Generic Timer
+  cpu.c          vectores, lectura de ESR
+  paging.c       formato de las entradas de página ARM (MAIR, AF...)
+  vectors.S      tabla de vectores de excepción
+linker.ld        dónde se coloca cada parte del kernel en memoria
+limine.conf      menú de arranque
+vendor/limine/   binarios del bootloader Limine (licencia BSD)
+```
+
+**Por qué es universal:** el kernel solo habla con la CPU a través de las funciones `arch_*` de `bega.h`. Portar Bega a otra arquitectura, por ejemplo RISC-V, consiste en escribir esas funciones en `arch/riscv64/`. Limine ya trae el arranque para RISC-V.
+
+---
+
+## Diario de aprendizaje
+
+### Etapa 1 — Arranque ✅
+**Qué pasa al encender:**
+1. El firmware (BIOS o UEFI) busca algo arrancable y carga **Limine**.
+2. Limine lee `limine.conf`, sustituye `${ARCH}` por la CPU real (`x86-64` o `aarch64`) y carga el kernel adecuado.
+3. Limine activa el modo de 64 bits y la paginación, y coloca Bega en la **mitad alta** de la memoria (`0xffffffff80000000`). Así la mitad baja quedará libre para los programas.
+4. Antes de saltar a `kmain`, rellena las **peticiones** que dejamos en la sección `.limine_requests`: pantalla, mapa de memoria e información del bootloader.
+5. Bega pinta en el **framebuffer**, una zona de RAM donde cada píxel es un número `0xRRGGBB`.
+
+**Optimizaciones ya aplicadas:**
+- `-O2 -flto`: el compilador optimiza el kernel entero de una vez, no fichero a fichero.
+- `--gc-sections`: el enlazador elimina las funciones que nadie usa. Resultado: el kernel ocupa unos 14 KB.
+- **Sin FPU/SIMD dentro del kernel** (`-mno-sse`, `-mgeneral-regs-only`): en cada cambio de tarea hay menos registros que guardar, así que los cambios de contexto serán más rápidos.
+- `memcpy` copia de 8 en 8 bytes cuando puede, y el dibujado de letras está desenrollado (8 píxeles sin bucle).
+- La CPU, en reposo, ejecuta `hlt`/`wfi`: consumo casi cero en vez de un bucle infinito.
+
+### Etapa 2 — Excepciones e interrupciones ✅
+**La idea:** la CPU puede dejar lo que está haciendo y saltar a otro código por dos motivos:
+- **Excepción:** el propio programa provoca algo raro (dividir por cero, leer memoria que no existe, una instrucción inválida).
+- **Interrupción:** el hardware avisa (el reloj ha hecho tic, se ha pulsado una tecla...).
+
+En los dos casos la CPU consulta una **tabla** que le dice adónde saltar. Si no hay tabla, la CPU se reinicia en bucle (en x86 se llama *triple fault*).
+
+**En x86_64:**
+- **GDT:** tabla de segmentos. En 64 bits casi no se usan, pero es obligatoria.
+- **IDT:** 256 entradas, una por tipo de interrupción, con la dirección del código que la atiende.
+- **`isr.S`:** guarda los 15 registros, llama a C y los restaura con `iretq`. El código interrumpido no se entera.
+- **PIC:** se remapea a los vectores 32-47. Por defecto usa los mismos números que las excepciones y no se distinguiría un tic del reloj de un error grave.
+- **PIT:** el reloj a 100 Hz. Cada tic suma 1 y una vez por segundo se actualiza el *uptime* de arriba a la derecha.
+
+**En ARM64:** no hay IDT; hay una tabla de **código** de 16 entradas (4 tipos × 4 orígenes), y `VBAR_EL1` apunta a ella. El motivo de la excepción viene en el registro `ESR_EL1`.
+
+**Dos fallos reales que salieron por el camino (y su lección):**
+1. **x86: la GDT no puede ser de solo lectura.** Al cargar un segmento, la CPU **escribe** en su descriptor el bit *accessed*. La declaré `const`, acabó en memoria de solo lectura y el kernel moría antes de imprimir nada. Lo vi con `qemu -d int` (fallo de página en una dirección de `.rodata`).
+2. **ARM: las excepciones usan otra pila.** ARM tiene dos punteros de pila en el kernel (SP_EL0 y SP_EL1). Limine nos deja corriendo sobre SP_EL0, pero las excepciones **siempre** usan SP_EL1, que apuntaba a cualquier sitio. Resultado: excepción dentro de la excepción. Lo bonito es que la propia pantalla de pánico de Bega fue la que mostró el fallo. Solución: una pila de 16 KB solo para excepciones.
+
+**Optimizaciones:**
+- `sti; hlt` / `wfi` al estar ocioso: el núcleo duerme hasta el siguiente tic, en vez de estar al 100%.
+- El manejador del reloj es mínimo: suma 1 y solo pinta una vez por segundo. Lo que se hace dentro de una interrupción tiene que ser cortísimo.
+- La GDT lleva ya el bit *accessed* puesto: la CPU se ahorra esa escritura.
+
+**Pendiente:** el reloj en ARM. Avisa a través del **GIC** (controlador de interrupciones), y para hablar con él hay que mapearlo en memoria. Eso es la etapa 3.
+
+### Etapa 3 — Memoria ✅
+La memoria tiene tres capas, cada una construida sobre la anterior:
+
+**1. Memoria física (`pmm.c`).** La RAM se divide en páginas de 4 KiB, y un **bitmap** guarda 1 bit por página (1 = ocupada). Con 16 GiB de RAM el bitmap ocupa solo 512 KiB.
+- *Técnica:* se busca de 64 en 64. Si una palabra de 64 bits no está llena, `__builtin_ctzll` encuentra el hueco en **una sola instrucción** de CPU.
+- *Técnica:* "next fit": se empieza a buscar donde acabó la última vez.
+- *Técnica:* al arrancar, las zonas libres se marcan de 64 en 64 páginas. Medido: **5 veces más rápido** que hacerlo página a página.
+
+**2. Memoria virtual (`vmm.c`).** Cada programa (y el kernel) ve direcciones *virtuales*, y la CPU las traduce a físicas bajando por **4 tablas** de 512 entradas: 9 bits de índice por nivel y 12 de desplazamiento.
+- *Lo bonito:* x86_64 y ARM64 usan **exactamente el mismo esquema**; solo cambia cómo se escribe cada entrada. Por eso el recorrido es un único fichero común y la parte de cada CPU (`arch/*/paging.c`) son 50 líneas.
+- *Técnica:* el **TLB** es la caché de traducciones de la CPU. Al cambiar una entrada hay que invalidarla (`invlpg` en x86, `tlbi` en ARM) o la CPU seguiría usando la traducción vieja.
+- *Técnica:* las páginas del kernel son **globales**: cuando haya varios procesos, cambiar de uno a otro no vaciará esas traducciones.
+- *Seguridad, W^X:* una página o se puede escribir o se puede ejecutar, nunca las dos cosas a la vez (bits NX / PXN). Esto frena muchos ataques de inyección de código.
+- *Diferencia de ARM:* el tipo de memoria (con caché o sin caché) no va en la entrada; va un índice a la tabla `MAIR_EL1`. Además hay que poner el *Access Flag*, o la CPU da fallo al primer acceso.
+
+**3. Heap del kernel (`heap.c`): `kmalloc` / `kfree`.** Es un asignador *slab* con 8 tamaños fijos (16 a 2048 bytes). Cada tamaño tiene sus páginas, partidas en trozos iguales, y una lista de libres. Pedir o liberar memoria consiste en sacar o meter el primero de la lista: **O(1)**, sin buscar.
+- *Técnica:* sin cabecera por objeto. El tamaño se guarda una vez al principio de la página, y la página se encuentra con `ptr & ~0xFFF`.
+- *Técnica:* LIFO. Lo último que se libera es lo primero que se reutiliza, porque sigue en la caché de la CPU.
+
+**Pruebas al arrancar:** se mapea una página a mano, se escribe por la dirección virtual y se lee por la física. Después, 10.000 `kmalloc` + `kfree` medidos. En ARM sale ~9 ticks por `kmalloc` (unos 150 ns). En PC, las cifras en ciclos dentro de QEMU emulado salen infladas: en hardware real son mucho menores.
+
+**Pendiente (a propósito):** de momento el slab no devuelve las páginas vacías a la RAM. Se hará cuando haya procesos que lo justifiquen.
+
+### Etapa 4 — Multitarea ✅
+**Qué es una tarea:** un trozo de código con **su propia pila**. Para "congelar" una tarea basta con guardar dónde estaba su pila; para reanudarla, se vuelve a ella. Eso es todo el cambio de contexto.
+
+**Cambio de contexto (`entry.S`):** `arch_switch` guarda solo los registros que la ABI obliga a conservar (6 en x86, 12 en ARM), cambia el puntero de pila y hace `ret`. El resto de registros ya los guardó el compilador, porque `arch_switch` es una llamada a función normal. Cuantos menos registros, más rápido.
+
+**Planificador O(1) (`sched.c`):**
+- 32 prioridades, cada una con su cola, y un **mapa de 32 bits** que dice qué colas tienen tareas.
+- La siguiente tarea es `__builtin_ctz(mapa)`: una instrucción, haya 3 tareas o 3.000.
+- Dentro de la misma prioridad, turnos de 10 ms. Si despierta una tarea más importante, se le da la CPU **en el acto** (expropiación).
+
+**Sin tick (tickless):** la técnica estrella de esta etapa. Un SO clásico interrumpe la CPU 100 o 1000 veces por segundo para ver si toca cambiar de tarea, aunque no haya nada que hacer. Bega calcula **cuándo** hace falta la próxima interrupción (fin de un turno, o la tarea dormida que antes despierta) y programa el reloj solo para ese momento. **Medido: con el sistema en reposo, 1 interrupción por segundo** (la del monitor de arriba a la derecha). Para una CPU, menos interrupciones significa más tiempo dormida y más batería.
+
+**Relojes de cada CPU:**
+- **x86:** el **APIC local**, el temporizador propio de cada núcleo (listo para multinúcleo). Su frecuencia varía según la máquina, así que al arrancar se **calibra** durante 10 ms contra el PIT, que sí tiene frecuencia fija. A la vez se calibra el TSC (contador de ciclos), que hace de reloj en nanosegundos.
+- **ARM:** el **Generic Timer**, que ya funciona "a una vez" de serie, y el **GIC** (controlador de interrupciones), en sus versiones 2 y 3. La dirección del GIC no es fija: se lee de la tabla **ACPI MADT**, así que funciona en cualquier máquina ARM con UEFI.
+- *Técnica:* pasar de ticks a nanosegundos con multiplicación de 128 bits y desplazamiento, **sin dividir**. La división es de las operaciones más lentas de la CPU.
+
+**Cambios de diseño por el camino:**
+- **Pila propia desde el primer instante (`_start`).** Antes Bega usaba la que dejaba Limine. En ARM, además, ahora el kernel trabaja siempre en `SP_EL1`, y así cada tarea atiende sus interrupciones en su propia pila.
+- **El "recibido" (EOI) se envía antes de cambiar de tarea.** Si no, el controlador bloquearía las siguientes interrupciones mientras corre la otra tarea.
+
+**Qué se ve al arrancar:**
+1. Benchmark: 40.000 cambios de contexto medidos.
+2. Dos tareas de cálculo que nunca ceden la CPU avanzan **a la vez**: eso es la multitarea preventiva.
+3. Monitor: una tarea que duerme 1 s, pinta el estado y vuelve a dormir sin gastar CPU.
+
+> **Sobre las cifras:** dentro de QEMU *emulado* (sin aceleración) cada instrucción se traduce por software y los tiempos salen inflados 10-50 veces. Para cifras reales, `make run-mac` en tu Mac (con aceleración por hardware) o arrancar desde un USB en un PC.
+
+### Etapa 5 — Multinúcleo + auditoría completa ✅
+
+#### Multinúcleo
+- **Arranque de los núcleos:** Limine deja los núcleos secundarios aparcados. Bega les da una pila (con guarda) y les escribe la dirección donde empezar. Cada núcleo carga sus tablas, sus protecciones y su reloj, y se pone a trabajar.
+- **Datos por núcleo** (`struct cpu`): cada núcleo llega a los suyos en **una instrucción** (registro `GS` en x86, `TPIDR_EL1` en ARM). La estructura va alineada a 64 bytes (una línea de caché) para que dos núcleos no se estorben (*false sharing*).
+- **Spinlocks de ticket:** como la máquina de números de la carnicería. Son justos: ningún núcleo espera para siempre.
+- **Una cola de tareas por núcleo.** Los núcleos casi nunca compiten por un cerrojo, así que el sistema escala.
+- **Robo de trabajo:** un núcleo sin nada que hacer le quita una tarea al más cargado antes de dormirse.
+- **IPIs** (interrupciones entre núcleos): para despertar a un núcleo dormido cuando le llega trabajo, y para pararlos todos en un pánico.
+- **TLB shootdown (x86):** al quitar un mapeo, hay que pedir a los demás núcleos que borren su copia de la traducción. En ARM no hace falta, porque `tlbi ...is` lo hace por hardware en todos.
+- **Una condición de carrera evitada por diseño:** la tarea que deja la CPU no se vuelve a encolar hasta que el cambio de contexto ha terminado. Si no, otro núcleo podría robarla y ejecutarla mientras aún se guardan sus registros.
+
+**Medido** (QEMU, máquina de pruebas con 2 núcleos físicos):
+| | 1 tarea | 1 tarea por núcleo | Rendimiento |
+|---|---|---|---|
+| x86, 2 núcleos | 124 ms | 122 ms | **2,0x** |
+| ARM, 2 núcleos | 103 ms | 107 ms | **1,9x** |
+
+Con 4 núcleos virtuales sobre 2 físicos el límite lo pone la máquina de pruebas, no Bega. En tu Mac (`make run-mac`) se ve el escalado real.
+
+#### Auditoría de rendimiento
+| Qué se revisó | Problema | Solución | Resultado |
+|---|---|---|---|
+| Reloj | Cada cambio de tarea escribía en el hardware del reloj (caro, y más en una VM) | **Reprogramación perezosa:** si ya va a saltar antes, no se toca | Cambio de contexto en ARM **unas 10 veces más rápido** (9 µs → 0,6-0,9 µs, emulado) |
+| `kmalloc` | Con varios núcleos haría falta un cerrojo global | **Listas libres por núcleo:** el camino normal no usa cerrojos | Sin contención entre núcleos |
+| Clase del slab | Bucle para buscar el tamaño | `clz` (1 instrucción) | O(1) real |
+| `memcpy`/`memset` | Bucle byte a byte | `rep movsb/stosb` (x86) y 16 bytes por vuelta (ARM) | Lo usa también el compilador por su cuenta |
+| Consola | El scroll **leía** la memoria de vídeo (10-100x más lenta que escribir) | Copia del texto en RAM: el scroll solo **escribe** | Scroll mucho más rápido en hardware real |
+| `kprintf` | Un cerrojo por carácter, y letras mezcladas entre núcleos | Un cerrojo por línea | Líneas limpias y menos sobrecarga |
+
+#### Auditoría de seguridad
+| Protección | Contra qué | Probado con |
+|---|---|---|
+| **Canario de pila aleatorio** (`-fstack-protector-strong`, semilla RDRAND/RNDR) | Desbordamientos de buffer que sobrescriben la dirección de retorno | `make TEST=3` → pánico "stack canary" ✅ |
+| **Pilas con página de guarda** | Desbordamiento de pila que machaca memoria vecina en silencio | `make TEST=2` → pánico claro en x86 y en ARM ✅ |
+| **Pila de emergencia** (IST en x86; comprobación del bit 14 de SP en los vectores de ARM) | Que un fallo de pila se convierta en un reinicio o en un bucle de fallos | Incluido en TEST=2 ✅ |
+| **Detección de doble liberación** | Una de las vulnerabilidades más explotadas en los kernels | `make TEST=1` ✅ |
+| **Validación de punteros en `kfree`** | Liberar un puntero que no es del heap o está desalineado | `make TEST=4` → se detiene (fallo de página) ✅ |
+| **W^X** (NX/PXN) + **WXN** en ARM | Inyectar y ejecutar código en memoria de datos | En ARM lo impone el propio hardware |
+| **SMEP, SMAP, UMIP** (x86) / **PAN** (ARM) | Que el kernel ejecute o lea memoria de programas por error (base de muchos exploits) | Se activan si la CPU los soporta (lo muestra al arrancar) |
+| **CR0.WP** | Que el kernel escriba en páginas de solo lectura | Activado |
+| **TSS sin permisos de puertos** | Acceso directo de programas al hardware | Preparado para la etapa 6 |
+| **Tamaños de `kmalloc` limitados** | Desbordamiento de enteros al calcular páginas | `> 1 GiB` se rechaza |
+| **Pánico multinúcleo** | Que los demás núcleos sigan funcionando con el sistema corrupto | IPI que los para todos |
+| **Backtrace en el pánico** | No saber dónde estaba el fallo | Frame pointers (coste < 1%) |
+
+#### Limitaciones conocidas (honestas)
+- Un puntero basura en `kfree` se detiene con un fallo de página genérico, no con un mensaje propio.
+- El slab no devuelve a la RAM las páginas vacías.
+- Todavía sin **KASLR** (dirección del kernel aleatoria en cada arranque).
+- En x86 se calibra el reloj contra el PIT (lo tienen prácticamente todos los PCs) y se usa xAPIC: más de 255 núcleos no está soportado.
+- En ARM aún no hay salida por el puerto serie (falta leer la tabla ACPI SPCR).
+
+### Etapa 6 — Modo usuario, objetos y permisos ✅
+Hasta aquí todo corría **dentro** del kernel. Ahora hay **programas**: código que corre en el nivel de privilegio más bajo de la CPU (ring 3 en x86, EL0 en ARM) y que solo puede pedir cosas al kernel.
+
+**Espacio de direcciones propio.** Cada proceso tiene sus tablas de páginas. Su mitad baja es suya y la mitad alta es la del kernel, marcada como "solo supervisor": el programa no puede ni leerla.
+- *x86:* las dos mitades cuelgan de la misma raíz (CR3). Por eso Bega crea al arrancar las 256 tablas del kernel: todos los procesos comparten esos punteros y un mapeo nuevo del kernel aparece en todos a la vez.
+- *ARM:* son dos registros separados (TTBR1 para el kernel, TTBR0 para el proceso), y cada proceso lleva un **ASID**, una etiqueta en el TLB. *Técnica:* cambiar de proceso **no vacía el TLB**.
+- *x86:* las páginas del kernel son **globales**, así que al cambiar de proceso (CR3) el kernel no pierde sus traducciones.
+
+**Llamadas al sistema propias** (nada de POSIX): `exit`, `write`, `sleep`, `yield`, `time`, `mem_alloc`, `handle_dup`, `handle_close`.
+- *x86:* instrucción `syscall`, la entrada rápida. No pasa por la IDT, a diferencia del antiguo `int 0x80`. Va con `swapgs` para recuperar los datos del núcleo.
+- *ARM:* instrucción `svc`.
+- *Seguridad:* al volver al programa se **ponen a cero** los registros que no devuelven nada. Si no, se filtrarían valores (direcciones incluidas) del kernel.
+
+**Objetos y permisos (capabilities): el modelo propio de Bega.**
+- Un programa solo tiene una **tabla de handles**. Cada handle apunta a un objeto (la consola, un bloque de memoria con cuota...) con unos **permisos** concretos.
+- No hay nombres globales (rutas, ids...) con los que pedir otra cosa: **lo que no está en tu tabla, no existe para ti**.
+- `handle_dup` crea una copia con **iguales o menos** permisos. Nunca más (*atenuación*).
+- Los objetos llevan **contador de referencias**: se liberan cuando nadie los tiene.
+
+**Nunca fiarse de un programa:**
+- Cada puntero que llega en una syscall se comprueba **página a página**: tiene que ser memoria de usuario y estar mapeada. Si no, `E_FAULT`.
+- Además, el kernel solo toca memoria de usuario con **SMAP/PAN** abiertos durante esa copia concreta.
+- El cargador ELF valida cada cabecera y segmento, y rechaza segmentos que sean escribibles y ejecutables a la vez.
+- La memoria que se da a un programa llega **a cero**: nunca contiene restos de otro.
+- La FPU está **prohibida a los programas** hasta que Bega guarde sus registros entre procesos. Si no, uno podría leer restos de los cálculos de otro.
+
+**Aislamiento:** si un programa hace algo ilegal, el kernel **lo mata solo a él** y el sistema sigue.
+
+**Lo que se ve al arrancar:**
+| Programa | Handles que recibe | Qué pasa |
+|---|---|---|
+| `hola` | consola | Escribe 3 veces y termina bien |
+| `mudo` | **ninguno** | Intenta escribir: `E_BADHANDLE`. Para él la pantalla no existe |
+| `intruso` | consola + 64 KiB de memoria | Copia sin permiso → `E_DENIED` · ampliar permisos → `E_DENIED` · handle inventado → `E_BADHANDLE` · pasarse de cuota → `E_QUOTA` · pedir al kernel que imprima su memoria → `E_FAULT` · leerla directamente → **eliminado** |
+| `fpu` | consola | Usa la FPU → **eliminado** |
+| `privilegiado` | consola | Intenta apagar las interrupciones → **eliminado** |
+| `bench` | consola | Mide una llamada al sistema: ~170-290 ns en x86 emulado |
+
+**Pendiente / ideas:** PCID en x86 (el equivalente de los ASID), guardar los registros de FPU entre procesos (con la técnica *lazy*), y un disco, para que los programas no tengan que viajar dentro del kernel.
+
+### Hoja de ruta
+| Etapa | Qué | Técnicas clave |
+|---|---|---|
+| 7 | **Mensajes (IPC)** y drivers fuera del kernel | paso de mensajes rápido, teclado como programa |
+| 8 | **Shell de Bega** | comandos propios, nada de POSIX |
+| 9 | Almacenamiento | objetos persistentes en disco |
