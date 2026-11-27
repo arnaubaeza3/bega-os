@@ -24,8 +24,20 @@ struct object *obj_new(u32 type) {
 
 // Contador de referencias: el objeto vive mientras alguien tenga un handle
 void obj_put(struct object *o) {
-    if (o && __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL) == 0 && o != &console_object)
-        kfree(o);
+    if (!o || o == &console_object) return;
+    if (__atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL) != 0) return;
+    switch (o->type) {                    // el último handle se ha cerrado
+    case OBJ_CHANNEL: channel_release(o); break;
+    case OBJ_VMO:     vmo_release(o); break;
+    default:          kfree(o); break;
+    }
+}
+
+// Meter un objeto en la tabla de handles del proceso (primer hueco libre)
+int handle_install(struct proc *p, struct object *o, u32 rights) {
+    for (int i = 0; i < MAX_HANDLES; i++)
+        if (!p->handles[i].obj) { p->handles[i] = (struct handle){ o, rights }; return i; }
+    return -1;
 }
 
 // ---------------- Cargador ELF ----------------
@@ -125,8 +137,9 @@ struct proc *proc_spawn(const char *name, const u8 *elf, u64 elf_len,
 
 void proc_destroy(struct proc *p) {
     for (int i = 0; i < MAX_HANDLES; i++) obj_put(p->handles[i].obj);
-    vmm_free_space(p->root);
+    vmm_free_space(p->root);                 // no libera las páginas compartidas
     arch_flush_asid(p->asid);
+    for (u32 i = 0; i < p->nmaps; i++) obj_put(p->maps[i]);   // ahora sí, soltar los VMOs
     kfree(p);
 }
 
@@ -140,16 +153,29 @@ void proc_kill(const char *why, u64 addr) {
 }
 
 // ---------------- Memoria de usuario: nunca fiarse de un puntero ----------------
-// Antes de leer un buffer de un programa se comprueba página a página que
-// es memoria de USUARIO y está mapeada. Si un programa pasa la dirección
-// del kernel (para intentar leer secretos) o basura, la syscall falla con
-// E_FAULT en vez de leer lo que no debe o de colgar el kernel.
-static bool user_range_ok(struct proc *p, u64 addr, u64 len, bool write) {
-    if (len == 0) return true;
-    if (addr >= USER_TOP || len > USER_TOP - addr) return false;
-    for (u64 va = addr & ~(PAGE_SIZE - 1); va < addr + len; va += PAGE_SIZE)
-        if (!vmm_translate_in(p->root, va, true, write)) return false;
-    return true;
+// Si un programa pasa la dirección del kernel (para intentar leer secretos)
+// o basura, la syscall falla con E_FAULT en vez de leer lo que no debe o
+// de colgar el kernel.
+u64 copy_user(void *dst, const void *src, u64 n);
+static inline bool user_range_valid(u64 a, u64 len) { return a < USER_TOP && len <= USER_TOP - a; }
+
+bool user_copy_in(struct proc *p, void *dst, u64 usrc, u64 len) {
+    (void)p;
+    if (!user_range_valid(usrc, len)) return false;
+    if (!len) return true;
+    arch_user_access(true);
+    u64 r = copy_user(dst, (const void *)usrc, len);
+    arch_user_access(false);
+    return r == 0;
+}
+bool user_copy_out(struct proc *p, u64 udst, const void *src, u64 len) {
+    (void)p;
+    if (!user_range_valid(udst, len)) return false;
+    if (!len) return true;
+    arch_user_access(true);
+    u64 r = copy_user((void *)udst, src, len);
+    arch_user_access(false);
+    return r == 0;
 }
 
 // ---------------- Llamadas al sistema ----------------
@@ -165,14 +191,12 @@ static long sys_write(struct proc *p, u64 h, u64 buf, u64 len) {
     long err;
     if (!get_handle(p, h, OBJ_CONSOLE, R_WRITE, &err)) return err;
     if (len > 4096) len = 4096;
-    if (!user_range_ok(p, buf, len, false)) return E_FAULT;
+    if (!user_range_valid(buf, len)) return E_FAULT;
     char tmp[129];
     console_set_color(p->color);
     for (u64 done = 0; done < len; ) {
         u64 n = len - done > 128 ? 128 : len - done;
-        arch_user_access(true);             // abrir SMAP/PAN solo para esta copia
-        memcpy(tmp, (const void *)(buf + done), n);
-        arch_user_access(false);
+        if (!user_copy_in(p, tmp, buf + done, n)) { console_set_color(0xE6E6E6); return done ? (long)done : E_FAULT; }
         tmp[n] = 0;
         for (u64 i = 0; i < n; i++) if (tmp[i] == 0) tmp[i] = ' ';
         kprintf("%s", tmp);
@@ -226,7 +250,6 @@ static long sys_handle_close(struct proc *p, u64 h) {
 }
 
 long syscall_dispatch(u64 num, u64 a0, u64 a1, u64 a2, u64 a3) {
-    (void)a3;
     struct proc *p = task_proc();
     switch (num) {
     case SYS_EXIT:
@@ -241,6 +264,12 @@ long syscall_dispatch(u64 num, u64 a0, u64 a1, u64 a2, u64 a3) {
     case SYS_MEM_ALLOC:    return sys_mem_alloc(p, a0, a1);
     case SYS_HANDLE_DUP:   return sys_handle_dup(p, a0, a1);
     case SYS_HANDLE_CLOSE: return sys_handle_close(p, a0);
+    case SYS_CHANNEL_CREATE: return sys_channel_create(p);
+    case SYS_SEND:         return sys_send(p, a0, a1, a2, a3);
+    case SYS_RECV:         return sys_recv(p, a0, a1, a2);
+    case SYS_CALL:         return sys_call(p, a0, a1, a2);
+    case SYS_VMO_CREATE:   return sys_vmo_create(p, a0, a1);
+    case SYS_VMO_MAP:      return sys_vmo_map(p, a0, a1);
     default:               return E_NOSYS;
     }
 }

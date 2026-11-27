@@ -22,7 +22,7 @@
 
 #define SLICE_NS 10000000ull          // turno de 10 ms
 
-enum state { READY, RUNNING, SLEEPING, DEAD };
+enum state { READY, RUNNING, SLEEPING, BLOCKED, DEAD };
 
 struct task {
     u64 sp;                           // lo único que hace falta para reanudarla
@@ -36,6 +36,7 @@ struct task {
     u64 stack_top;
     const char *name;
     struct proc *proc;                // NULL = tarea del kernel
+    volatile bool on_cpu;             // aún corriendo (o guardando registros) en un núcleo
 };
 
 // ---------------- colas (con el cerrojo de esa cola cogido) ----------------
@@ -132,6 +133,20 @@ void timer_irq(void) {
 // ---------------- cambio de tarea ----------------
 static void finish_switch(void) {
     struct cpu *c = this_cpu();
+    // La tarea anterior ya está guardada del todo: a partir de aquí otro
+    // núcleo la puede ejecutar. Si alguien la despertó mientras se estaba
+    // yendo, la encolamos ahora (despertar diferido).
+    spin_lock(&c->rq_lock);
+    struct task *prev = c->switched_from;
+    c->switched_from = NULL;
+    struct task *wake = NULL;
+    if (prev) {
+        prev->on_cpu = false;
+        if (prev->state == READY && prev != c->requeue && c->pending_wake == prev) wake = prev;
+    }
+    c->pending_wake = NULL;
+    spin_unlock(&c->rq_lock);
+    if (wake) enqueue(c, wake);
     if (c->requeue) { struct task *t = c->requeue; c->requeue = NULL; enqueue(c, t); }
     if (c->zombie) {
         struct task *z = c->zombie;
@@ -149,26 +164,36 @@ static void schedule(bool rotate) {
     struct cpu *c = this_cpu();
     struct task *prev = c->current;
     c->need_resched = false;
-    bool runnable = prev->state == RUNNING && prev != c->idle;
-
     spin_lock(&c->rq_lock);
+    // "READY" aquí = alguien la despertó justo antes de bloquearse: sigue viva
+    bool runnable = (prev->state == RUNNING || prev->state == READY) && prev != c->idle;
     u32 best = c->ready_mask ? (u32)__builtin_ctz(c->ready_mask) : PRIO_MAX;
     struct task *next = NULL;
-    if (runnable && (prev->prio < best || (prev->prio == best && !rotate)))
+    if (c->handoff) {                                 // traspaso directo (IPC)
+        next = c->handoff;
+        c->handoff = NULL;
+    } else if (runnable && (prev->prio < best || (prev->prio == best && !rotate)))
         next = prev;                                  // sigue la misma
     else if (best < PRIO_MAX)
         next = rq_pop(c, best);
-    spin_unlock(&c->rq_lock);
-
     if (!next && runnable) next = prev;
-    if (!next) next = steal(c);
+    if (next == prev) { prev->state = RUNNING; spin_unlock(&c->rq_lock); timer_reprogram(c); return; }
+    if (!next) {
+        spin_unlock(&c->rq_lock);
+        next = steal(c);
+        spin_lock(&c->rq_lock);
+    }
     if (!next) next = c->idle;
+    if (next == prev) { prev->state = RUNNING; spin_unlock(&c->rq_lock); timer_reprogram(c); return; }
 
-    if (next == prev) { prev->state = RUNNING; timer_reprogram(c); return; }
-
-    if (runnable) c->requeue = prev;                  // se encola DESPUÉS del cambio
+    if (runnable) { prev->state = READY; c->requeue = prev; }   // se encola DESPUÉS del cambio
+    prev->on_cpu = true;
+    c->switched_from = prev;
     next->state = RUNNING;
+    next->on_cpu = true;
+    next->cpu = c;
     c->current = next;
+    spin_unlock(&c->rq_lock);
     // Espacio de direcciones y pila de kernel de la tarea nueva. Las tareas
     // del kernel no tienen espacio propio: se carga el del kernel (así ningún
     // núcleo se queda con la tabla de un proceso que ya ha muerto).
@@ -216,6 +241,66 @@ struct task *task_create(const char *name, task_fn fn, void *arg, u32 prio, int 
     enqueue(target, t);
     arch_irq_restore(f);
     return t;
+}
+
+// ---------------- Bloquear y despertar (colas de espera) ----------------
+// El caso difícil: el núcleo A bloquea una tarea y, a la vez, el núcleo B
+// la despierta. Si B la encolara mientras A aún está guardando sus
+// registros, un tercer núcleo podría ejecutarla con la pila a medias.
+// Solución: si la tarea sigue "on_cpu", B solo la marca y es A quien la
+// encola al terminar el cambio (finish_switch).
+struct task *task_current(void) { return this_cpu()->current; }
+
+void waitq_push(struct waitq *q, struct task *t) {
+    t->next = NULL;
+    if (q->tail) q->tail->next = t; else q->head = t;
+    q->tail = t;
+}
+struct task *waitq_pop(struct waitq *q) {
+    struct task *t = q->head;
+    if (t) { q->head = t->next; if (!q->head) q->tail = NULL; }
+    return t;
+}
+
+void task_block_prepare(void) { this_cpu()->current->state = BLOCKED; }
+
+void task_block_commit(void) {
+    u64 f = arch_irq_save();
+    schedule(false);
+    arch_irq_restore(f);
+}
+
+void task_wake(struct task *t) {
+    struct cpu *c = t->cpu;
+    u64 f = arch_irq_save();
+    spin_lock(&c->rq_lock);
+    if (t->state != BLOCKED) { spin_unlock(&c->rq_lock); arch_irq_restore(f); return; }
+    t->state = READY;
+    bool still_there = (c->current == t) || t->on_cpu;
+    if (still_there && c->current != t) c->pending_wake = t;   // se está yendo: la encola su núcleo
+    spin_unlock(&c->rq_lock);
+    if (!still_there) enqueue(c, t);
+    arch_irq_restore(f);
+}
+
+// Traspaso directo (L4): la tarea actual se bloquea y la CPU salta YA a
+// "t" sin pasar por las colas. Si "t" aún no se ha ido del todo de otro
+// núcleo, se hace un despertar normal.
+void task_block_and_handoff(struct task *t) {
+    u64 f = arch_irq_save();
+    struct cpu *me = this_cpu();
+    struct cpu *tc = t->cpu;
+    bool direct = false;
+    spin_lock(&tc->rq_lock);
+    if (t->state == BLOCKED && !t->on_cpu && tc->current != t) { t->state = READY; direct = true; }
+    spin_unlock(&tc->rq_lock);
+    if (direct) {
+        t->cpu = me;
+        me->handoff = t;
+        me->handoffs++;
+    } else task_wake(t);
+    schedule(false);
+    arch_irq_restore(f);
 }
 
 struct proc *task_proc(void) { return this_cpu()->current->proc; }
@@ -279,6 +364,7 @@ void sched_start(void) {
 u64 sched_total(int what) {
     u64 s = 0;
     for (u32 i = 0; i < cpu_count; i++)
-        s += what == 0 ? cpus[i].switches : what == 1 ? cpus[i].timer_irqs : cpus[i].steals;
+        s += what == 0 ? cpus[i].switches : what == 1 ? cpus[i].timer_irqs :
+             what == 2 ? cpus[i].steals : cpus[i].handoffs;
     return s;
 }

@@ -143,7 +143,7 @@ static u64 run_workers(u32 n) {
 
 // ================= Programas de usuario (etapa 6) =================
 #define USERBIN(n) extern const u8 user_##n##_start[], user_##n##_end[];
-USERBIN(hola) USERBIN(mudo) USERBIN(intruso) USERBIN(bench) USERBIN(fpu) USERBIN(privilegiado)
+USERBIN(hola) USERBIN(mudo) USERBIN(intruso) USERBIN(bench) USERBIN(fpu) USERBIN(privilegiado) USERBIN(eco) USERBIN(cliente)
 #define ELF(n) user_##n##_start, (u64)(user_##n##_end - user_##n##_start)
 
 static void launch_programs(void) {
@@ -168,7 +168,22 @@ static void launch_programs(void) {
     task_sleep(400);
     proc_spawn("bench", ELF(bench), give_bench, 1, 0xA78BFA);
     task_sleep(1500);
-    kprintf("\n  Etapa 6 completada: el sistema sigue vivo tras matar al intruso.\n");
+
+    // ---- Etapa 7: dos programas que se hablan por un canal ----
+    kprintf("\n[ -- ] IPC: 'eco' (sin permiso de pantalla) y 'cliente' unidos por un canal:\n");
+    struct object *end_b, *end_a = channel_pair(&end_b);
+    struct object *mem2 = obj_new(OBJ_MEMORY);
+    mem2->quota = 64 * 1024;
+    struct handle give_eco[] = { { end_b, R_READ | R_WRITE } };
+    struct handle give_cli[] = { { &console_object, R_WRITE | R_DUP | R_XFER }, { mem2, R_ALLOC },
+                                 { end_a, R_READ | R_WRITE } };
+    proc_spawn("eco", ELF(eco), give_eco, 1, 0x34D399);
+    proc_spawn("cliente", ELF(cliente), give_cli, 3, 0x67E8F9);
+    obj_put(end_a); obj_put(end_b); obj_put(mem2);           // ya solo los tienen ellos
+    task_sleep(3000);
+    ok(""); kprintf("Traspasos directos de CPU en el IPC: %u\n", sched_total(3));
+    kprintf("\n  Etapa 7 completada: canales, permisos que viajan en mensajes y memoria compartida.\n");
+
 }
 
 static void bench(void *arg) {

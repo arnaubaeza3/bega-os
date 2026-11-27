@@ -13,7 +13,7 @@ typedef uint16_t u16;
 typedef uint32_t u32;
 typedef uint64_t u64;
 
-#define BEGA_VERSION "0.6"
+#define BEGA_VERSION "0.7"
 #define BEGA_AUTHOR  "Arnau"
 
 #define MAX_CPUS     64
@@ -61,6 +61,7 @@ struct cpu {
     u32          id;                  // 0..n-1
     u32          hw_id;               // id de APIC (x86) / MPIDR (ARM)
     struct task *current, *idle, *zombie, *requeue;
+    struct task *switched_from, *pending_wake, *handoff;
     // cola de tareas listas
     spinlock_t   rq_lock;
     struct task *head[PRIO_MAX], *tail[PRIO_MAX];
@@ -73,7 +74,7 @@ struct cpu {
     volatile bool idle_now;
     volatile u64 tlb_request;         // petición de vaciar TLB (x86)
     // estadísticas
-    u64          switches, timer_irqs, steals;
+    u64          switches, timer_irqs, steals, handoffs;
     // caché de memoria propia: kmalloc sin cerrojos
     struct free_obj *free_list[HEAP_CLASSES];
 } __attribute__((aligned(CACHE_LINE)));
@@ -120,11 +121,13 @@ __attribute__((noreturn)) void arch_halt(void);
 #define VMM_EXEC   (1u << 1)
 #define VMM_DEVICE (1u << 2)
 #define VMM_USER   (1u << 3)          // accesible desde modo usuario
+#define VMM_SHARED (1u << 4)          // página que NO es del proceso (VMO): no liberarla
 u64  arch_page_root(void);            // raíz del kernel
 u64  arch_pte_table(u64 phys, bool user);
 u64  arch_pte_leaf(u64 phys, u32 flags);
 bool arch_pte_valid(u64 pte);
 bool arch_pte_is_block(u64 pte, int level);
+bool arch_pte_is_shared(u64 pte);
 u64  arch_pte_addr(u64 pte);
 void arch_tlb_flush(u64 virt);        // en TODOS los núcleos
 const char *arch_paging_check(void);
@@ -178,11 +181,13 @@ void  kfree(void *p);
 // pueden recortar (atenuar), nunca ampliar.
 #define USER_TOP     0x0000800000000000ull   // fin de la mitad baja
 #define MAX_HANDLES  16
-enum obj_type { OBJ_CONSOLE = 1, OBJ_MEMORY = 2 };
+enum obj_type { OBJ_CONSOLE = 1, OBJ_MEMORY = 2, OBJ_CHANNEL = 3, OBJ_VMO = 4 };
 #define R_READ  (1u << 0)
 #define R_WRITE (1u << 1)
 #define R_DUP   (1u << 2)             // puede crear copias (con menos permisos)
 #define R_ALLOC (1u << 3)             // puede pedir memoria de este objeto
+#define R_XFER  (1u << 4)             // se puede enviar a otro proceso en un mensaje
+#define R_MAP   (1u << 5)             // se puede mapear en memoria (VMO)
 struct object { u32 type; volatile u32 refs; u64 quota, used; };
 struct handle { struct object *obj; u32 rights; };
 struct proc {
@@ -190,6 +195,9 @@ struct proc {
     u64 root;                         // tabla de páginas propia
     u64 entry;                        // dónde empieza el programa
     u64 heap_off;                     // memoria ya dada con mem_alloc
+    u64 map_off;                      // zona para mapear VMOs
+    struct object *maps[8];           // VMOs mapeados: el mapeo los mantiene vivos
+    u32 nmaps;
     struct handle handles[MAX_HANDLES];
     u32 color;
 };
@@ -204,13 +212,29 @@ extern struct object console_object;
 // Llamadas al sistema de Bega (propias: nada de POSIX)
 enum {
     SYS_EXIT = 0, SYS_WRITE, SYS_SLEEP, SYS_YIELD, SYS_TIME,
-    SYS_MEM_ALLOC, SYS_HANDLE_DUP, SYS_HANDLE_CLOSE, SYS_COUNT
+    SYS_MEM_ALLOC, SYS_HANDLE_DUP, SYS_HANDLE_CLOSE,
+    SYS_CHANNEL_CREATE, SYS_SEND, SYS_RECV, SYS_CALL, SYS_VMO_CREATE, SYS_VMO_MAP,
+    SYS_COUNT
 };
 #define E_BADHANDLE (-1)
 #define E_DENIED    (-2)
 #define E_QUOTA     (-3)
 #define E_FAULT     (-4)
 #define E_NOSYS     (-5)
+#define E_CLOSED    (-6)              // el otro extremo del canal ya no existe
+long sys_channel_create(struct proc *p);
+long sys_send(struct proc *p, u64 h, u64 buf, u64 len, u64 xfer);
+long sys_recv(struct proc *p, u64 h, u64 buf, u64 maxlen);
+long sys_call(struct proc *p, u64 h, u64 buf, u64 len);
+long sys_vmo_create(struct proc *p, u64 hmem, u64 size);
+long sys_vmo_map(struct proc *p, u64 h, u64 writable);
+bool user_copy_in(struct proc *p, void *dst, u64 usrc, u64 len);
+bool user_copy_out(struct proc *p, u64 udst, const void *src, u64 len);
+int  handle_install(struct proc *p, struct object *o, u32 rights);
+void channel_release(struct object *o);
+void vmo_release(struct object *o);
+struct object *channel_pair(struct object **other);
+struct object *vmo_from_phys(u64 phys, u64 size);   // p.ej. el framebuffer
 long syscall_dispatch(u64 num, u64 a0, u64 a1, u64 a2, u64 a3);
 
 // ================= Tareas =================
@@ -218,6 +242,14 @@ typedef void (*task_fn)(void *arg);
 #define ANY_CPU (-1)
 struct task *task_create(const char *name, task_fn fn, void *arg, u32 prio, int cpu);
 struct proc *task_proc(void);         // proceso de la tarea actual (o NULL)
+struct task *task_current(void);
+void task_block_prepare(void);        // marcar bloqueada (con el cerrojo del objeto cogido)
+void task_block_commit(void);         // ceder la CPU hasta que la despierten
+void task_wake(struct task *t);
+void task_block_and_handoff(struct task *t);  // bloquearse y saltar directo a t
+struct waitq { struct task *head, *tail; };
+void waitq_push(struct waitq *q, struct task *t);
+struct task *waitq_pop(struct waitq *q);
 void task_set_proc(struct proc *p);
 void task_yield(void);
 void task_sleep(u64 ms);

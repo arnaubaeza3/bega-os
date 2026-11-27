@@ -123,7 +123,7 @@ static void free_level(u64 tab, int lvl) {
         if (!arch_pte_valid(t[i])) continue;
         u64 pa = arch_pte_addr(t[i]);
         if (lvl > 0) free_level(pa, lvl - 1);
-        else pmm_free(pa);
+        else if (!arch_pte_is_shared(t[i])) pmm_free(pa);   // lo compartido es del VMO
     }
     pmm_free(tab);
 }
