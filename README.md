@@ -399,6 +399,14 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Barra:** los iconos se elevan al pasar el ratón y muestran el nombre de la app.
 - La etiqueta y el panel de **permisos** se ajustan al texto (antes se cortaban), y los avisos crecen según su contenido.
 
+### Versión 0.16 — Red propia y navegador «Bega Web» ✅
+- **Driver de red Intel e1000/e1000e:** la tarjeta que emulan VMware, QEMU y VirtualBox (y muchos PC reales). Bega reinicia la tarjeta, lee su dirección MAC y le prepara dos **anillos de descriptores** en memoria: la tarjeta deja ahí lo que recibe y recoge lo que hay que enviar, sin pasar por la CPU (DMA).
+- **Pila TCP/IP escrita desde cero:** Ethernet, **ARP** (qué MAC tiene cada IP), **IPv4**, **ICMP** (responde a ping), **UDP**, **DHCP** (pide una IP al router al arrancar), **DNS** (traduce nombres a IP, con caché) y **TCP** (conexiones fiables: números de secuencia, confirmaciones, ventana de recepción y **reenvío** de lo que se pierde).
+- **Permiso de red:** solo un programa con el objeto `NET` puede usar la red. Todas las llamadas son *no bloqueantes* (devuelven «aún no» en vez de esperar), así la interfaz sigue a 60 fps mientras descarga. Todo lo que llega de la red se trata como hostil: cada longitud se comprueba antes de usarla.
+- **Bega Web**, el navegador propio: barra de direcciones (o palabras para buscar), HTTP/1.1 con redirecciones y transferencia por trozos (*chunked*), y un lector de HTML que entiende títulos, párrafos, negritas, cursivas, listas, enlaces, tablas sencillas, texto preformateado, entidades (`&aacute;`…) y UTF-8. Ignora scripts y estilos. Rueda/flechas para desplazarse, Retroceso para volver, y el buscador de **FrogFind** funciona dentro de la página.
+- **Honestidad:** todavía no hay **HTTPS** (cifrado TLS), así que las webs que lo exigen muestran un aviso con la opción de leerlas a través de FrogFind. Tampoco hay imágenes, CSS ni JavaScript. El Monitor muestra la tarjeta y la IP.
+- **VMware Fusion:** si no aparece la red, en Configuración > Adaptador de red elige NAT y, con la VM apagada, pon `ethernet0.virtualDev = "e1000e"` en el archivo `.vmx`.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
@@ -407,3 +415,6 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 | 9 | ~~Interfaz gráfica propia~~ ✅ | |
 | 10 | ~~Programas fuera del núcleo + USB~~ ✅ | |
 | 11 | Almacenamiento | objetos persistentes en disco |
+| 12 | ~~Red y navegador (HTTP)~~ ✅ | |
+| 13 | HTTPS en el navegador | TLS 1.3, X25519, AES-GCM, certificados |
+| 14 | Más tarjetas de red | virtio-net, vmxnet3 |
