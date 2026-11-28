@@ -49,6 +49,14 @@ struct hid {
 static struct hid hids[MAX_HID];
 static int nhid;
 
+// Registro legible de lo detectado (lo muestra el Monitor): ayuda a saber
+// qué ve Bega en cada máquina, incluso sin teclado.
+static char devlog[512]; static u32 dlen;
+static void dl(const char *t) { while (*t && dlen < sizeof devlog - 1) devlog[dlen++] = *t++; devlog[dlen] = 0; }
+static void dlx(u32 v, int digits) { char b[9]; for (int i = digits - 1; i >= 0; i--) { b[i] = "0123456789abcdef"[v & 15]; v >>= 4; } b[digits] = 0; dl(b); }
+static void dld(u32 v) { char b[12]; int n = 0; do b[n++] = (char)('0' + v % 10); while ((v /= 10)); while (n) { char c[2] = { b[--n], 0 }; dl(c); } }
+const char *input_devices_text(void) { return devlog; }
+
 #define OP32(o)  (*(volatile u32 *)(op + (o)))
 #define OP64(o)  (*(volatile u64 *)(op + (o)))
 #define RT32(o)  (*(volatile u32 *)(rt + (o)))
@@ -287,6 +295,10 @@ static void handle_transfer(struct trb *e) {
 }
 
 // Configurar un dispositivo recién conectado en un puerto (1..max_ports)
+static void delay_ms(u32 ms) { u64 end = arch_time_ns() + ms * 1000000ull; while (arch_time_ns() < end) arch_cpu_relax(); }
+static void enumerate(u32 port, u32 route, u32 speed, u32 tt_slot, u32 tt_port, int depth);
+
+// Puerto de la raíz: reset y velocidad; después, a enumerar
 static void setup_device(u32 port) {
     volatile u32 *sc = (volatile u32 *)(op + 0x400 + 0x10 * (port - 1));
     if (!(*sc & 1)) return;                               // nada conectado
@@ -297,9 +309,53 @@ static void setup_device(u32 port) {
         *sc = (*sc & 0x0E00C200) | (1u << 21);            // limpiar "reset terminado"
         if (!(*sc & 2)) return;
     }
-    u32 speed = (*sc >> 10) & 0xF;
+    dl("USB puerto "); dld(port);
+    enumerate(port, 0, (*sc >> 10) & 0xF, 0, 0, 0);
+}
+
+// Un hub USB: encender sus puertos, resetear los que tengan algo y enumerar
+// cada dispositivo. El xHCI necesita saber la "ruta" (route string): el
+// puerto de cada hub por el que hay que pasar, 4 bits por nivel.
+static void hub_setup(struct ring *ep0, u32 slot, void *in, u64 in_phys, u8 *d, u64 dphys,
+                      u32 port, u32 route, u32 speed, u32 sc0, u32 sc1, u32 sc2, int depth) {
+    if (control(ep0, slot, 0x80, 6, 0x0200, 0, 9, dphys)) return;
+    if (control(ep0, slot, 0x00, 9, d[5], 0, 0, 0)) return;                 // SET_CONFIGURATION
+    if (speed == 4 || control(ep0, slot, 0xA0, 6, 0x2900, 0, 9, dphys)) return;   // descriptor de hub
+    u32 nports = d[2], pwr = d[5] * 2u;
+    if (nports > 15) nports = 15;
+    dl(" hub de "); dld(nports); dl(" puertos\n");
+    memset(in, 0, PAGE_SIZE);                             // decirle al xHCI que es un hub
+    ctx(in, 0)[1] = 1;
+    ctx(in, 1)[0] = sc0 | (1u << 26);
+    ctx(in, 1)[1] = sc1 | (nports << 24);
+    ctx(in, 1)[2] = sc2;
+    command(in_phys, (12u << 10) | (slot << 24), NULL);
+    for (u32 p = 1; p <= nports; p++) control(ep0, slot, 0x23, 3, 8, (u16)p, 0, 0);   // encender
+    delay_ms(pwr < 20 ? 20 : pwr + 20);
+    for (u32 p = 1; p <= nports; p++) {
+        if (control(ep0, slot, 0xA3, 0, 0, (u16)p, 4, dphys) || !(d[0] & 1)) continue;   // ¿hay algo?
+        control(ep0, slot, 0x23, 3, 4, (u16)p, 0, 0);                    // reset del puerto
+        u64 end = arch_time_ns() + 500000000ull;
+        do { delay_ms(10); if (control(ep0, slot, 0xA3, 0, 0, (u16)p, 4, dphys)) break; }
+        while (!(d[2] & 0x10) && arch_time_ns() < end);                     // esperar "reset terminado"
+        control(ep0, slot, 0x23, 1, 20, (u16)p, 0, 0);                    // limpiar el aviso
+        delay_ms(10);
+        if (!(d[0] & 2)) continue;                                           // no quedó activado
+        u32 st = d[0] | d[1] << 8;
+        u32 cs = (st & (1u << 9)) ? 2 : (st & (1u << 10)) ? 3 : 1;         // lento / USB2 / USB1
+        u32 tts = 0, ttp = 0;
+        if (cs < 3 && speed == 3) { tts = slot; ttp = p; }                   // traductor del hub USB2
+        else if (cs < 3) { tts = sc2 & 0xFF; ttp = (sc2 >> 8) & 0xFF; }
+        dl("  hub puerto "); dld(p);
+        enumerate(port, route | (p << (4 * depth)), cs, tts, ttp, depth + 1);
+    }
+}
+
+static void enumerate(u32 port, u32 route, u32 speed, u32 tt_slot, u32 tt_port, int depth) {
+    dl(speed == 4 ? " (USB3)" : speed == 3 ? " (USB2)" : speed == 2 ? " (lento)" : " (USB1)");
+    u32 sc0 = route | (speed << 20), sc1 = port << 16, sc2 = tt_slot | (tt_port << 8);
     struct trb c;
-    if (!command(0, 9u << 10, &c)) return;                // Enable Slot
+    if (!command(0, 9u << 10, &c)) { dl(": sin slot\n"); return; }   // Enable Slot
     u32 slot = c.ctrl >> 24;
     if (!slot || slot > max_slots) return;
 
@@ -310,12 +366,13 @@ static void setup_device(u32 port) {
     dcbaa[slot] = out_phys;
     u32 mps0 = speed == 4 ? 512 : speed == 3 ? 64 : 8;
     ctx(in, 0)[1] = 3;                                    // añadir: contexto de slot + EP0
-    ctx(in, 1)[0] = (1u << 27) | (speed << 20);
-    ctx(in, 1)[1] = port << 16;
+    ctx(in, 1)[0] = (1u << 27) | sc0;
+    ctx(in, 1)[1] = sc1;
+    ctx(in, 1)[2] = sc2;
     ctx(in, 2)[1] = (3u << 1) | (4u << 3) | (mps0 << 16); // control, 3 reintentos
     ctx(in, 2)[2] = (u32)ep0.phys | 1; ctx(in, 2)[3] = (u32)(ep0.phys >> 32);
     ctx(in, 2)[4] = 8;
-    if (!command(in_phys, (11u << 10) | (slot << 24), NULL)) return;   // Address Device
+    if (!command(in_phys, (11u << 10) | (slot << 24), NULL)) { dl(": fallo de direccion\n"); return; }   // Address Device
 
     u64 dphys; u8 *d = page(&dphys);
     if (!d) return;
@@ -324,7 +381,15 @@ static void setup_device(u32 port) {
         ctx(in, 0)[1] = 2; ctx(in, 2)[1] = (3u << 1) | (4u << 3) | ((u32)d[7] << 16);
         command(in_phys, (13u << 10) | (slot << 24), NULL);            // Evaluate Context
     }
-    if (control(&ep0, slot, 0x80, 6, 0x0200, 0, 9, dphys)) return;     // configuración
+    if (!control(&ep0, slot, 0x80, 6, 0x0100, 0, 18, dphys)) {         // descriptor completo: fabricante y modelo
+        dl(" "); dlx(d[8] | d[9] << 8, 4); dl(":"); dlx(d[10] | d[11] << 8, 4);
+        if (d[4] == 9) {                                  // un hub: enumerar lo que cuelga de él
+            if (depth < 4) hub_setup(&ep0, slot, in, in_phys, d, dphys, port, route, speed, sc0, sc1, sc2, depth);
+            else dl(" hub (demasiado profundo)\n");
+            return;
+        }
+    }
+    if (control(&ep0, slot, 0x80, 6, 0x0200, 0, 9, dphys)) { dl(": sin configuracion\n"); return; }     // configuración
     u32 total = d[2] | d[3] << 8;
     if (total > PAGE_SIZE) total = PAGE_SIZE;
     if (total < 9 || control(&ep0, slot, 0x80, 6, 0x0200, 0, (u16)total, dphys)) return;
@@ -337,6 +402,7 @@ static void setup_device(u32 port) {
         if (l < 2 || i + l > total) break;
         if (t == 4 && l >= 9) {                           // interfaz
             cur_if = d[i + 2]; cur_kind = 0; cur_rdl = 0;
+            dl(" [if"); dld(cur_if); dl(" "); dlx(d[i + 5], 2); dl("/"); dlx(d[i + 6], 2); dl("/"); dlx(d[i + 7], 2); dl("]");
             if (d[i + 5] == 3) cur_kind = d[i + 7] == 1 ? HID_KBD : d[i + 7] == 2 ? HID_MOUSE : HID_TABLET;
         } else if (t == 0x21 && l >= 9) { cur_rdl = d[i + 7] | d[i + 8] << 8;    // descriptor HID: tamaño del report descriptor
         } else if (t == 5 && l >= 7 && cur_kind && (d[i + 2] & 0x80) && (d[i + 3] & 3) == 3) {
@@ -345,8 +411,8 @@ static void setup_device(u32 port) {
         }
         i += l;
     }
-    if (!n) return;
-    if (control(&ep0, slot, 0x00, 9, cfg_val, 0, 0, 0)) return;         // SET_CONFIGURATION
+    if (!n) { dl(": no es teclado ni raton\n"); return; }
+    if (control(&ep0, slot, 0x00, 9, cfg_val, 0, 0, 0)) { dl(": fallo SET_CONFIGURATION\n"); return; }
 
     for (u32 k = 0; k < n && nhid < MAX_HID; k++) {
         struct hid *h = &hids[nhid];
@@ -369,20 +435,23 @@ static void setup_device(u32 port) {
         ctx(in, 0)[1] = 1u | (1u << h->dci);
         u32 entries = h->dci;
         for (int j = 0; j < nhid; j++) if (hids[j].slot == slot && hids[j].dci > entries) entries = hids[j].dci;
-        ctx(in, 1)[0] = (entries << 27) | (speed << 20);
-        ctx(in, 1)[1] = port << 16;
+        ctx(in, 1)[0] = (entries << 27) | sc0;
+        ctx(in, 1)[1] = sc1;
+        ctx(in, 1)[2] = sc2;
         u32 *epc = ctx(in, h->dci + 1);
         epc[0] = iv << 16;
         epc[1] = (3u << 1) | (7u << 3) | (h->mps << 16);  // interrupción de entrada
         epc[2] = (u32)h->tr.phys | 1; epc[3] = (u32)(h->tr.phys >> 32);
         epc[4] = h->mps | (h->mps << 16);
-        if (!command(in_phys, (12u << 10) | (slot << 24), NULL)) continue;   // Configure Endpoint
+        if (!command(in_phys, (12u << 10) | (slot << 24), NULL)) { dl(" fallo-EP"); continue; }   // Configure Endpoint
         u64 bp; u8 *bpage = page(&bp);
         if (!bpage) return;
         for (int b = 0; b < NBUF; b++) { h->buf[b] = bpage + b * 64; h->bphys[b] = bp + b * 64; queue_read(h, b); }
+        dl(h->kind == HID_KBD ? " teclado" : h->kind == HID_MOUSE ? (h->parsed ? (h->abs ? " raton(abs)" : " raton") : " raton(boot)") : (h->parsed && h->abs ? " tableta" : " puntero"));
         nhid++;
         ring_db(slot, h->dci);
     }
+    dl("\n");
 }
 
 static void poll_task(void *arg) {
@@ -399,7 +468,6 @@ static void poll_task(void *arg) {
 }
 
 static void found(u32 b, u32 dv, u32 fn, u16 vendor, u16 device) {
-    (void)vendor; (void)device;
     if (found_ctrl || (pci_read32(b, dv, fn, 0x08) >> 8) != 0x0C0330) return;   // USB xHCI
     pci_write32(b, dv, fn, 0x04, pci_read32(b, dv, fn, 0x04) | 0x6);       // memoria + bus master
     u32 lo = pci_read32(b, dv, fn, 0x10);
@@ -415,6 +483,7 @@ static void found(u32 b, u32 dv, u32 fn, u16 vendor, u16 device) {
     max_slots = hcs1 & 0xFF; if (max_slots > 16) max_slots = 16;
     max_ports = hcs1 >> 24;
     ctx_size = (hcc1 & 4) ? 64 : 32;
+    dl("Controlador USB "); dlx(vendor, 4); dl(":"); dlx(device, 4); dl(", "); dld(max_ports); dl(" puertos\n");
 
     // Si el firmware (BIOS/UEFI) aún controla el USB, pedírselo con educación
     for (u32 x = (hcc1 >> 16) << 2; x && x < 0x10000; ) {
@@ -435,7 +504,7 @@ static void found(u32 b, u32 dv, u32 fn, u16 vendor, u16 device) {
     OP32(0) |= 2;                                         // reset del controlador
     end = arch_time_ns() + 1000000000ull;
     while ((OP32(0) & 2 || OP32(4) & (1u << 11)) && arch_time_ns() < end) arch_cpu_relax();
-    if (OP32(4) & (1u << 11)) return;
+    if (OP32(4) & (1u << 11)) { dl("El controlador USB no arranca\n"); return; }
 
     OP32(0x38) = max_slots;
     u64 dp; dcbaa = page(&dp);

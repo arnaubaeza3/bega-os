@@ -15,7 +15,7 @@ typedef uint64_t u64;
 typedef int32_t  i32;
 typedef int64_t  i64;
 
-#define BEGA_VERSION "0.13"
+#define BEGA_VERSION "0.14"
 #define BEGA_AUTHOR  "Arnau"
 
 #define MAX_CPUS     64
@@ -254,7 +254,9 @@ struct bega_info {
     u32  fb_w, fb_h, fb_pitch, pad;
     u64  epoch;                       // hora real al arrancar (segundos desde 1970, UTC)
     i32  tz_min;                      // zona horaria (minutos)
+    char devices[512];                // dispositivos de entrada detectados (texto, una línea por dispositivo)
 };
+const char *input_devices_text(void);
 long sys_info(struct proc *p, u64 h, u64 buf);
 long sys_power(struct proc *p, u64 h, u64 mode);
 struct object *session_keyring(void);

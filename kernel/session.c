@@ -119,6 +119,9 @@ long sys_info(struct proc *p, u64 h, u64 buf) {
     for (int i = 0; ar[i] && i < 23; i++) info.arch[i] = ar[i];
     info.fb_w = display_w; info.fb_h = display_h; info.fb_pitch = display_pitch;
     info.epoch = boot_epoch; info.tz_min = fw_local ? 0 : BEGA_TZ_MIN;      // la hora no es secreta
+    { const char *d = input_devices_text(); u32 i = 0;
+      for (; d[i] && i < sizeof info.devices - 1; i++) info.devices[i] = d[i];
+      info.devices[i] = 0; }
     return user_copy_out(p, buf, &info, sizeof info) ? 0 : E_FAULT;
 }
 
