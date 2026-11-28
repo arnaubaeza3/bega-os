@@ -51,6 +51,7 @@ static void ioapic_route(u32 isa, u32 vec) {
     ioapic_w(0x10 + 2 * pin, lo);
 }
 
+static u8 psize = 3;                                // bytes por paquete del ratón
 static void wait_write(void) { for (int i = 0; i < 100000 && (inb(0x64) & 2); i++) { } }
 static void wait_read(void)  { for (int i = 0; i < 100000 && !(inb(0x64) & 1); i++) { } }
 static void ctrl_cmd(u8 c) { wait_write(); outb(0x64, c); }
@@ -66,7 +67,12 @@ void arch_input_init(void) {
     conf |= 0x40;                                    // traducción a "set 1" (= códigos Linux)
     ctrl_cmd(0x60); wait_write(); outb(0x60, conf);
     ctrl_cmd(0xAE); ctrl_cmd(0xA8);                  // encender ambos puertos
-    mouse_cmd(0xF6); mouse_cmd(0xF4);                // ratón: valores por defecto y activar
+    mouse_cmd(0xF6);                                 // ratón: valores por defecto
+    // rueda (IntelliMouse): frecuencias 200, 100, 80 y preguntar el tipo; 3 = paquetes de 4 bytes
+    mouse_cmd(0xF3); mouse_cmd(200); mouse_cmd(0xF3); mouse_cmd(100); mouse_cmd(0xF3); mouse_cmd(80);
+    ctrl_cmd(0xD4); wait_write(); outb(0x60, 0xF2); wait_read(); inb(0x60); wait_read();
+    if (inb(0x60) == 3) psize = 4;
+    mouse_cmd(0xF4);                                 // activar
     ioapic_route(1, VEC_KBD);
     ioapic_route(12, VEC_MOUSE);
 }
@@ -92,13 +98,14 @@ void ps2_kbd_irq(void) {
     if (key) input_report(EV_KEY, key, (sc & 0x80) ? 0 : 1);
 }
 
-static u8 pkt[3], npkt, buttons;
+static u8 pkt[4], npkt, buttons;
 void ps2_mouse_irq(void) {
     u8 b = inb(0x60);
     if (npkt == 0 && !(b & 0x08)) return;            // resincronizar
     pkt[npkt++] = b;
-    if (npkt < 3) return;
+    if (npkt < psize) return;
     npkt = 0;
+    if (psize == 4) { int z = (int)(signed char)(u8)(pkt[3] << 4) >> 4; if (z) input_report(EV_REL, 8, -z); }   // rueda
     int dx = pkt[1] - ((pkt[0] & 0x10) ? 256 : 0);
     int dy = pkt[2] - ((pkt[0] & 0x20) ? 256 : 0);
     if (dx) input_report(EV_REL, 0, dx);
