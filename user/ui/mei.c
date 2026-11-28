@@ -231,6 +231,7 @@ int memcmp_s(const char *a, const char *b) { while (*b) if (*a++ != *b++) return
 int memcmp_s(const char *a, const char *b);
 static int app_in(const char *q) {
     if (has(q, "monitor")) return APP_MONITOR;
+    if (has(q, "navegador") || has(q, "web") || has(q, "internet")) return APP_WEB;
     if (has(q, "terminal") || has(q, "consola")) return APP_TERMINAL;
     if (has(q, "acerca") || has(q, "informacion")) return APP_ABOUT;
     if (has(q, "mei")) return APP_MEI;

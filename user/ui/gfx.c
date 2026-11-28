@@ -274,6 +274,12 @@ void icon_ex(Surf *s, int kind, int x, int y, int n, int active) {
     case 4:                                               // "i"
         rrect(s, x + m - u, y + n * 27 / 100, 2 * u + 1, 2 * u + 1, u, w, 255);
         rrect(s, x + m - u, y + n * 27 / 100 + 3 * u + 1, 2 * u + 1, n * 34 / 100, u, w, 255); break;
+    case 5: {                                             // globo (Bega Web)
+        int R = n * 29 / 100;
+        for (int k = 0; k <= u / 2; k++) rrect_line(s, x + m - R + k, y + m - R + k, 2 * (R - k), 2 * (R - k), R - k, w, 255);
+        for (int k = 0; k <= u / 2; k++) rrect_line(s, x + m - R / 2 + k, y + m - R + k, R - 2 * k, 2 * (R - k), R / 2 - k, w, 255);
+        fill(s, x + m - R, y + m - u / 2, 2 * R, u, w);
+        fill(s, x + m - u / 2, y + m - R, u, 2 * R, w); } break;
     }
 }
 void icon(Surf *s, int kind, int x, int y, int n) { icon_ex(s, kind, x, y, n, 0); }

@@ -1,4 +1,4 @@
-// Bega OS — apps del escritorio: Terminal, Monitor, Mei y Acerca de.
+// Bega OS — apps del escritorio: Terminal, Monitor, Mei, Acerca de (y Bega Web en web.c).
 // Creado por Arnau.
 #include "ui.h"
 
@@ -8,11 +8,13 @@ const struct app apps[APP_COUNT] = {
     [APP_TERMINAL] = { "Terminal", "Leer el estado del sistema\nApagar o reiniciar (si se lo pides)\nEscribir solo en su ventana",
                        640, 400, term_open, term_draw, term_key, 0 },
     [APP_MONITOR]  = { "Monitor", "Leer el estado del sistema\n(solo lectura: no puede cambiar nada)",
-                       600, 520, mon_open, mon_draw, 0, mon_tick },
+                       600, 560, mon_open, mon_draw, 0, mon_tick },
     [APP_MEI]    = { "Mei", "Leer el estado del sistema\nAbrir y cerrar apps\nSin red: todo se queda en tu equipo",
                        480, 440, mei_open, mei_draw, mei_key, 0 },
     [APP_ABOUT]    = { "Acerca de Bega", "Leer la versión y el hardware",
                        420, 340, 0, about_draw, 0, 0 },
+    [APP_WEB]      = { "Bega Web", "Usar la red: conectarse a webs (HTTP)\nNo puede leer tus archivos ni tus contraseñas",
+                       900, 640, web_open, web_draw, web_key, 0, web_click, web_scroll },
 };
 
 // =================== Terminal ===================
@@ -155,6 +157,15 @@ void mon_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     ustrcat(b, "     Encendido: ", 96); ustrcat(b, itoa_u(n, up / 3600), 96); ustrcat(b, "h ", 96);
     ustrcat(b, itoa_u(n, up / 60 % 60), 96); ustrcat(b, "m ", 96); ustrcat(b, itoa_u(n, up % 60), 96); ustrcat(b, "s", 96);
     text(s, &F16, x + 18, yy, b, C_TXT2);
+    yy += 34;
+    { struct bega_net_status st; char ip[64];                 // red: tarjeta y dirección
+      text(s, &B16, x + 18, yy, "Red", C_TXT);
+      if (bega_net_status(H_NET_, &st) < 0 || st.nic[0] == 'n') ustrcpy(ip, "Sin tarjeta compatible", 64);
+      else {
+          ustrcpy(ip, st.nic, 64); ustrcat(ip, !st.link ? " · sin cable" : !st.have_ip ? " · pidiendo IP..." : " · ", 64);
+          if (st.link && st.have_ip) for (int k = 3; k >= 0; k--) { ustrcat(ip, itoa_u(n, st.ip >> (k * 8) & 255), 64); if (k) ustrcat(ip, ".", 64); }
+      }
+      text(s, &F16, x + ww - 18 - text_w(&F16, ip), yy, ip, C_TXT3); }
     yy += 34;
     text(s, &B16, x + 18, yy, "Dispositivos de entrada", C_TXT);       // lo que ha detectado Bega
     yy += 24;

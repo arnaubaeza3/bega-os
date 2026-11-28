@@ -15,6 +15,7 @@ typedef int            i32;
 #define H_MEM     2
 #define H_KEYRING 3
 #define H_LOG     4
+#define H_NET_    5           // red (solo la usa Bega Web)
 
 // ---- Superficies y dibujo (gfx.c) ----
 // Toda primitiva respeta el rectángulo de recorte (clip): así redibujar
@@ -87,7 +88,7 @@ void clock_str(char *out, int with_seconds);
 void date_str(char *out);
 
 // ---- Ventanas y apps (main.c / apps.c) ----
-enum { APP_TERMINAL, APP_MONITOR, APP_MEI, APP_ABOUT, APP_COUNT };
+enum { APP_TERMINAL, APP_MONITOR, APP_MEI, APP_ABOUT, APP_WEB, APP_COUNT };
 struct win;
 struct app {
     const char *name, *perms;              // nombre y permisos que usa (inspector)
@@ -96,6 +97,8 @@ struct app {
     void (*draw)(struct win *, Surf *s, int x, int y, int w, int h);
     void (*key)(struct win *, int cp, int keycode);
     void (*tick)(struct win *);
+    void (*click)(struct win *, int x, int y);   // coordenadas dentro del contenido
+    void (*scroll)(struct win *, int d);
 };
 struct anim { u64 t0; int dur, dir; };
 struct win {
@@ -131,6 +134,13 @@ void mei_draw(struct win *w, Surf *s, int x, int y, int ww, int hh);
 void mei_key(struct win *w, int cp, int keycode);
 void about_draw(struct win *w, Surf *s, int x, int y, int ww, int hh);
 void *ui_alloc(u64 size);
+void web_open(struct win *w);
+void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh);
+void web_key(struct win *w, int cp, int keycode);
+void web_click(struct win *w, int x, int y);
+void web_scroll(struct win *w, int d);
+void web_hover(struct win *w, int x, int y);
+int  web_poll(void);
 
 // Teclas (códigos estándar de Linux)
 #define K_ESC 1

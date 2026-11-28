@@ -237,6 +237,8 @@ void win_open(int a) {
         if (w->w > screen_w - 40) w->w = screen_w - 40;
         if (w->h > screen_h - ISLA_H - 60) w->h = screen_h - ISLA_H - 60;
         w->x = (screen_w - w->w) / 2 + (a - 1) * 28; w->y = (screen_h - ISLA_H - w->h) / 2 - 10 + (a - 1) * 20;
+        if (w->x + w->w > screen_w - 10) w->x = screen_w - 10 - w->w;
+        if (w->y + w->h > screen_h - ISLA_H - 30) w->y = screen_h - ISLA_H - 30 - w->h;
         if (w->x < 10) w->x = 10;
         if (w->y < 10) w->y = 10;
         if (apps[a].open) apps[a].open(w);
@@ -630,6 +632,22 @@ static int hit_isla(int x, int y) {
     return -3;
 }
 
+// Ventana visible bajo el punto (la de más arriba)
+static struct win *win_at(int x, int y) {
+    if (launcher || smenu) return 0;
+    for (int i = nz - 1; i >= 0; i--) {
+        struct win *w = &wins[zorder[i]];
+        if (w->minimized || w->closing || x < w->x || x >= w->x + w->w || y < w->y || y >= w->y + w->h) continue;
+        return w;
+    }
+    return 0;
+}
+static void on_wheel(int d) {                      // rueda / dos dedos en el touchpad
+    struct win *w = win_at(mx, my);
+    if (!w && focus >= 0 && wins[focus].open && !wins[focus].minimized) w = &wins[focus];
+    if (w && apps[w->app].scroll) apps[w->app].scroll(w, d);
+}
+
 static void on_click(int x, int y) {
     if (state == ST_SLEEP) { state = ST_LOGIN; damage_all(); return; }      // despertar del reposo
     if (state == ST_OFF) return;
@@ -673,7 +691,7 @@ static void on_click(int x, int y) {
             { int kx, kw; perm_pill(w, &kx, &kw);
               if (x >= kx && x < kx + kw) { w->show_perms = !w->show_perms; damage(w->x - 80, w->y, w->w + 160, w->h + 220); return; } }
             drag = w->app; drag_dx = x - w->x; drag_dy = y - w->y;
-        }
+        } else if (apps[w->app].click) apps[w->app].click(w, x - w->x - 1, y - w->y - TITLE_H - 1);
         return;
     }
 }
@@ -783,6 +801,7 @@ int main(void) {
     for (;;) {
         frame_now = now_ms();
         int animating = anims_step();
+        if (web_poll()) animating = 1;                 // el navegador está cargando: no esperar eventos
         // Animando: recoger lo que haya SIN esperar, dibujar y dormir hasta el
         // siguiente fotograma (16 ms = 60 fps). Si no, esperar al próximo evento.
         i64 r = animating ? bega_recv_now(H_INPUT, ev, sizeof ev) : bega_recv(H_INPUT, ev, sizeof ev);
@@ -800,6 +819,7 @@ int main(void) {
         for (int i = 0; i < n; i++) {
             if (ev[i].type == 2) {                         // ratón relativo
                 if (ev[i].code == 0) mx += ev[i].value; else if (ev[i].code == 1) my += ev[i].value;
+                else if (ev[i].code == 8 && state == ST_DESKTOP) on_wheel(ev[i].value);
             } else if (ev[i].type == 3) {                  // tableta (absoluta)
                 if (ev[i].code == 0) mx = ev[i].value * screen_w / 32768;
                 else if (ev[i].code == 1) my = ev[i].value * screen_h / 32768;
@@ -818,6 +838,8 @@ int main(void) {
             if (h < 0) h = -9;
             if (h != isla_hover) { isla_hover = h; damage(isla_x - 80, isla_y - 50, isla_w + 160, ISLA_H + 60); }
             if (smenu) { int sh = sm_hit(mx, my); if (sh != shover) { shover = sh; smenu_damage(); } }
+            struct win *ww = win_at(mx, my);
+            if (ww && ww->app == APP_WEB) web_hover(ww, mx - ww->x - 1, my - ww->y - TITLE_H - 1);
         }
         if (drag >= 0 && buttons) {                        // arrastrar ventana
             struct win *w = &wins[drag];
