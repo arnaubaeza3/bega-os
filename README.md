@@ -517,6 +517,13 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Marcadores** (Ctrl+D guarda o quita la página; Ctrl+B o `bega:marcadores` los lista), guardados en `.marcadores-web`.
 - Ctrl+L enfoca la barra de direcciones.
 
+### Versión 0.33 — Páginas más vivas: :hover, cajas con scroll y formularios completos ✅
+- **`:hover` de verdad**: al pasar el ratón, Bega Render vuelve a calcular los estilos de lo que hay debajo (botones y menús que cambian de color como en Chrome). Solo se hace si la página tiene reglas `:hover`.
+- **Cajas con su propio desplazamiento** (`overflow: auto/scroll`): la rueda mueve la caja que hay debajo del ratón y, cuando llega al final, la página.
+- **Rueda del ratón PS/2** (protocolo IntelliMouse): antes solo funcionaba con ratones USB.
+- **Formularios completos**: las casillas se marcan y desmarcan, los botones de opción se excluyen entre sí, y los `<select>` abren un **desplegable** propio para elegir; todo se envía con el formulario y `:checked` lo refleja.
+- **Pendiente:** las transiciones/animaciones CSS (los cambios son instantáneos).
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
