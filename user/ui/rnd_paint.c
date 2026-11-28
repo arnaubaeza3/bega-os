@@ -86,6 +86,7 @@ static void walk(int n, float ox, float oy, int layer, int clip, int fixed, int 
             else { struct ditem *d = add(DI_FIELD, cx, cy, cw, ch, lay, clip, fixed); if (d) { d->node = n; d->col = fade(s->color, o); d->c = (int)(s->fsize + 0.5f); d->face = (u8)rl_face(s); d->link = r->link; } }
         }
         else if (t == T_SELECT || t == T_TEXTAREA) { struct ditem *d = add(DI_FIELD, cx, cy, cw, ch, lay, clip, fixed); if (d) { d->node = n; d->col = fade(s->color, o); d->c = (int)(s->fsize + 0.5f); d->face = (u8)rl_face(s); } }
+        else if (t == T_AUDIO) { struct ditem *d = add(DI_FIELD, cx, cy, cw, ch, lay, clip, fixed); if (d) { d->node = n; d->c = -1; } }
         else if (t == T_SVG) { struct ditem *d = add(DI_SVG, cx, cy, cw, ch, lay, clip, fixed); if (d) { d->node = n; d->col = fade(s->color, o); d->link = r->link; } }
         else if (t == T_VIDEO || t == T_IFRAME || t == T_EMBED || t == T_OBJECT || t == T_CANVAS) {
             if (r->img >= 0) { struct ditem *d = add(DI_IMG, cx, cy, cw, ch, lay, clip, fixed); if (d) { d->b = r->img; d->c = 2; d->link = r->link; } }
@@ -581,6 +582,58 @@ void rp_svg_reset(void) { for (int i = 0; i < nsvc; i++) free(SVC[i].px); nsvc =
 // ---------------- Dibujo ----------------
 static void draw_field(Surf *s, struct ditem *d, int x, int y, int focus, int caret) {
     int n = d->node; struct rnode *r = &R.n[n]; int t = r->tag;
+    if (d->c < 0 && t == T_AUDIO) {                          // reproductor de audio
+        int vw, vh, st, pos, dur, kb; const char *msg;
+        web_video(n, &vw, &vh, &st, &pos, &dur, &msg, &kb);
+        int W = (int)d->w, H = (int)d->h; if (H > 54) { y += (H - 54) / 2; H = 54; }
+        rrect(s, x, y, W, H, H / 2, 0xF1F3F4, 255);
+        int bx = x + 14, by = y + H / 2;
+        rrect(s, bx, by - 15, 30, 30, 15, 0x1A73E8, 255);
+        if (st == 2) { fill(s, bx + 10, by - 7, 4, 14, 0xFFFFFF); fill(s, bx + 17, by - 7, 4, 14, 0xFFFFFF); }
+        else for (int k = 0; k < 12; k++) { int hh = 14 - k * 14 / 12; fill(s, bx + 11 + k, by - hh / 2, 1, hh, 0xFFFFFF); }
+        char b[140], nb[16];
+        if (st == 1) { ustrcpy(b, "Cargando... ", 140); ustrcat(b, itoa_u(nb, (u64)kb), 140); ustrcat(b, " KB", 140); }
+        else if (st == 4) ustrcpy(b, msg, 140);
+        else { int a = pos / 1000, z = dur / 1000; b[0] = 0;
+            ustrcat(b, itoa_u(nb, (u64)(a / 60)), 140); ustrcat(b, a % 60 < 10 ? ":0" : ":", 140); ustrcat(b, itoa_u(nb, (u64)(a % 60)), 140);
+            ustrcat(b, " / ", 140);
+            ustrcat(b, itoa_u(nb, (u64)(z / 60)), 140); ustrcat(b, z % 60 < 10 ? ":0" : ":", 140); ustrcat(b, itoa_u(nb, (u64)(z % 60)), 140); }
+        int l = ustrlen(b); float tw = rl_text_w(0, 13, b, l, 0);
+        rp_text(s, 0, 13, bx + 42, by + 5, b, l, 0xFF202124, 0);
+        int px0 = bx + 42 + (int)tw + 14, px1 = x + W - 22;
+        if (st != 1 && st != 4 && px1 - px0 > 30) {
+            rrect(s, px0, by - 2, px1 - px0, 4, 2, 0xC4C7C5, 255);
+            int f = dur > 0 ? (int)((long)(px1 - px0) * (pos > dur ? dur : pos) / dur) : 0;
+            if (f > 0) rrect(s, px0, by - 2, f, 4, 2, 0x1A73E8, 255);
+            rrect(s, px0 + f - 6, by - 6, 12, 12, 6, 0x1A73E8, 255);
+        }
+        return;
+    }
+    if (d->c < 0 && t == T_VIDEO) {                          // vídeo: la imagen actual, la carga o el botón
+        int vw, vh, st, pos, dur, kb; const char *msg;
+        const u32 *fr = web_video(n, &vw, &vh, &st, &pos, &dur, &msg, &kb);
+        int W = (int)d->w, H = (int)d->h;
+        if (fr && vw > 0 && vh > 0) {
+            fill(s, x, y, W, H, 0);
+            int tw = W, th = (int)((long)vh * W / vw); if (th > H) { th = H; tw = (int)((long)vw * H / vh); }
+            int ox = x + (W - tw) / 2, oy = y + (H - th) / 2;
+            int y0 = oy > s->cy0 ? oy : s->cy0, y1 = oy + th < s->cy1 ? oy + th : s->cy1, x0 = ox > s->cx0 ? ox : s->cx0, x1 = ox + tw < s->cx1 ? ox + tw : s->cx1;
+            for (int yy = y0; yy < y1; yy++) { const u32 *src = fr + (long)((yy - oy) * vh / th) * vw; u32 *dst = s->px + (long)yy * s->stride;
+                for (int xx = x0; xx < x1; xx++) dst[xx] = src[(xx - ox) * vw / tw]; }
+            if (dur > 0) { fill(s, x, y + H - 4, W, 4, 0x3A3A3A); fill(s, x, y + H - 4, (int)((long)W * (pos > dur ? dur : pos) / dur), 4, 0xFF3B30); }
+            if (st == 3 || st == 5) { rrect(s, x + W / 2 - 34, y + H / 2 - 24, 68, 48, 14, 0x000000, 160); for (int k = 0; k < 20; k++) { int hh = 20 - k; fill(s, x + W / 2 - 8 + k, y + H / 2 - hh / 2, 1, hh, 0xFFFFFF); } }
+            return;
+        }
+        if (st == 1 || st == 4) {
+            char b[140], nb[16];
+            if (st == 1) { ustrcpy(b, "Cargando vídeo... ", 140); ustrcat(b, itoa_u(nb, (u64)kb), 140); ustrcat(b, " KB", 140); }
+            else ustrcpy(b, msg, 140);
+            int l = ustrlen(b); float tw = rl_text_w(0, 14, b, l, 0);
+            rrect(s, x + W / 2 - (int)tw / 2 - 14, y + H / 2 - 18, (int)tw + 28, 36, 10, 0x000000, 190);
+            rp_text(s, 0, 14, x + W / 2 - tw / 2, y + H / 2 + 5, b, l, 0xFFFFFFFF, 0);
+            return;
+        }
+    }
     if (d->c < 0) {                                          // vídeo / contenido incrustado
         int cx = x + (int)d->w / 2, cy = y + (int)d->h / 2;
         if (d->w > 60 && d->h > 40) {
@@ -729,7 +782,7 @@ int rp_hit(int x, int y, int scroll, int *node) {
         if (d->kind == DI_TEXT) iy = d->y - d->r - dy;
         if (x < ix - 1 || x >= ix + iw + 1 || y < iy || y >= iy + ih) continue;
         if (d->a >= 0) { struct clipr *c = &CL[d->a]; int cdy = c->fixed ? 0 : scroll; if (x < c->x0 || x >= c->x1 || y < c->y0 - cdy || y >= c->y1 - cdy) continue; }
-        if (d->kind == DI_FIELD || d->kind == DI_CHECK) { if (d->c >= 0 || d->kind == DI_CHECK) { *node = d->node; return d->link; } }
+        if (d->kind == DI_FIELD || d->kind == DI_CHECK) { if (d->c >= 0 || d->kind == DI_CHECK || (R.n[d->node].tag == T_VIDEO || R.n[d->node].tag == T_AUDIO)) { *node = d->node; return d->link; } }
         if (d->link >= 0) return d->link;
         if (d->kind == DI_RECT || d->kind == DI_IMG || d->kind == DI_GRAD) {     // un fondo opaco tapa lo de debajo
             if (d->node >= 0) { int ln = R.n[d->node].link; if (ln >= 0) return ln; }

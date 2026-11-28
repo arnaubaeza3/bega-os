@@ -591,6 +591,7 @@ static void draw_desktop(Surf *s) {
 
 static void desktop_enter(void) {
     state = ST_DESKTOP;
+    { extern void snd_chime(void); snd_chime(); }            // sonido de bienvenida
     info_refresh();
     fs_init(info.user);                                   // archivos (y ajustes) desde el disco, si lo hay
     if (fs_set[0] > 0 && fs_set[0] <= 5 && fs_set[0] - 1 != ui_wallpaper) { ui_wallpaper = fs_set[0] - 1; make_wallpaper(); }
@@ -864,6 +865,7 @@ int main(void) {
         if (web_poll()) busy = 1;                       // el navegador está cargando
         { extern int mei_animating(void); if (mei_animating()) busy = 1; }   // el núcleo de Mei se mueve
         if (state == ST_DESKTOP && widgets_poll()) busy = 1;
+        extern int snd_poll(void), snd_state(void); snd_poll(); int sbusy = snd_state() == 1;   // alimentar el sonido
         int dirty = busy || dmg_any || cur_x != mx || cur_y != my;
         if (dirty && frame_now - last_present >= 16) {
             present(); last_present = frame_now; frames++;
@@ -871,7 +873,7 @@ int main(void) {
             dirty = busy;
         }
         i64 r;
-        if (dirty || dmg_any || cur_x != mx || cur_y != my) {
+        if (dirty || sbusy || dmg_any || cur_x != mx || cur_y != my) {
             r = bega_recv_now(H_INPUT, ev, sizeof ev);
             if (r == E_AGAIN) {
                 u64 spent = now_ms() - last_present;

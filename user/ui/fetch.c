@@ -177,7 +177,7 @@ static void finish(struct fetch *f) {
 int fetch_poll(struct fetch *f) {
     if (!fetch_busy(f)) return 0;
     u64 now = bega_time() / 1000000;
-    if (now - f->t0 > 20000) { fail(f); return 0; }
+    if (now - f->t0 > (f->cap > FETCH_MAX ? 240000u : 20000u)) { fail(f); return 0; }   // los vídeos tienen más tiempo
     if (f->state == F_RESOLVE) {
         i64 ip = bega_net_resolve(H_NET, f->host, (u64)ustrlen(f->host));
         if (ip == E_AGAIN) return 1;

@@ -151,4 +151,5 @@ const u32 *web_img_scaled(int id, int w, int h);         // píxeles al tamaño 
 int  web_new_link(const char *href);
 void web_resolve(const char *href, char *out);
 const char *web_field_value(int node);
+const u32 *web_video(int node, int *w, int *h, int *state, int *pos, int *dur, const char **msg, int *kb);
 #endif

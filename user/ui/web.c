@@ -1088,6 +1088,88 @@ static void rm_submit(int node, int submitter) {
     else { ustrcat(act, "?", 300); ustrcat(act, data, 300); go(act, 1); }
 }
 
+// ---------------- Vídeo (MP4 H.264) ----------------
+#define VMAX (96 << 20)
+static struct { int node, state, w, h, n, dur, tpause, aud, afr, arate; struct fetch f; u64 t0; const u32 *frame; const short *pcm; char msg[110]; } V = { .node = -1 };
+void snd_stop(void); void snd_play(const short *pcm, int frames, int rate, int from); int snd_pos(void); int snd_done(void);
+void snd_pause(void); void snd_resume(void); int snd_present(void);
+enum { V_NONE, V_LOAD, V_PLAY, V_PAUSE, V_ERR, V_END };
+static void vid_stop(void) { fetch_reset(&V.f); bv_close(); if (V.aud) { snd_stop(); bm_close(); V.pcm = 0; } V.aud = 0; V.node = -1; V.state = V_NONE; V.frame = 0; }
+static int vid_src(int node, char *out) {
+    const char *s = rh_attr(node, "src");
+    if (!s || !s[0]) for (int c = R.n[node].first; c >= 0; c = R.n[c].next) if (R.n[c].type == N_ELEM && R.n[c].tag == T_SOURCE) {
+        const char *t = rh_attr(c, "type"), *u = rh_attr(c, "src"); if (!u) continue;
+        if ((t && (has_sub(t, "mp4") || has_sub(t, "mpeg"))) || has_sub(u, ".mp4") || has_sub(u, ".mp3")) { s = u; break; }
+        if (!s) s = u;
+    }
+    if (!s || !s[0] || pfx(s, "blob:")) return 0;
+    resolve_href(s, out); return 1;
+}
+static void vid_click(int node) {
+    u64 now = bega_time() / 1000000;
+    if (V.node == node) {
+        if (V.aud) {                                         // audio: el reloj lo lleva la tarjeta de sonido
+            if (V.state == V_PLAY) { snd_pause(); V.state = V_PAUSE; }
+            else if (V.state == V_PAUSE) { snd_resume(); V.state = V_PLAY; }
+            else if (V.state == V_END && V.pcm) { snd_play(V.pcm, V.afr, V.arate, 0); V.state = V_PLAY; }
+            return;
+        }
+        if (V.state == V_PLAY) { V.tpause = (int)(now - V.t0); V.state = V_PAUSE; return; }
+        if (V.state == V_PAUSE) { V.t0 = now - (u64)V.tpause; V.state = V_PLAY; return; }
+        if (V.state == V_END && V.f.body) {                  // otra vez desde el principio
+            if (!bv_open(V.f.body, V.f.blen, &V.w, &V.h, &V.n, &V.dur)) { V.state = V_PLAY; V.t0 = now; }
+            return;
+        }
+        if (V.state == V_LOAD) return;
+    }
+    vid_stop(); V.node = node; V.aud = R.n[node].tag == T_AUDIO;
+    if (V.aud && !snd_present()) { V.state = V_ERR; ustrcpy(V.msg, "Este equipo no tiene una tarjeta de sonido que Bega conozca.", 110); return; }
+    char url[300];
+    if (!vid_src(node, url)) { V.state = V_ERR; ustrcpy(V.msg, "Este vídeo no tiene una dirección que Bega pueda abrir (usa streaming).", 110); return; }
+    if (!V.f.buf) { V.f.buf = ui_alloc((u64)VMAX + 16); V.f.cap = VMAX; }
+    if (!V.f.buf || fetch_start(&V.f, url)) { V.state = V_ERR; ustrcpy(V.msg, "No se pudo empezar la descarga del vídeo.", 110); return; }
+    V.state = V_LOAD;
+}
+static int vid_poll(void) {
+    if (V.state == V_LOAD) {
+        if (fetch_poll(&V.f)) { static u64 last; u64 n2 = bega_time() / 1000000; if (n2 - last > 250) { last = n2; wdamage(); } return 1; }
+        if (fetch_ok(&V.f) && V.f.blen > 0 && V.aud) {
+            if (!bm_decode((const unsigned char *)V.f.body, V.f.blen, &V.pcm, &V.afr, &V.arate)) {
+                V.dur = (int)((long)V.afr * 1000 / V.arate); snd_play(V.pcm, V.afr, V.arate, 0); V.state = V_PLAY;
+            } else { V.state = V_ERR; ustrcpy(V.msg, bm_error(), 110); }
+        } else if (fetch_ok(&V.f) && V.f.blen > 0) {
+            if (!bv_open(V.f.body, V.f.blen, &V.w, &V.h, &V.n, &V.dur)) { V.state = V_PLAY; V.t0 = bega_time() / 1000000; }
+            else { V.state = V_ERR; ustrcpy(V.msg, bv_error(), 110); }
+        } else { V.state = V_ERR; ustrcpy(V.msg, V.f.len >= V.f.cap ? "El vídeo es demasiado grande (más de 96 MB)." : "No se pudo descargar el vídeo.", 110); }
+        wdamage(); return 1;
+    }
+    if (V.state == V_PLAY && V.aud) {
+        static u64 last; u64 now = bega_time() / 1000000;
+        if (snd_done()) { V.state = V_END; wdamage(); return 1; }
+        if (now - last >= 250) { last = now; wdamage(); }
+        return 1;
+    }
+    if (V.state == V_PLAY) {
+        static u64 last; u64 now = bega_time() / 1000000;
+        if (now - last < 15) return 1;
+        last = now;
+        int done; V.frame = bv_at((int)(now - V.t0), &done);
+        if (done && (int)(now - V.t0) >= V.dur) V.state = V_END;
+        if (W && W->w) damage(W->w->x, W->w->y + 38 + TOOL_H, W->w->w, W->w->h - 38 - TOOL_H);
+        return 1;
+    }
+    return 0;
+}
+// Para el dibujo: la imagen actual del vídeo de ese nodo
+const u32 *web_video(int node, int *w, int *h, int *state, int *pos, int *dur, const char **msg, int *kb) {
+    *state = V.node == node ? V.state : V_NONE;
+    *w = V.w; *h = V.h; *msg = V.msg; *dur = V.dur; *kb = V.f.len / 1024;
+    u64 now = bega_time() / 1000000;
+    if (V.aud) { *pos = V.state == V_END ? V.dur : (V.state == V_PLAY || V.state == V_PAUSE) ? snd_pos() : 0; return 0; }
+    *pos = V.state == V_PLAY ? (int)(now - V.t0) : V.state == V_PAUSE ? V.tpause : V.state == V_END ? V.dur : 0;
+    return V.node == node && V.state >= V_PLAY && V.state != V_ERR ? V.frame : 0;
+}
+
 // ---------------- Carga ----------------
 static void stop_load(void) {
     if (W->lstate >= L_CONNECT && W->sock >= 0) bega_net_close(H_NET, W->sock);
@@ -1137,6 +1219,7 @@ static int meta_refresh(const char *b, int n, char *out) {
     return 0;
 }
 static void go(const char *u0, int push) {
+    vid_stop();
     char u[300]; ustrcpy(u, u0, 300);
     int n = ustrlen(u); while (n && is_sp(u[n - 1])) u[--n] = 0;
     unwrap_redirect(u);                                   // enlaces de buscador que solo redirigen
@@ -1276,6 +1359,30 @@ no_refresh:
     js_stop();
     if (html && bl > 0 && !own_view && find_ci(body, bl, 0, "<script") >= 0) js_begin(body, bl);   // JavaScript (QuickJS)
     W->secure_page = W->https;
+    int is_video = pfx(ctype, "video/mp4") || pfx(ctype, "video/quicktime");
+    int is_audio = pfx(ctype, "audio/mpeg") || pfx(ctype, "audio/mp3");
+    if (is_audio) {
+        char cur[300]; current_url(cur);
+        static char ap[1400]; char *name = cur; for (char *q = cur; *q; q++) if (*q == '/') name = q + 1;
+        ustrcpy(ap, "<html><head><title>", 1400); ustrcat(ap, name, 1400);
+        ustrcat(ap, "</title></head><body style=\"margin:0;background:linear-gradient(160deg,#101826,#1d1030);height:100vh;font-family:sans-serif;color:#fff\">"
+            "<div style=\"max-width:520px;margin:0 auto;padding-top:22vh;text-align:center\"><div style=\"width:120px;height:120px;margin:0 auto 22px;border-radius:28px;background:#7c5cff;font-size:34px;font-weight:bold;line-height:120px\">MP3</div>"
+            "<div style=\"font-size:22px;font-weight:bold;margin-bottom:6px\">", 1400);
+        ustrcat(ap, name, 1400);
+        ustrcat(ap, "</div><div style=\"color:#a9b1c7;font-size:14px;margin-bottom:26px\">Audio MP3</div><audio controls data-bega-auto style=\"width:100%\" src=\"", 1400);
+        ustrcat(ap, cur, 1400); ustrcat(ap, "\"></audio></div></body></html>", 1400);
+        W->raw_body = ap; W->raw_bl = ustrlen(ap); W->raw_plain = 0; layout_page(ap, W->raw_bl, 0);
+        for (int i = 0; i < R.nn; i++) if (R.n[i].type == N_ELEM && R.n[i].tag == T_AUDIO && rh_attr(i, "data-bega-auto")) { vid_click(i); break; }
+    } else
+    if (is_video) {
+        char cur[300]; current_url(cur);
+        static char vp[900]; char *name = cur; for (char *q = cur; *q; q++) if (*q == '/') name = q + 1;
+        ustrcpy(vp, "<html><head><title>", 900); ustrcat(vp, name, 900);
+        ustrcat(vp, "</title></head><body style=\"margin:0;background:#000\"><video data-bega-auto style=\"display:block;width:100%;height:100vh;object-fit:contain\" src=\"", 900);
+        ustrcat(vp, cur, 900); ustrcat(vp, "\"></video></body></html>", 900);
+        W->raw_body = vp; W->raw_bl = ustrlen(vp); W->raw_plain = 0; layout_page(vp, W->raw_bl, 0);
+        for (int i = 0; i < R.nn; i++) if (R.n[i].type == N_ELEM && R.n[i].tag == T_VIDEO && rh_attr(i, "data-bega-auto")) { vid_click(i); break; }
+    } else
     if (!html && !plain && ctype[0]) {
         char msg[200] = "Bega Web todavía no muestra este tipo de contenido: "; ustrcat(msg, ctype, 200); ustrcat(msg, ".", 200);
         show_error("Archivo no compatible", msg, 0, 0);
@@ -1554,7 +1661,7 @@ static void smooth_by(int px);
 int web_poll(void) {
     if (!W) return 0;
     int an = scroll_anim();
-    if (W->lstate == L_IDLE && !W->home) { int jb = js_poll(); return imgs_poll() | an | jb; }
+    if (W->lstate == L_IDLE && !W->home) { int jb = js_poll(); int vb = vid_poll(); return imgs_poll() | an | jb | vb; }
     if (W->lstate == L_IDLE) return 0;
     u64 now = bega_time() / 1000000;
     tdamage();                                          // la barra de progreso se mueve
@@ -2016,6 +2123,7 @@ void web_click(struct win *w, int x, int y) {
     }
     if (RM) {
         int node = -1; int l = rp_hit(x, y - TOOL_H, W->scroll, &node);
+        if (node >= 0 && (R.n[node].tag == T_VIDEO || R.n[node].tag == T_AUDIO)) { vid_click(node); damage_win(w); return; }
         rm_focus = field_editable(node) ? node : -1;
         if (node >= 0 && R.n[node].tag == T_INPUT && rh_attr(node, "type") && (rh_attr(node, "type")[0] == 's' || rh_attr(node, "type")[0] == 'i') && l < 0) rm_submit(node, node);
         if (l >= 0) {
