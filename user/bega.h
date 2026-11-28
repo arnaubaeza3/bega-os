@@ -101,13 +101,14 @@ __attribute__((noreturn, used)) void _start(void) { bega_exit(main()); }
 
 // ---- Red (solo con el permiso de red; todo sin esperar: E_AGAIN = "aún no") ----
 struct bega_net_status { u8 mac[6], link, have_ip; u32 ip, mask, gw, dns; char nic[32]; };
-enum { NET_STATUS, NET_RESOLVE, NET_CONNECT, NET_SEND, NET_RECV, NET_STATE, NET_CLOSE };
+enum { NET_STATUS, NET_RESOLVE, NET_CONNECT, NET_SEND, NET_RECV, NET_STATE, NET_CLOSE, NET_RANDOM };
 static inline i64 bega_net_status(i64 h, struct bega_net_status *st) { return sc4(SYS_NET, h, NET_STATUS, (i64)st, 0); }
 static inline i64 bega_net_resolve(i64 h, const char *name, u64 len) { return sc4(SYS_NET, h, NET_RESOLVE, (i64)name, (i64)len); }
 static inline i64 bega_net_connect(i64 h, u32 ip, u16 port) { return sc4(SYS_NET, h, NET_CONNECT, ip, port); }
 static inline i64 bega_net_send(i64 h, i64 s, const void *b, u64 n) { return sc4(SYS_NET, h, NET_SEND | s << 8, (i64)b, (i64)n); }
 static inline i64 bega_net_recv(i64 h, i64 s, void *b, u64 n) { return sc4(SYS_NET, h, NET_RECV | s << 8, (i64)b, (i64)n); }
 static inline i64 bega_net_state(i64 h, i64 s) { return sc4(SYS_NET, h, NET_STATE | s << 8, 0, 0); }   // 0 conectando, 1 abierta, 2 cerrada, <0 error
+static inline i64 bega_net_random(i64 h, void *b, u64 n) { return sc4(SYS_NET, h, NET_RANDOM, (i64)b, (i64)n); }
 static inline i64 bega_net_close(i64 h, i64 s) { return sc4(SYS_NET, h, NET_CLOSE | s << 8, 0, 0); }
 
 #endif
