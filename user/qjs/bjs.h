@@ -1,0 +1,32 @@
+// Bega OS — puente entre la interfaz y QuickJS (JavaScript completo). Creado por Arnau.
+// Este archivo no incluye nada de QuickJS: la interfaz solo ve estas funciones.
+#ifndef BEGA_BJS_H
+#define BEGA_BJS_H
+
+// ---- Terminal: un intérprete que recuerda variables entre órdenes ----
+// Devuelve el resultado como texto; console.log va a la misma salida (líneas separadas por \n).
+void bjs_term_eval(const char *code, char *out, int max);
+
+// ---- Páginas web ----
+int   bjs_page_begin(const char *html, int len, const char *url);   // crea el DOM; devuelve nº de <script>
+int   bjs_script_src(int i, char *url, int max);                     // 1 si es externo (y su dirección)
+void  bjs_script_run_inline(int i);
+void  bjs_script_run_code(int i, const char *code, int len);
+void  bjs_page_ready(void);                  // DOMContentLoaded + load
+void  bjs_tick(void);                         // temporizadores y promesas pendientes
+int   bjs_dirty(void);                        // ¿ha cambiado la página desde la última vez?
+char *bjs_page_html(int *len);                // HTML actual (liberar con bjs_free)
+void  bjs_free(void *p);
+void  bjs_click(int id);                      // clic en un elemento con data-bega-click
+void  bjs_set_url(const char *url);
+int   bjs_active(void);
+void  bjs_page_end(void);                     // libera el JavaScript de la página
+// Lo que pide la página: navegar, avisos, peticiones de red, mensajes de la consola
+int   bjs_take_nav(char *url, int max);
+int   bjs_take_notify(char *msg, int max);
+int   bjs_take_request(int *id, char *url, int max);                 // 1 si hay una petición nueva
+void  bjs_request_done(int id, int status, const char *body, int len, const char *url);
+int   bjs_take_log(char *line, int max);
+int   bjs_errors(void);                       // nº de errores de la página
+unsigned long long bjs_heap_bytes(void);
+#endif
