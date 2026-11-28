@@ -1,7 +1,7 @@
 // Bega OS — apps del escritorio: Terminal, Monitor, Mei, Acerca de (y Bega Web en web.c).
 // Creado por Arnau.
 #include "ui.h"
-#include "js.h"
+#include "bjs.h"
 #include "fs.h"
 
 extern int cpu_pct[16];
@@ -140,21 +140,21 @@ static void run(struct win *w, struct term *t, const char *c) {
         tputs(t, "           eco <texto> > archivo   (>> para añadir al final)");
         tputs(t, "Sistema:   info  cpu  memoria  hora  fecha  encendido  procesos  permisos  quien");
         tputs(t, "Utilidades: calc <cuenta>  temporizador <5 min> [motivo]  alarma <07:30> [motivo]");
-        tputs(t, "           historial  limpiar  abrir <app>  mei <pregunta>  js <código>");
+        tputs(t, "           historial  limpiar  abrir <app>  mei <pregunta>  js <código JavaScript>");
         tputs(t, "Energía:   reiniciar  apagar        Trucos: ↑↓ historial, Tab completa nombres");
     } else if (starts(c, "limpiar") || starts(c, "clear")) t->n = 0;
     else if (starts(c, "eco ") || starts(c, "echo ")) tputs(t, c + (c[1] == 'c' ? 4 : 5));
     else if (starts(c, "quien")) { ustrcpy(b, "Eres ", 128); ustrcat(b, info.user, 128); ustrcat(b, ". Sesion abierta con el llavero de Bega.", 128); tputs(t, b); }
     else if (starts(c, "mei ")) { mei_answer(c + 6, b, 128); tputs(t, b); }
-    else if (starts(c, "js ") || !ustrcmp_(c, "js")) {          // BegaScript: el intérprete de JavaScript propio
-        static struct js_host h; static char out[600];
-        for (int i = 0; i < (int)sizeof h; i++) ((char *)&h)[i] = 0;
-        if (!c[2]) { tputs(t, "BegaScript (JavaScript propio). Ej: js var a=[3,1,2]; a.reverse()"); return; }
-        js_eval(c + 3, out, sizeof out, &h);
-        if (h.outlen) { char line[TC]; int k = 0; for (int i = 0; i < h.outlen; i++) { if (h.out[i] == '\n' || k >= TC - 2) { line[k] = 0; tputs(t, line); k = 0; } else line[k++] = h.out[i]; } }
-        char line[TC]; int k = 0; line[k++] = '='; line[k++] = ' ';
-        for (int i = 0; out[i]; i++) { if (k >= TC - 2) { line[k] = 0; tputs(t, line); k = 0; } line[k++] = out[i]; }
-        line[k] = 0; tputs(t, line);
+    else if (starts(c, "js ") || !ustrcmp_(c, "js")) {          // JavaScript completo (QuickJS)
+        static char out[2400];
+        if (!c[2]) { tputs(t, "JavaScript completo (QuickJS). Ej: js [3,1,2].sort().map(x => x * 1.5)"); tputs(t, "Las variables se recuerdan entre órdenes: js let a = 2   y luego   js a ** 10"); return; }
+        bjs_term_eval(c + 3, out, sizeof out);
+        if (!out[0]) return;
+        char line[TC]; int k = 0; const char *o = out;
+        int multi = 0; for (const char *p = out; *p; p++) if (*p == '\n') multi = 1;
+        if (!multi) { line[k++] = '='; line[k++] = ' '; }
+        for (; ; o++) { if (!*o || *o == '\n' || k >= 88) { line[k] = 0; tputs(t, line); k = 0; if (!*o) break; if (*o != '\n') line[k++] = *o; continue; } line[k++] = *o; }
     }
     else if (starts(c, "abrir ")) {
         const char *a = c + 6;

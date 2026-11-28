@@ -34,6 +34,9 @@ void *ui_alloc(u64 size) { i64 a = bega_mem_alloc(H_MEM, size); return a > 0 ? (
 void info_refresh(void) { sc(SYS_INFO, h_sysinfo >= 0 ? h_sysinfo : H_DISPLAY, (i64)&info, 0); }
 
 u64 ui_now_secs(void);
+u64 ui_wall_secs(void) { return info.epoch ? info.epoch + bega_time() / 1000000000ull : 0; }   // para la biblioteca C (Date de JS)
+i64 ui_tz_secs(void) { return (i64)info.tz_min * 60; }
+u64 ui_mono_ns(void) { return bega_time(); }
 static u64 now_secs(void) { return ui_now_secs(); }
 u64 ui_now_secs(void) {
     if (!info.epoch) return 0;

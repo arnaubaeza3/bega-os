@@ -122,7 +122,7 @@ static int parse_compound(const char *s, int n, struct csel *c, int *spec) {
         else if (s[i] == '*') { i++; continue; }
         else if (!ident(s[i])) return 0;                         // :hover, [attr]...: no soportado
         int k = 0; char buf[28];
-        while (i < n && ident(s[i])) { if (k < 27) buf[k++] = (char)lower(s[i]); i++; }
+        while (i < n && ident(s[i])) { if (k < 27) buf[k++] = kind == 't' ? (char)lower(s[i]) : s[i]; i++; }   // clases e ids distinguen mayúsculas
         buf[k] = 0;
         if (!k) return 0;
         if (kind == 't') { for (int j = 0; j <= k && j < 12; j++) c->tag[j] = buf[j]; c->tag[11] = 0; *spec += 1; }
@@ -196,14 +196,14 @@ static int has_class(const char *list, const char *c) {
     for (const char *p = list; *p; ) {
         while (*p == ' ') p++;
         int k = 0; while (p[k] && p[k] != ' ') k++;
-        if (k == l) { int m = 1; for (int j = 0; j < l; j++) if (lower(p[j]) != c[j]) m = 0; if (m) return 1; }
+        if (k == l) { int m = 1; for (int j = 0; j < l; j++) if (p[j] != c[j]) m = 0; if (m) return 1; }
         p += k;
     }
     return 0;
 }
 static int match1(const struct csel *c, const struct celem *e) {
     if (c->tag[0] && !seq(c->tag, e->tag)) return 0;
-    if (c->id[0] && !seq(c->id, e->id)) return 0;
+    if (c->id[0]) { const char *a = c->id, *b = e->id; while (*a && *a == *b) { a++; b++; } if (*a || *b) return 0; }
     for (int k = 0; k < 2; k++) if (c->cls[k][0] && !has_class(e->cls, c->cls[k])) return 0;
     return 1;
 }

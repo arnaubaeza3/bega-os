@@ -398,5 +398,3 @@ void utf8_backspace(char *buf, int *len) {
 int text_s(Surf *s, const struct font *f, int x, int y, const char *str, u32 c, int k) { (void)k; return text(s, f, x, y, str, c); }
 
 // El compilador puede emitir llamadas a memset/memcpy (p. ej. al inicializar arrays)
-void *memset(void *d, int c, unsigned long n) { u8 *p = d; while (n--) *p++ = (u8)c; return d; }
-void *memcpy(void *d, const void *s, unsigned long n) { u8 *p = d; const u8 *q = s; while (n--) *p++ = *q++; return d; }

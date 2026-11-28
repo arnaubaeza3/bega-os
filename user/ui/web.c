@@ -22,7 +22,7 @@
 #include "fetch.h"
 #include "css.h"
 #include "sites.h"
-#include "js.h"
+#include "bjs.h"
 static void urlenc(char *dst, int max, const char *src);
 static void set_cookie(const char *v);
 static void resolve_href(const char *href, char *out);
@@ -187,7 +187,7 @@ static int latin(int cp, char *out) {
 }
 
 static struct hs {
-    int bold, head, pre, skip, in_title, li_depth, ol_n[8], ol_d[8], italic, quote, hide; char hide_tag[16];
+    int bold, head, pre, skip, in_title, li_depth, ol_n[8], ol_d[8], italic, quote, hide, jl_depth; char hide_tag[16], jl_tag[16];
     char word[260]; int wl;
 } H;
 static int style_now(void) {
@@ -313,7 +313,7 @@ static int css_push(const char *nm, const char *t, int tl) {
     struct est *p = nst ? &est[nst - 1] : 0, *e = &est[nst];
     struct celem *c = &cel[nst];
     ustrcpy(c->tag, nm, 12);
-    attr(t, tl, "id", c->id, sizeof c->id); for (int i = 0; c->id[i]; i++) c->id[i] = (char)lower(c->id[i]);
+    attr(t, tl, "id", c->id, sizeof c->id);
     attr(t, tl, "class", c->cls, sizeof c->cls);
     nst++;
     char sty[400]; int sl = attr(t, tl, "style", sty, sizeof sty) ? ustrlen(sty) : 0;
@@ -364,6 +364,18 @@ static void tag(const char *t, int tl) {
         if (IS(H.hide_tag)) { if (close) H.hide--; else if (tl && t[tl - 1] != '/') H.hide++; }
         return;
     }
+    // elementos con clic de JavaScript (data-bega-click los pone el DOM de Bega): se pulsan como enlaces
+    if (H.jl_depth && IS(H.jl_tag) && !is_void(nm)) {
+        if (close) { if (--H.jl_depth == 0) { flush_word(); cur_link = -1; L.x += 14; } } else H.jl_depth++;
+    } else if (!close && !H.skip && cur_link < 0 && !IS("a") && !is_void(nm)) {
+        char v[12];
+        if (attr(t, tl, "data-bega-click", v, sizeof v)) {
+            char h[24] = "bega-click:"; ustrcat(h, v, 24);
+            flush_word(); cur_link = new_link(h); ustrcpy(H.jl_tag, nm, 16); H.jl_depth = 1;
+            if (!L.at_line_start) L.x += 14;                    // sitio para el fondo del botón
+            L.pend_space = 0;
+        }
+    }
     if (dmode && !close && !H.skip && (IS("div") || IS("ul") || IS("section") || IS("nav") || IS("span") || IS("label") || IS("input") || IS("a") || IS("li") || IS("p"))
         && (is_jsonly(t, tl) || ((IS("span") || IS("div") || IS("a")) && aria_hidden(t, tl)))) {
         flush_word(); if (!IS("input") && !IS("label")) { H.hide = 1; ustrcpy(H.hide_tag, nm, 16); } return;
@@ -372,6 +384,7 @@ static void tag(const char *t, int tl) {
         ((IS("div") || IS("ul") || IS("section") || IS("span") || IS("table") || IS("header")) && is_clutter(t, tl)))) {
         flush_word(); H.hide = 1; ustrcpy(H.hide_tag, nm, 16); return;
     }
+    if (IS("button") && (H.jl_depth || (close && !H.skip))) { if (!close) { flush_word(); } else { flush_word(); L.pend_space = 1; } if (!(close && H.skip)) return; }
     if (IS("script") || IS("style") || IS("noscript") || IS("svg") || IS("template") || IS("select") || IS("button") || IS("textarea")) {
         if (close) { if (H.skip) H.skip--; } else H.skip++;
         return;
@@ -727,81 +740,88 @@ static int query_param(const char *path, const char *name, char *out, int max) {
     return 0;
 }
 
-// ---------------- JavaScript de la página ----------------
-static struct js_host jh;
-static void jbuf_add(char *dst, int *n, int cap, const char *s, int l) { if (*n + l > cap) l = cap - *n; if (l > 0) { mcpy(dst + *n, s, l); *n += l; } }
-// Ejecuta los <script> en línea en orden. Lo que escriben con document.write
-// ocupa el lugar del script; los cambios con innerHTML/textContent se aplican
-// después sobre el HTML. Devuelve el HTML nuevo (en la zona de memoria de la página).
-static int run_scripts(char *h, int n, char **out, int *outn) {
-    int cap = n + (512 << 10);
-    char *o = img_arena_alloc((u64)cap + 1);
-    if (!o) return -1;
-    static char wb[JS_WRITEMAX + 1];
-    for (int i = 0; i < (int)sizeof jh; i++) ((char *)&jh)[i] = 0;
-    jh.wbuf = wb; jh.max_steps = 3000000;
-    { u64 t = ui_now_secs(); i64 z = (i64)(t / 86400) + 719468, era = z / 146097, doe = z - era * 146097;
-      i64 yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365, doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
-      jh.day = (int)(doy - (153 * mp + 2) / 5 + 1); jh.month = (int)(mp < 10 ? mp + 3 : mp - 9); jh.year = (int)(yoe + era * 400 + (jh.month <= 2));
-      jh.hour = (int)(t / 3600 % 24); jh.minute = (int)(t / 60 % 60); jh.epoch_ms = (long long)t * 1000; }
-    int on = 0, total = 0, ok = 0, first = 1, a = 0;
-    for (;;) {
-        int s0 = find_ci(h, n, a, "<script");
-        if (s0 < 0) { jbuf_add(o, &on, cap, h + a, n - a); break; }
-        int s1 = find_ci(h, n, s0, ">"); if (s1 < 0) { jbuf_add(o, &on, cap, h + a, n - a); break; }
-        int s2 = find_ci(h, n, s1, "</script"); if (s2 < 0) s2 = n;
-        int s3 = find_ci(h, n, s2, ">"); s3 = s3 < 0 ? n : s3 + 1;
-        jbuf_add(o, &on, cap, h + a, s0 - a);
-        char src[8], type[48];
-        int ext = attr(h + s0 + 1, s1 - s0 - 1, "src", src, sizeof src);
-        int js = !attr(h + s0 + 1, s1 - s0 - 1, "type", type, sizeof type) || !type[0] || has_sub(type, "javascript") || has_sub(type, "ecmascript");
-        if (!ext && js && s2 > s1 + 1) {
-            total++;
-            jh.wlen = 0; wb[0] = 0;
-            if (js_run(h + s1 + 1, s2 - s1 - 1, &jh, !first) == 0) ok++;
-            first = 0;
-            jbuf_add(o, &on, cap, wb, jh.wlen);             // lo escrito con document.write
-        } else if (ext) total++;
-        a = s3;
+// ---------------- JavaScript de la página (QuickJS + DOM de Bega) ----------------
+// La página se dibuja primero tal cual llega; luego se ejecutan sus <script> en orden (los
+// externos se descargan uno a uno) y, cada vez que el JavaScript cambia el DOM, se vuelve a
+// dibujar con el HTML nuevo. Temporizadores, promesas, fetch y clics siguen funcionando.
+static struct {
+    int active, n, next, ready, fetching, req_id, req_busy, relayout, ran, failed;
+    struct fetch f, rf;
+    char *html; int hlen;
+    u64 last_layout, t_start;
+    char req_url[400];
+} J;
+static void js_stop(void) {
+    if (J.active || bjs_active()) bjs_page_end();
+    fetch_reset(&J.f); fetch_reset(&J.rf);
+    if (J.html) { bjs_free(J.html); J.html = 0; }
+    J.active = 0; J.n = J.next = J.ready = J.fetching = J.req_busy = J.relayout = J.ran = J.failed = 0;
+}
+static char status_base[80];
+static void js_status(void) {
+    char b[12];
+    ustrcpy(W->jsinfo, "JS ", 40); ustrcat(W->jsinfo, itoa_u(b, (u64)J.ran), 40); ustrcat(W->jsinfo, "/", 40); ustrcat(W->jsinfo, itoa_u(b, (u64)J.n), 40);
+    int e = bjs_errors(); if (e) { ustrcat(W->jsinfo, " · ", 40); ustrcat(W->jsinfo, itoa_u(b, (u64)e), 40); ustrcat(W->jsinfo, e == 1 ? " error" : " errores", 40); }
+    if (status_base[0] && W->lstate == L_IDLE) { char st[130]; ustrcpy(st, status_base, 130); ustrcat(st, " · ", 130); ustrcat(st, W->jsinfo, 130); set_status(st); }
+}
+static void js_begin(const char *body, int bl) {
+    js_stop();
+    char url[300]; current_url(url);
+    int n = bjs_page_begin(body, bl, url);
+    if (n <= 0) { if (n == 0) bjs_page_end(); return; }
+    J.active = 1; J.n = n; J.t_start = bega_time() / 1000000;
+    js_status();
+}
+static void go(const char *u0, int push);
+static void relayout_keep(const char *h, int n) {          // volver a maquetar sin perder la posición
+    int sc = W->scroll, so = W->show_out, ss = W->show_sum; char t[120]; ustrcpy(t, W->title, 120);
+    W->raw_body = (char *)h; W->raw_bl = n;
+    layout_page((char *)h, n, W->raw_plain);
+    if (!W->title[0]) ustrcpy(W->title, t, 120);
+    W->scroll = sc; W->show_out = so; W->show_sum = ss;
+    int maxs = W->page_h - W->vh; if (W->scroll > maxs) W->scroll = maxs > 0 ? maxs : 0;
+    relayout_pending = 0; wdamage();
+}
+static int js_poll(void) {
+    if (!J.active) return 0;
+    u64 now = bega_time() / 1000000; int busy = 1;
+    // 1) scripts en orden: como mucho ~25 ms de trabajo por fotograma
+    while (J.next < J.n && bega_time() / 1000000 - now < 25) {
+        char url[400];
+        if (bjs_script_src(J.next, url, sizeof url)) {
+            if (!J.fetching) { if (fetch_start(&J.f, url) == 0) J.fetching = 1; else { J.next++; J.failed++; continue; } }
+            if (fetch_poll(&J.f)) break;                        // sigue descargando
+            if (fetch_ok(&J.f) && J.f.blen > 0) { bjs_script_run_code(J.next, (const char *)J.f.body, J.f.blen); J.ran++; } else J.failed++;
+            fetch_reset(&J.f); J.fetching = 0; J.next++;
+        } else { bjs_script_run_inline(J.next); J.ran++; J.next++; }
+        js_status(); tdamage();
     }
-    o[on] = 0;
-    // innerHTML / textContent sobre elementos con id
-    for (int e = 0; e < jh.nedits; e++) {
-        struct js_edit *ed = &jh.edits[e];
-        char pat[80]; ustrcpy(pat, "id=\"", 80); ustrcat(pat, ed->id, 80); ustrcat(pat, "\"", 80);
-        int p = find_ci(o, on, 0, pat);
-        if (p < 0) { ustrcpy(pat, "id=", 80); ustrcat(pat, ed->id, 80); p = find_ci(o, on, 0, pat); }
-        if (p < 0) continue;
-        int st = p; while (st > 0 && o[st] != '<') st--;
-        char tg[16]; int k = 0; for (int i = st + 1; i < on && k < 15 && o[i] != ' ' && o[i] != '>'; i++) tg[k++] = (char)lower(o[i]); tg[k] = 0;
-        int gt = find_ci(o, on, p, ">"); if (gt < 0) continue;
-        char op[20] = "<", cl[20] = "</"; ustrcat(op, tg, 20); ustrcat(cl, tg, 20);
-        int depth = 1, q = gt + 1, end = -1;
-        while (q < on) {                                     // cierre que corresponde (con anidamiento)
-            int no = find_ci(o, on, q, op), nc = find_ci(o, on, q, cl);
-            if (nc < 0) break;
-            if (no >= 0 && no < nc) { depth++; q = no + 1; continue; }
-            if (--depth == 0) { end = nc; break; }
-            q = nc + 1;
+    if (J.next >= J.n && !J.ready) { bjs_page_ready(); J.ready = 1; js_status(); tdamage(); }
+    // 2) temporizadores y promesas
+    if (J.ready) bjs_tick();
+    // 3) peticiones de red de la página (fetch / XMLHttpRequest), de una en una
+    if (!J.req_busy) {
+        if (bjs_take_request(&J.req_id, J.req_url, sizeof J.req_url)) {
+            if (fetch_start(&J.rf, J.req_url) == 0) J.req_busy = 1; else bjs_request_done(J.req_id, 0, 0, 0, J.req_url);
         }
-        if (end < 0) continue;
-        int add = ed->len * (ed->text ? 5 : 1);
-        char *o2 = img_arena_alloc((u64)(on - (end - gt - 1) + add + 1));
-        if (!o2) break;
-        int m = 0; mcpy(o2, o, gt + 1); m = gt + 1;
-        for (int i = 0; i < ed->len; i++) {
-            char c = ed->html[i];
-            if (ed->text && c == '<') { mcpy(o2 + m, "&lt;", 4); m += 4; }
-            else if (ed->text && c == '&') { mcpy(o2 + m, "&amp;", 5); m += 5; }
-            else o2[m++] = c;
-        }
-        mcpy(o2 + m, o + end, on - end); m += on - end; o2[m] = 0;
-        o = o2; on = m;
+    } else if (!fetch_poll(&J.rf)) {
+        int ok = fetch_ok(&J.rf);
+        bjs_request_done(J.req_id, ok ? (J.rf.code ? J.rf.code : 200) : 0, ok ? (const char *)J.rf.body : 0, ok ? J.rf.blen : 0, J.req_url);
+        fetch_reset(&J.rf); J.req_busy = 0;
     }
-    if (total) { char b[12]; ustrcpy(W->jsinfo, "JS ", 40); ustrcat(W->jsinfo, itoa_u(b, (u64)ok), 40); ustrcat(W->jsinfo, "/", 40); ustrcat(W->jsinfo, itoa_u(b, (u64)total), 40); }
-    if (jh.alert[0] && !W->notice[0]) { ustrcpy(W->notice, "La página dice: ", 160); ustrcat(W->notice, jh.alert, 160); }
-    *out = o; *outn = on;
-    return 0;
+    // 4) lo que pide la página: navegar, avisos
+    char nav[300];
+    if (bjs_take_nav(nav, sizeof nav)) { char u[300]; ustrcpy(u, nav, 300); go(u, 1); return 1; }
+    char msg[160];
+    if (bjs_take_notify(msg, sizeof msg)) { ustrcpy(W->notice, "La página dice: ", 160); ustrcat(W->notice, msg, 160); J.relayout = 1; }
+    // 5) si el DOM cambió, volver a dibujar (como mucho 4 veces por segundo)
+    if (bjs_dirty()) J.relayout = 1;
+    if (J.relayout && now - J.last_layout > 250) {
+        J.relayout = 0; J.last_layout = now;
+        int n; char *h = bjs_page_html(&n);
+        if (h) { if (J.html) bjs_free(J.html); J.html = h; J.hlen = n; relayout_keep(h, n); }
+    }
+    return busy;
 }
 
 // ---------------- Carga ----------------
@@ -810,6 +830,7 @@ static void stop_load(void) {
     W->lstate = L_IDLE; W->sock = -1;
 }
 static void start_load(void) {
+    js_stop();
     W->lstate = L_RESOLVE; W->sock = -1; W->rawlen = 0; W->t0 = bega_time() / 1000000; W->raw_body = 0;
     imgs_reset();
     char s[120] = "Buscando "; ustrcat(s, W->host, 120); ustrcat(s, "...", 120); set_status(s);
@@ -988,16 +1009,13 @@ static void finish(void) {
     }
 no_refresh:
     W->jsinfo[0] = 0;
-    if (html && bl > 0 && !own_view) {                       // ejecutar los scripts de la página (BegaScript)
-        char *nb; int nl;
-        if (run_scripts(body, bl, &nb, &nl) == 0) { body = nb; bl = nl; }
-    }
+    js_stop();
+    if (html && bl > 0 && !own_view && find_ci(body, bl, 0, "<script") >= 0) js_begin(body, bl);   // JavaScript (QuickJS)
     W->secure_page = W->https;
     if (!html && !plain && ctype[0]) {
         char msg[200] = "Bega Web todavía no muestra este tipo de contenido: "; ustrcat(msg, ctype, 200); ustrcat(msg, ".", 200);
         show_error("Archivo no compatible", msg, 0, 0);
     } else { W->raw_body = body; W->raw_bl = bl; W->raw_plain = plain; layout_page(body, bl, plain); }
-    if (jh.title[0] && W->jsinfo[0]) ustrcpy(W->title, jh.title, 120);
     if (!W->title[0]) ustrcpy(W->title, W->host, 120);
     char s[120], b[24]; u64 ms = bega_time() / 1000000 - W->t0;
     if (code >= 400) { ustrcpy(s, "Error ", 120); ustrcat(s, itoa_u(b, (u64)code), 120); }
@@ -1006,6 +1024,7 @@ no_refresh:
         s[0] = 0;
         if (mins >= 1) { ustrcat(s, itoa_u(b, (u64)mins), 120); ustrcat(s, " min de lectura · ", 120); }
         ustrcat(s, itoa_u(b, ms), 120); ustrcat(s, " ms", 120);
+        ustrcpy(status_base, s, 80);
         if (W->jsinfo[0]) { ustrcat(s, " · ", 120); ustrcat(s, W->jsinfo, 120); }
     }
     set_status(s);
@@ -1149,6 +1168,9 @@ static int imgs_poll(void) {
     }
     u64 now = bega_time() / 1000000;
     if (relayout_pending && W->raw_body && (now - last_relayout > 350 || !busy)) {    // recolocar con las imágenes nuevas
+        relayout_keep(W->raw_body, W->raw_bl); last_relayout = now; return 1;
+    }
+    if (0) {
         int sc = W->scroll, so = W->show_out, ss = W->show_sum; char t[120]; ustrcpy(t, W->title, 120);
         layout_page(W->raw_body, W->raw_bl, W->raw_plain);
         if (!W->title[0]) ustrcpy(W->title, t, 120);
@@ -1258,7 +1280,7 @@ static void smooth_by(int px);
 int web_poll(void) {
     if (!W) return 0;
     int an = scroll_anim();
-    if (W->lstate == L_IDLE && !W->home) return imgs_poll() | an;
+    if (W->lstate == L_IDLE && !W->home) { int jb = js_poll(); return imgs_poll() | an | jb; }
     if (W->lstate == L_IDLE) return 0;
     u64 now = bega_time() / 1000000;
     tdamage();                                          // la barra de progreso se mueve
@@ -1465,6 +1487,16 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
                     const struct font *f = fnt(t->style);
                     u32 c = t->col ? t->col & 0xFFFFFF : style_color(t->link >= 0 ? ST_LINK : t->style);
                     int dy = t->style == ST_PRE ? 0 : (t->h - f->h) / 2;
+                    if (t->link >= 0 && W->hrefs[W->link_off[t->link]] == 'b' && pfx(W->hrefs + W->link_off[t->link], "bega-click:")) {
+                        // botón de JavaScript: fondo de botón (las palabras seguidas del mismo botón se unen)
+                        int prev = i > 0 && W->it[i - 1].kind == IT_TEXT && W->it[i - 1].link == t->link && W->it[i - 1].y == t->y;
+                        if (!prev) {
+                            int j = i; while (j + 1 < W->nit && W->it[j + 1].kind == IT_TEXT && W->it[j + 1].link == t->link && W->it[j + 1].y == t->y) j++;
+                            u32 bg = t->link == W->hover ? (light ? 0xD2E3FC : 0x3A3F4A) : (light ? 0xE8EAED : 0x2C2E33);
+                            rrect(s, ix - 10, iy + dy - 6, W->it[j].x + W->it[j].w - t->x + 20, f->h + 12, 9, bg, 255);
+                        }
+                        c = light ? 0x1A73E8 : 0x8AB4F8;
+                    }
                     text(s, f, ix, iy + dy, W->pool + t->off, c);
                     if (t->link >= 0 && t->link == W->hover) fill(s, ix, iy + dy + f->h, t->w, 1, c);
                 } else if (t->kind == IT_BULLET) rrect(s, ix, iy, 5, 5, 3, t->col ? t->col & 0xFFFFFF : C_TXT3, 255);
@@ -1696,6 +1728,10 @@ void web_click(struct win *w, int x, int y) {
     W->field_focus = i >= 0 && W->it[i].kind == IT_FIELD;
     if (i >= 0 && W->it[i].link >= 0) {
         char abs[300]; const char *href = W->hrefs + W->link_off[W->it[i].link];
+        if (pfx(href, "bega-click:")) {                           // elemento con JavaScript: se lo decimos a la página
+            int id = 0; for (const char *q = href + 11; *q >= '0' && *q <= '9'; q++) id = id * 10 + *q - '0';
+            bjs_click(id); J.relayout = 1; J.last_layout = 0; damage_win(w); return;
+        }
         if (href[0] == '#') { W->scroll = 0; damage_win(w); return; }
         resolve_href(href, abs); go(abs, 1);
     }
