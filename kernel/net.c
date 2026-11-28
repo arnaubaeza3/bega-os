@@ -24,6 +24,16 @@ static u32 rd32(const u8 *p) { return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p
 static void wr16(u8 *p, u16 v) { p[0] = (u8)(v >> 8); p[1] = (u8)v; }
 static void wr32(u8 *p, u32 v) { p[0] = (u8)(v >> 24); p[1] = (u8)(v >> 16); p[2] = (u8)(v >> 8); p[3] = (u8)v; }
 static u64 now_ms(void) { return arch_time_ns() / 1000000ull; }
+void sha256(const void *data, u64 len, u8 out[32]);
+// Aleatoriedad para las claves de TLS: se mezcla en un "pozo" con SHA-256 la
+// entropía del hardware (si existe), el reloj de alta resolución y la llegada
+// de paquetes. Nunca se devuelve el pozo, solo una huella derivada de él.
+static u8 pool[32]; static u64 pool_n;
+static void pool_mix(u64 extra) {
+    u8 b[64]; u64 v[4] = { arch_random(), arch_time_ns(), extra, ++pool_n };
+    memcpy(b, pool, 32); memcpy(b + 32, v, 32);
+    sha256(b, 64, pool);
+}
 
 // ======================= Driver e1000 / e1000e =======================
 #define NRX 32
@@ -380,7 +390,7 @@ static void net_task(void *arg) {
           for (int k = 0; k < NRX; k++) {                 // paquetes recibidos
               struct rxd *d = &rx[rx_cur];
               if (!(d->status & 1)) break;
-              if ((d->status & 2) && !d->err && d->len <= 1514) eth_input(rxbuf[rx_cur], d->len);
+              if ((d->status & 2) && !d->err && d->len <= 1514) { eth_input(rxbuf[rx_cur], d->len); pool_mix(arch_time_ns() ^ d->csum); }
               d->status = 0;
               __atomic_thread_fence(__ATOMIC_SEQ_CST);
               R(0x2818) = rx_cur;
@@ -415,7 +425,7 @@ void net_init(void) {
 
 // ======================= Llamadas al sistema =======================
 struct net_status { u8 mac[6], link, have_ip; u32 ip, mask, gw, dns; char nic[32]; };
-enum { NET_STATUS, NET_RESOLVE, NET_CONNECT, NET_SEND, NET_RECV, NET_STATE, NET_CLOSE };
+enum { NET_STATUS, NET_RESOLVE, NET_CONNECT, NET_SEND, NET_RECV, NET_STATE, NET_CLOSE, NET_RANDOM };
 
 static long resolve(const char *name) {
     u32 ip = 0, part = 0, dots = 0; int numeric = 1;      // ¿ya es una IP?
@@ -454,6 +464,14 @@ long sys_net(struct proc *p, u64 h, u64 opsock, u64 a, u64 b) {
           st.ip = my_ip; st.mask = my_mask; st.gw = my_gw; st.dns = my_dns; memcpy(st.nic, nic_name, 32); UNLOCK(); }
         if (!have_nic) memcpy(st.nic, "ninguna", 8);
         return user_copy_out(p, a, &st, sizeof st) ? 0 : E_FAULT;
+    }
+    if (op == NET_RANDOM) {
+        u8 out[64];
+        { LOCK();
+          for (int k = 0; k < 2; k++) { pool_mix((u64)k); u8 b[33]; memcpy(b, pool, 32); b[32] = 0xA5; sha256(b, 33, out + 32 * k); }
+          UNLOCK(); }
+        if (b > 64) b = 64;
+        return user_copy_out(p, a, out, b) ? 0 : E_FAULT;
     }
     if (!have_nic) return E_NOSYS;
     if (op == NET_RESOLVE) {
