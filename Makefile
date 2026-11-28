@@ -75,16 +75,16 @@ build/$(1)/arch-%.S.o: arch/$(1)/%.S
 	@mkdir -p $$(@D)
 	$$(CC) $$(CFLAGS_$(1)) -c $$< -o $$@
 build/$(1)/user/ui.elf: $$(UI_SRC) user/ui/*.h user/bega.h user/user.ld
-	@mkdir -p $$(@D)/ui
+	@rm -rf $$(@D)/ui; mkdir -p $$(@D)/ui
 	for f in $$(UI_SRC); do $$(CC) $$(USER_CFLAGS) $$(USER_$(1)) -Iuser -c $$$$f -o $$(@D)/ui/$$$$(basename $$$$f).o || exit 1; done
 	$$(LD) -T user/user.ld -nostdlib -static --no-pie -z max-page-size=0x1000 $$(@D)/ui/*.o -o $$@
 build/$(1)/user/%.elf: user/%.c user/bega.h user/user.ld
 	@mkdir -p $$(@D)
 	$$(CC) $$(USER_CFLAGS) $$(USER_$(1)) -c $$< -o $$@.o
 	$$(LD) -T user/user.ld -nostdlib -static --no-pie -z max-page-size=0x1000 $$@.o -o $$@
-build/$(1)/userbins.o: kernel/userbins.S $$(foreach u,$$(UPROGS),build/$(1)/user/$$(u).elf)
-	$$(CC) $$(CFLAGS_$(1)) -DUDIR=build/$(1)/user -c $$< -o $$@
-build/bega-$(1): build/$(1)/userbins.o $$(patsubst kernel/%.c,build/$(1)/%.o,$$(KSRC)) \
+build/bega-$(1).pkg: $$(foreach u,$$(UPROGS),build/$(1)/user/$$(u).elf) tools/mkpkg.py
+	python3 tools/mkpkg.py $$@ $$(filter %.elf,$$^)
+build/bega-$(1): $$(patsubst kernel/%.c,build/$(1)/%.o,$$(KSRC)) \
                  $$(patsubst arch/$(1)/%.c,build/$(1)/arch-%.o,$$(wildcard arch/$(1)/*.c)) \
                  $$(patsubst arch/$(1)/%.S,build/$(1)/arch-%.S.o,$$(wildcard arch/$(1)/*.S)) linker.ld
 	$$(LD) $$(LDFLAGS) $$(filter %.o,$$^) -o $$@
@@ -105,10 +105,12 @@ build/limine-tool: vendor/limine/limine.c
 	cc -O2 -std=c99 -Ivendor/limine $< -o $@
 
 # Imagen universal: BIOS + UEFI x86_64 + UEFI ARM64 + UEFI RISC-V
-build/bega.iso: $(foreach a,$(ARCHS),build/bega-$(a)) limine.conf build/limine-tool
+build/bega.iso: $(foreach a,$(ARCHS),build/bega-$(a) build/bega-$(a).pkg) limine.conf build/limine-tool
 	rm -rf build/iso && mkdir -p build/iso/boot/limine build/iso/EFI/BOOT
 	cp build/bega-x86_64 build/iso/boot/bega-x86-64
 	cp build/bega-aarch64 build/iso/boot/bega-aarch64
+	cp build/bega-x86_64.pkg build/iso/boot/bega-x86-64.pkg
+	cp build/bega-aarch64.pkg build/iso/boot/bega-aarch64.pkg
 	sed 's/^default_entry: .*/default_entry: $(ISO_DEFAULT)/' limine.conf > build/limine.conf
 	cp build/limine.conf vendor/limine/limine-bios.sys vendor/limine/limine-bios-cd.bin \
 	   vendor/limine/limine-uefi-cd.bin build/iso/boot/limine/

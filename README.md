@@ -30,7 +30,9 @@ Las ideas vienen de sistemas de investigación (seL4, Fuchsia, la familia L4), c
 
 ## Probarlo ya
 
-**En tu Mac, la forma fácil:** abre UTM → *Crear nueva VM* → *Virtualizar* → *Otro* → elige `bega.iso` como imagen de arranque → arrancar. Como tu Mac es ARM64, arrancará la versión ARM a velocidad nativa.
+**Descarga:** la imagen `bega.iso` está en la pestaña **Releases** del repositorio (comprimida en .zip).
+
+**En tu Mac, la forma fácil:** abre UTM → *Crear nueva VM* → *Virtualizar* → *Otro* → elige `bega.iso` como imagen de arranque → arrancar. Como tu Mac es ARM64, arrancará la versión ARM a velocidad nativa. Contraseña: `bega`. Pon 2 GB de memoria y 4 núcleos en la VM.
 
 **En un PC real:** graba `bega.iso` en un USB con [balenaEtcher](https://etcher.balena.io), arranca desde el USB y desactiva *Secure Boot* en la BIOS.
 
@@ -313,22 +315,22 @@ Hasta aquí todo corría **dentro** del kernel. Ahora hay **programas**: código
 
 **Probado** pulsando teclas y moviendo el ratón desde el monitor de QEMU: PS/2 en x86, y virtio (teclado y tableta) en x86 y ARM.
 
-### Etapa 9 — Interfaz gráfica propia: inicio, login, escritorio y Brisa ✅
+### Etapa 9 — Interfaz gráfica propia: inicio, login, escritorio y Mei ✅
 **Al arrancar ya no ves texto: ves Bega.** Pantalla de carga con barra de progreso → **login** con reloj y fecha → **escritorio**. El modo texto con todas las pruebas sigue en el menú de arranque: *"Bega OS (modo detallado y pruebas)"*.
 
 **Lenguaje de diseño propio** (inspirado en la limpieza de macOS, pero no es una copia):
 - **La Isla:** en lugar de un Dock y una barra de menús, una única "píldora" de cristal abajo con el logo, las apps, el uso de **cada núcleo** en directo, la RAM y la hora. Todo lo importante, en un solo sitio.
 - **Fondo "aurora"** y efecto **cristal** (fondo desenfocado detrás de los paneles).
 - **Ventanas** con los controles a la derecha (– ×) y una etiqueta **"llaves"**: te enseña exactamente qué permisos (handles) tiene esa app. La seguridad de Bega, visible.
-- **Lanzador** (Ctrl+Espacio o la tecla Super): busca apps, comandos (Bloquear, Reiniciar, Apagar) o pregúntale a Brisa.
+- **Lanzador** (Ctrl+Espacio o la tecla Super): busca apps, comandos (Bloquear, Reiniciar, Apagar) o pregúntale a Mei.
 
 **El login "entrega las llaves":** la interfaz arranca **sin** permiso para leer el sistema ni para apagarlo. Solo cuando la contraseña es correcta, el **llavero** del núcleo le envía esos dos handles por un canal. Sin login, esas capacidades no existen para ella.
 - La contraseña **nunca** se guarda: solo su huella (SHA-256 con sal y 20.000 iteraciones). La comparación es en tiempo constante y cada fallo seguido **duplica la espera** (0,5 s, 1 s, 2 s… hasta 8 s): adivinarla por fuerza bruta es inviable.
 - Contraseña por defecto: `bega`. Para cambiarla: `make BEGA_PASSWORD=tu_clave BEGA_USER=TuNombre`. El archivo generado (`build/credentials.h`) no se sube a GitHub.
 
-**Apps incluidas:** Terminal (comandos propios: `ayuda`, `info`, `cpu`, `memoria`, `hora`, `procesos`, `permisos`, `abrir`, `brisa`…), Monitor (uso por núcleo, historial de 60 s, memoria), **Brisa** y Acerca de.
+**Apps incluidas:** Terminal (comandos propios: `ayuda`, `info`, `cpu`, `memoria`, `hora`, `procesos`, `permisos`, `abrir`, `mei`…), Monitor (uso por núcleo, historial de 60 s, memoria), **Mei** y Acerca de.
 
-**Brisa, el asistente:** funciona **en tu equipo y sin internet**, así que nada de lo que le preguntas sale de él. Entiende frases en español buscando la intención: *"¿qué hora es?"*, *"¿cuánta memoria queda?"*, *"abre el monitor"*, *"cierra el monitor"*, *"¿cuánto es 12 por 7?"*, *"apaga"* (pide confirmación)… y responde con datos reales del sistema. Siendo honestos: no es un modelo de lenguaje como ChatGPT (eso necesita gigas de memoria y una GPU). Es la base sobre la que crecerá.
+**Mei, el asistente:** funciona **en tu equipo y sin internet**, así que nada de lo que le preguntas sale de él. Entiende frases en español buscando la intención: *"¿qué hora es?"*, *"¿cuánta memoria queda?"*, *"abre el monitor"*, *"cierra el monitor"*, *"¿cuánto es 12 por 7?"*, *"apaga"* (pide confirmación)… y responde con datos reales del sistema. Siendo honestos: no es un modelo de lenguaje como ChatGPT (eso necesita gigas de memoria y una GPU). Es la base sobre la que crecerá.
 
 **Optimizaciones del dibujo:**
 - Todo se pinta en un búfer en RAM y solo se copia a la pantalla **la zona que cambia**.
@@ -339,11 +341,31 @@ Hasta aquí todo corría **dentro** del kernel. Ahora hay **programas**: código
 
 **Fallos encontrados en las pruebas:** (1) la interfaz borraba la respuesta del llavero *antes* de leerla, y el login siempre fallaba; (2) con un núcleo sin tick, un núcleo dormido no actualizaba su tiempo ocioso hasta despertar, y el Monitor marcaba 100 % en núcleos parados. Ahora se suma también el sueño en curso.
 
-| Login | Escritorio | Brisa |
+| Login | Escritorio | Mei |
 |---|---|---|
-| ![login](docs/login.png) | ![escritorio](docs/escritorio.png) | ![brisa](docs/brisa.png) |
+| ![login](docs/login.png) | ![escritorio](docs/escritorio.png) | ![mei](docs/mei.png) |
 
-**Probado** en x86 (BIOS) y ARM64 (UEFI), con 4 núcleos: login, contraseña incorrecta (sacudida y espera), lanzador, ventanas, Terminal, Monitor y Brisa.
+**Probado** en x86 (BIOS) y ARM64 (UEFI), con 4 núcleos: login, contraseña incorrecta (sacudida y espera), lanzador, ventanas, Terminal, Monitor y Mei.
+
+### Versión 0.10 — Funciona en tu Mac: USB, programas fuera del núcleo y Mei ✅
+**Probado en un Mac M4 real (UTM)** y salieron dos fallos que el emulador no veía:
+- **"Pila desalineada":** los chips ARM reales exigen que la pila de cada programa esté alineada a 16 bytes. Ahora lo está, y el núcleo activa esa comprobación también en el emulador para que no vuelva a colarse.
+- **Teclado y ratón muertos:** UTM conecta el teclado y el ratón por **USB**, no por virtio. Bega tiene ahora un **driver USB xHCI** propio (el controlador USB de cualquier ordenador moderno), con teclado, ratón y tableta. Habla con el controlador por anillos de mensajes en memoria con un bit de "ciclo" (sin cerrojos) y traduce los informes HID a los mismos códigos de tecla que el resto del sistema.
+
+**Programas fuera del núcleo:** antes los programas iban metidos dentro del núcleo. Ahora el cargador trae del disco un **paquete** (`bega-<arquitectura>.pkg`) y el núcleo lo valida antes de usarlo (cabecera, límites de cada programa y el ELF). El núcleo pasa a ocupar ~90 KiB y se pueden cambiar los programas sin recompilarlo.
+
+**Un fallo de seguridad sutil, corregido:** con el núcleo algo más grande, el cargador dejaba *escribible* parte del código, y la protección W^X del procesador lo volvía no ejecutable. Ahora el núcleo fija **él mismo** los permisos de su memoria: código = solo lectura y ejecutable; datos de solo lectura = ni escribir ni ejecutar.
+
+**Mei** (antes Brisa), el asistente:
+- **Avisos:** *"avísame en 10 minutos de sacar la pizza"* → cuenta atrás en el escritorio y notificación al terminar. *"¿cuánto falta?"*, *"cancela los avisos"*.
+- **Notas:** *"apunta comprar pan"*, *"mis notas"*, *"borra las notas"*.
+- **Entiende erratas:** *"memroia"* → memoria (una letra cambiada, de más, de menos o dos cambiadas de orden).
+- *"repite"*, saludo según la hora al entrar, y más ayuda en *"¿qué sabes hacer?"*.
+
+**Escritorio:**
+- **Widget** de cristal con la hora en grande, la fecha y lo próximo de Mei (aviso o nota).
+- Notificaciones de Mei con su icono.
+- **Atajos:** Ctrl+M (Mei), Ctrl+T (Terminal), Ctrl+W (cerrar ventana), Ctrl+Tab (cambiar de ventana), Ctrl+Espacio (lanzador).
 
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
@@ -351,5 +373,5 @@ Hasta aquí todo corría **dentro** del kernel. Ahora hay **programas**: código
 | 7 | ~~Mensajes (IPC)~~ ✅ | |
 | 8 | ~~Teclado y ratón~~ ✅ | |
 | 9 | ~~Interfaz gráfica propia~~ ✅ | |
-| 10 | Programas fuera del núcleo | módulos de Limine, initrd |
+| 10 | ~~Programas fuera del núcleo + USB~~ ✅ | |
 | 11 | Almacenamiento | objetos persistentes en disco |
