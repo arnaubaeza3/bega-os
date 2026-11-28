@@ -475,6 +475,15 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - En todas las webs se esconden los textos solo para lectores de pantalla («Ir al contenido»…), lo marcado con `aria-hidden` y las imágenes que no se pueden dibujar (SVG); los cuadros de búsqueda muestran su texto de ejemplo (`placeholder`).
 - La tecla ⌘/Super solo abre el buscador si se pulsa y se suelta sola: los atajos del Mac (⌘⇧4 para capturas) ya no lo abren.
 
+### Versión 0.28 — JavaScript completo ✅
+- **QuickJS** (de Fabrice Bellard y Charlie Gordon, licencia MIT) dentro de Bega Web y de la Terminal: JavaScript moderno completo (ES2023: clases, campos privados, promesas, async/await, generadores, expresiones regulares, JSON, Proxy, Map/Set, BigInt, números decimales de verdad...). Sustituye a BegaScript, que solo sabía enteros.
+- **El DOM de Bega** (`user/qjs/dom.js`, escrito para Bega): analizador de HTML, `document` y elementos (`getElementById`, `querySelector(All)` con selectores CSS de verdad, `createElement`, `appendChild`, `innerHTML`, `textContent`, `classList`, `style`, `dataset`...), eventos con propagación, `setTimeout`/`setInterval`/`requestAnimationFrame`, `fetch` y `XMLHttpRequest` (por la red de Bega), `localStorage`, `URL`, `location`, `history`, `console`...
+- **Cómo funciona en una página:** primero se dibuja el HTML tal cual llega; luego se ejecutan sus `<script>` en orden (los externos se descargan uno a uno). Cada vez que el JavaScript cambia la página, se vuelve a dibujar. Los botones y elementos con clic de JavaScript se pulsan como enlaces (con aspecto de botón). En la barra se ve «JS 10/10» (scripts ejecutados) y los errores, si los hay.
+- **La FPU para los programas:** el núcleo guarda y repone los registros de coma flotante/SIMD de cada proceso en cada cambio de tarea (FXSAVE en x86, q0–q31 en ARM), así que los programas ya pueden usar decimales sin ver restos de otros.
+- **Biblioteca C mínima de Bega** (`user/libc`): malloc/free, cadenas, printf, hora; las funciones matemáticas (sin, pow, log...) vienen de musl (MIT).
+- Pila de los programas: 1 MiB. Las clases e ids de CSS ya distinguen mayúsculas (arreglaba colores equivocados en Google).
+- **Límites honestos:** cada script tiene como mucho 3 s; el diseño de la página sigue siendo el motor de Bega (texto, imágenes, colores, cajas): aún no hay flexbox, grid ni posiciones absolutas, así que las webs-aplicación muy grandes (YouTube, Gmail) se ven a medias.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|

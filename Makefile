@@ -57,10 +57,15 @@ USER_CFLAGS := -O2 -std=c11 -ffreestanding -fno-builtin -nostdlib -fno-stack-pro
 ifeq ($(BEGA_PASSWORD),bega)
 USER_CFLAGS += -DBEGA_PW_HINT
 endif
-USER_x86_64  := --target=x86_64-unknown-none -mno-mmx -mno-sse -mno-sse2 -mno-80387
-USER_aarch64 := --target=aarch64-unknown-none -mgeneral-regs-only
+USER_x86_64  := --target=x86_64-unknown-none
+USER_aarch64 := --target=aarch64-unknown-none
 UPROGS  := hola mudo intruso bench fpu privilegiado eco cliente teclas ui
 UI_SRC  := $(wildcard user/ui/*.c)
+# QuickJS (motor de JavaScript completo, MIT) + biblioteca C mínima de Bega + matemáticas de musl (MIT)
+QJS_SRC := user/qjs/bega_js.c user/qjs/quickjs.c user/qjs/libregexp.c user/qjs/libunicode.c user/qjs/cutils.c user/qjs/dtoa.c \
+           user/libc/libc.c $(wildcard user/libc/math/*.c)
+QJS_CFLAGS := -O2 -ffreestanding -fno-builtin -nostdlib -fno-stack-protector -fno-pic -isystem user/libc/include \
+              -Iuser/libc/math -D__BEGA__ -D_GNU_SOURCE -DCONFIG_VERSION=\"2026-06-04\" -w
 
 ARCHS   := x86_64 aarch64
 KSRC    := $(wildcard kernel/*.c)
@@ -78,10 +83,14 @@ build/$(1)/arch-%.o: arch/$(1)/%.c kernel/*.h
 build/$(1)/arch-%.S.o: arch/$(1)/%.S
 	@mkdir -p $$(@D)
 	$$(CC) $$(CFLAGS_$(1)) -c $$< -o $$@
-build/$(1)/user/ui.elf: $$(UI_SRC) user/ui/*.h user/bega.h user/user.ld
+build/$(1)/qjs.o: $$(QJS_SRC) user/libc/include/*.h user/qjs/*.h user/qjs/dom_js.h
+	@rm -rf $$(@D)/qjs; mkdir -p $$(@D)/qjs
+	for f in $$(QJS_SRC); do $$(CC) $$(QJS_CFLAGS) $$(USER_$(1)) -c $$$$f -o $$(@D)/qjs/$$$$(basename $$$$f).o || exit 1; done
+	$$(LD) -r $$(@D)/qjs/*.o -o $$@
+build/$(1)/user/ui.elf: $$(UI_SRC) user/ui/*.h user/bega.h user/user.ld build/$(1)/qjs.o
 	@rm -rf $$(@D)/ui; mkdir -p $$(@D)/ui
-	for f in $$(UI_SRC); do $$(CC) $$(USER_CFLAGS) $$(USER_$(1)) -Iuser -c $$$$f -o $$(@D)/ui/$$$$(basename $$$$f).o || exit 1; done
-	$$(LD) -T user/user.ld -nostdlib -static --no-pie -z max-page-size=0x1000 $$(@D)/ui/*.o -o $$@
+	for f in $$(UI_SRC); do $$(CC) $$(USER_CFLAGS) $$(USER_$(1)) -Iuser -Iuser/qjs -c $$$$f -o $$(@D)/ui/$$$$(basename $$$$f).o || exit 1; done
+	$$(LD) -T user/user.ld -nostdlib -static --no-pie -z max-page-size=0x1000 $$(@D)/ui/*.o build/$(1)/qjs.o -o $$@
 build/$(1)/user/%.elf: user/%.c user/bega.h user/user.ld
 	@mkdir -p $$(@D)
 	$$(CC) $$(USER_CFLAGS) $$(USER_$(1)) -c $$< -o $$@.o
@@ -94,6 +103,10 @@ build/bega-$(1): $$(patsubst kernel/%.c,build/$(1)/%.o,$$(KSRC)) \
 	$$(LD) $$(LDFLAGS) $$(filter %.o,$$^) -o $$@
 endef
 $(foreach a,$(ARCHS),$(eval $(call KERNEL_RULES,$(a))))
+
+# El DOM de Bega Web (JavaScript) metido dentro del programa
+user/qjs/dom_js.h: user/qjs/dom.js tools/js2c.py
+	python3 tools/js2c.py $< $@ dom_js
 
 # Huella de la contraseña (no se sube al repositorio: build/ está ignorado)
 build/credentials.h: Makefile tools/mkpasswd.py
