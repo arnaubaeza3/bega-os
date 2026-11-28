@@ -290,6 +290,8 @@ void x86_interrupt(struct frame *f) {
     case VEC_RESCHED: lapic_w(LAPIC_EOI, 0); this_cpu()->need_resched = true; irq_exit(); return;
     case VEC_TLB:     lapic_w(LAPIC_EOI, 0); tlb_service(); return;
     case VEC_HALT:    arch_halt();
+    case 36: { extern void ps2_kbd_irq(void); ps2_kbd_irq(); lapic_w(LAPIC_EOI, 0); irq_exit(); return; }
+    case 37: { extern void ps2_mouse_irq(void); ps2_mouse_irq(); lapic_w(LAPIC_EOI, 0); irq_exit(); return; }
     case VEC_SPURIOUS: return;
     }
     if (f->vector >= 32) return;
