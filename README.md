@@ -466,6 +466,15 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Calculadora:** con decimales (coma fija de 6 decimales), teclado y ratón.
 - **Reloj:** hora grande, cronómetro, temporizadores rápidos (1, 5, 10, 25 min) y la lista de avisos en marcha.
 
+### Versión 0.27 — Disco de verdad y navegador más limpio ✅
+- **Controlador NVMe propio** (`kernel/disk.c`): colas de envío y de terminados en memoria, timbres (doorbells), identificación del disco y lectura/escritura por DMA, sin interrupciones. Es el disco de VMware en los Mac con chip M y el de casi todos los SSD modernos.
+- **Los archivos y los ajustes se guardan en el disco** y siguen ahí al reiniciar: BegaFS escribe sola cada segundo si algo cambió, en dos copias alternas (si se corta la luz a mitad, la otra copia sigue bien). Comandos `disco` y `guardar`.
+- **Seguridad:** el núcleo solo deja escribir si el disco estaba vacío o ya es de Bega; un disco con otro sistema queda en solo lectura. Los programas solo ven el disco con un permiso (handle) de tipo DISK.
+- **Terminal:** comodines `*` y `?` (`cat *`, `rm *.txt`, `ls doc*`, `cp *.txt Documentos`).
+- **Wikipedia** con vista limpia: título, buscador y el artículo, sin menús ni textos sueltos.
+- En todas las webs se esconden los textos solo para lectores de pantalla («Ir al contenido»…), lo marcado con `aria-hidden` y las imágenes que no se pueden dibujar (SVG); los cuadros de búsqueda muestran su texto de ejemplo (`placeholder`).
+- La tecla ⌘/Super solo abre el buscador si se pulsa y se suelta sola: los atajos del Mac (⌘⇧4 para capturas) ya no lo abren.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
@@ -473,7 +482,7 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 | 8 | ~~Teclado y ratón~~ ✅ | |
 | 9 | ~~Interfaz gráfica propia~~ ✅ | |
 | 10 | ~~Programas fuera del núcleo + USB~~ ✅ | |
-| 11 | Almacenamiento | objetos persistentes en disco |
+| 11 | ~~Almacenamiento~~ ✅ (NVMe + BegaFS en disco) | falta: AHCI/SATA y virtio-blk |
 | 12 | ~~Red y navegador (HTTP)~~ ✅ | |
 | 13 | ~~HTTPS en el navegador~~ ✅ (cifrado, AES-GCM y ChaCha20) | falta: verificar certificados (RSA/ECDSA, raíces) |
 | 14 | Más tarjetas de red | virtio-net, vmxnet3 |
