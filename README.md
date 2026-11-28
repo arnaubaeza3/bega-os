@@ -442,6 +442,12 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **En la Terminal:** `js <código>` evalúa JavaScript al momento (p. ej. `js [1,2,3].map(x => x*10)`).
 - **Límites honestos:** los números son enteros (los programas aún no pueden usar la coma flotante), no hay clases, prototipos, eventos ni temporizadores reales, los scripts externos (`src=`) no se descargan todavía y hay un tope de pasos para que un bucle infinito no congele la interfaz. Webs como YouTube, Gmail o los resultados de Google necesitan un motor completo (años de trabajo); para esas, Bega Web sigue ofreciendo alternativas.
 
+### Versión 0.23 — Navegar más cómodo: resumen de Mei y desplazamiento suave ✅
+- **Botón «Resumen»** en Bega Web: Mei lee la página y elige las 4 frases más importantes (puntúa cada frase por las palabras clave que más se repiten en el texto, sin contar palabras vacías ni referencias tipo [6]) y las muestra en un panel, en su orden original. Todo en el propio equipo, sin enviar nada a ningún servidor.
+- **Desplazamiento suave a 60 fps** con la rueda, las flechas, Av Pág / Re Pág y la barra espaciadora: la página se desliza hasta su destino frenando al final, en vez de saltar.
+- Las webs que esconden elementos con el atributo HTML `hidden` (avisos, menús plegados de GitHub, etc.) ya no los muestran.
+- Las listas con elementos vacíos ya no dibujan viñetas montadas.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
@@ -451,5 +457,5 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 | 10 | ~~Programas fuera del núcleo + USB~~ ✅ | |
 | 11 | Almacenamiento | objetos persistentes en disco |
 | 12 | ~~Red y navegador (HTTP)~~ ✅ | |
-| 13 | ~~HTTPS en el navegador~~ ✅ (cifrado) | falta: verificar certificados (RSA/ECDSA, raíces), AES-GCM |
+| 13 | ~~HTTPS en el navegador~~ ✅ (cifrado, AES-GCM y ChaCha20) | falta: verificar certificados (RSA/ECDSA, raíces) |
 | 14 | Más tarjetas de red | virtio-net, vmxnet3 |
