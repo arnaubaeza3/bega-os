@@ -4,38 +4,45 @@
 // está en memoria ("ECAM"), y la tabla ACPI MCFG dice dónde.
 #include "bega.h"
 
-static volatile u8 *ecam;
+static u64 ecam_phys;
 static u32 bus_start, bus_end;
+static volatile u8 *bus_map[256];     // cada bus se mapea (1 MiB) solo si se usa
 
-#define BUSES_MAPPED 4
-
+// VMware y los PC reales cuelgan dispositivos detrás de puentes PCI, en
+// buses con números altos. En vez de mapear los 256 buses (256 MiB), se
+// recorre el árbol desde el bus raíz siguiendo los puentes.
 void pci_init(void) {
     u8 *mcfg = acpi_find("MCFG");
     if (!mcfg) return;
-    u64 base = *(u64 *)(mcfg + 44);
+    ecam_phys = *(u64 *)(mcfg + 44);
     bus_start = mcfg[44 + 10];
     bus_end = mcfg[44 + 11];
-    if (bus_end - bus_start + 1 > BUSES_MAPPED) bus_end = bus_start + BUSES_MAPPED - 1;
-    // 1 MiB por bus (32 dispositivos x 8 funciones x 4 KiB)
-    ecam = vmm_map_phys(base + ((u64)bus_start << 20), (u64)(bus_end - bus_start + 1) << 20,
-                        VMM_WRITE | VMM_DEVICE);
 }
 
 static volatile u32 *cfg(u32 bus, u32 dev, u32 fn, u32 off) {
-    return (volatile u32 *)(ecam + (((u64)(bus - bus_start) << 20) | (dev << 15) | (fn << 12) | (off & 0xFFC)));
+    if (!ecam_phys || bus < bus_start || bus > bus_end) return 0;
+    if (!bus_map[bus]) bus_map[bus] = vmm_map_phys(ecam_phys + ((u64)(bus - bus_start) << 20), 1 << 20, VMM_WRITE | VMM_DEVICE);
+    return (volatile u32 *)(bus_map[bus] + ((dev << 15) | (fn << 12) | (off & 0xFFC)));
 }
 
-u32 pci_read32(u32 bus, u32 dev, u32 fn, u32 off) { return ecam ? *cfg(bus, dev, fn, off) : 0xFFFFFFFF; }
-void pci_write32(u32 bus, u32 dev, u32 fn, u32 off, u32 v) { if (ecam) *cfg(bus, dev, fn, off) = v; }
+u32 pci_read32(u32 bus, u32 dev, u32 fn, u32 off) { volatile u32 *p = cfg(bus, dev, fn, off); return p ? *p : 0xFFFFFFFF; }
+void pci_write32(u32 bus, u32 dev, u32 fn, u32 off, u32 v) { volatile u32 *p = cfg(bus, dev, fn, off); if (p) *p = v; }
 
-void pci_foreach(pci_found_fn f) {
-    if (!ecam) return;
-    for (u32 b = bus_start; b <= bus_end; b++)
-        for (u32 d = 0; d < 32; d++)
-            for (u32 fn = 0; fn < 8; fn++) {
-                u32 id = pci_read32(b, d, fn, 0);
-                if ((id & 0xFFFF) == 0xFFFF) { if (fn == 0) break; else continue; }
-                f(b, d, fn, (u16)id, (u16)(id >> 16));
-                if (fn == 0 && !(pci_read32(b, d, 0, 0x0C) & (0x80 << 16))) break;   // no multifunción
+static void scan_bus(u32 b, pci_found_fn f, int depth) {
+    for (u32 d = 0; d < 32; d++)
+        for (u32 fn = 0; fn < 8; fn++) {
+            u32 id = pci_read32(b, d, fn, 0);
+            if ((id & 0xFFFF) == 0xFFFF) { if (fn == 0) break; else continue; }
+            f(b, d, fn, (u16)id, (u16)(id >> 16));
+            u32 hdr = (pci_read32(b, d, fn, 0x0C) >> 16) & 0xFF;
+            if ((hdr & 0x7F) == 1 && depth < 8) {                    // puente: seguir a su bus
+                u32 sec = (pci_read32(b, d, fn, 0x18) >> 8) & 0xFF;
+                if (sec > b && sec <= bus_end) scan_bus(sec, f, depth + 1);
             }
+            if (fn == 0 && !(hdr & 0x80)) break;                     // no multifunción
+        }
+}
+void pci_foreach(pci_found_fn f) {
+    if (!ecam_phys) return;
+    scan_bus(bus_start, f, 0);
 }

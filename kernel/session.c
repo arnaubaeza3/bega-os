@@ -18,11 +18,20 @@ static struct object *keyring_end;
 static u64 ui_start_ns;
 volatile u32 live_procs;
 
+#include "limine.h"
+// Hora del firmware en el arranque (UEFI GetTime / reloj de la BIOS): existe
+// en cualquier máquina, también en VMware, Parallels o un PC real.
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_date_at_boot_request date_request = {
+    .id = LIMINE_DATE_AT_BOOT_REQUEST_ID, .revision = 0 };
+
 static u64 boot_epoch;
 void session_mark_ui_start(void) {
     ui_start_ns = arch_time_ns();
-    u64 e = arch_rtc_epoch();
-    boot_epoch = e ? e - ui_start_ns / 1000000000ull : 0;   // hora real del "instante 0"
+    u64 e = arch_rtc_epoch();                                // reloj propio de la máquina, si lo conocemos
+    if (e) boot_epoch = e - ui_start_ns / 1000000000ull;     // hora real del "instante 0"
+    else if (date_request.response && date_request.response->timestamp > 0)
+        boot_epoch = (u64)date_request.response->timestamp;  // si no, la del firmware
 }
 
 // Un "tic" por segundo para la interfaz (reloj, monitor). Va por el mismo
