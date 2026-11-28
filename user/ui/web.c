@@ -18,6 +18,9 @@
 // certificado del servidor aún no se comprueba.
 #include "ui.h"
 #include "tls.h"
+#include "img.h"
+#include "fetch.h"
+static void resolve_href(const char *href, char *out);
 
 #define H_NET H_NET_
 #define RAWMAX   (1536 * 1024)
@@ -41,7 +44,7 @@ static int has_sub(const char *h, const char *n) { int l = ustrlen(n); for (; *h
 
 // ---------------- Estado ----------------
 enum { L_IDLE, L_RESOLVE, L_CONNECT, L_TLS, L_RECV };
-enum { IT_TEXT, IT_BULLET, IT_HR, IT_FIELD, IT_QUOTE };
+enum { IT_TEXT, IT_BULLET, IT_HR, IT_FIELD, IT_QUOTE, IT_IMG };
 enum { ST_NORMAL, ST_BOLD, ST_H1, ST_H2, ST_H3, ST_PRE, ST_LINK, ST_DIM };
 struct item { int x, y, w; short h; u8 kind, style; int link, off, len; };
 struct outl { int y, level; char t[64]; };
@@ -68,6 +71,22 @@ static struct web {
     struct win *w;
 } *W;
 
+// ---------------- Imágenes de la página ----------------
+#define NIMG 64
+struct pimg { char url[300]; int aw, ah, state, w, h; u32 *px; };   // state: 0 en cola, 1 bajando, 2 lista, 3 fallo
+static struct pimg imgs[NIMG]; static int nimgs;
+static struct fetch fz[2]; static int fz_img[2] = { -1, -1 };
+static int relayout_pending; static u64 last_relayout;
+static void imgs_reset(void) {
+    for (int k = 0; k < 2; k++) { fetch_reset(&fz[k]); fz_img[k] = -1; }
+    nimgs = 0; relayout_pending = 0; img_arena_reset();
+}
+static int img_slot(const char *url, int aw, int ah) {
+    for (int i = 0; i < nimgs; i++) if (!ustrcmp_(imgs[i].url, url)) return i;
+    if (nimgs >= NIMG) return -1;
+    struct pimg *m = &imgs[nimgs]; ustrcpy(m->url, url, 300); m->aw = aw; m->ah = ah; m->state = 0; m->px = 0;
+    return nimgs++;
+}
 static void wdamage(void) { if (W && W->w) damage_win(W->w); }
 static void tdamage(void) { if (W && W->w) damage(W->w->x, W->w->y, W->w->w, 38 + TOOL_H + 6); }   // solo la barra
 
@@ -290,6 +309,32 @@ static void tag(const char *t, int tl) {
         return;
     }
     if (IS("img") && !close) {
+        char src[400], v[16]; int aw = 0, ah = 0;
+        if (attr(t, tl, "width", v, 16)) for (int i = 0; v[i] >= '0' && v[i] <= '9'; i++) aw = aw * 10 + v[i] - '0';
+        if (attr(t, tl, "height", v, 16)) for (int i = 0; v[i] >= '0' && v[i] <= '9'; i++) ah = ah * 10 + v[i] - '0';
+        if ((aw && aw <= 2) || (ah && ah <= 2)) return;            // píxeles espía
+        if (attr(t, tl, "src", src, sizeof src) && src[0] && !pfx(src, "data:")) {
+            char abs[300]; resolve_href(src, abs);
+            int id = img_slot(abs, aw, ah);
+            int maxw = L.right - L.col0;
+            int w = 0, h = 0;
+            if (id >= 0 && imgs[id].state == 2) { w = imgs[id].w; h = imgs[id].h; }
+            else if (id >= 0 && imgs[id].state != 3 && aw && ah) { w = aw; h = ah; if (w > maxw) { h = h * maxw / w; w = maxw; } }
+            if (w && h) {
+                struct item *it;
+                if (w > maxw / 2) {                                    // imagen grande: en su propia línea
+                    flush_word(); newline();
+                    it = add_item(IT_IMG, ST_NORMAL, L.col0, L.y, w, h);
+                    L.y += h + 10; L.at_line_start = 1; L.x = L.left;
+                } else {
+                    if (!L.at_line_start && L.x + w > L.right) newline();
+                    it = add_item(IT_IMG, ST_NORMAL, L.x, L.y, w, h);
+                    L.x += w + 6; L.at_line_start = 0; if (h + 4 > L.lh) L.lh = h + 4;
+                }
+                if (it) it->off = id;
+                return;
+            }
+        }
         char alt[120];
         if (attr(t, tl, "alt", alt, sizeof alt) && alt[0]) {
             char b[140] = "[imagen: "; ustrcat(b, alt, 130); ustrcat(b, "]", 140);
@@ -521,6 +566,7 @@ static void stop_load(void) {
 }
 static void start_load(void) {
     W->lstate = L_RESOLVE; W->sock = -1; W->rawlen = 0; W->t0 = bega_time() / 1000000; W->raw_body = 0;
+    imgs_reset();
     char s[120] = "Buscando "; ustrcat(s, W->host, 120); ustrcat(s, "...", 120); set_status(s);
 }
 static void hist_push(const char *u) {
@@ -672,8 +718,85 @@ static void build_req(void) {
 }
 static int fail_load(const char *title, const char *msg) { stop_load(); show_error(title, msg, 0, 0); set_status("Error"); wdamage(); return 0; }
 
+// Imagen descargada -> píxeles al tamaño en que se va a mostrar (en la zona de imágenes)
+static void img_ready(int id, struct fetch *f) {
+    struct pimg *m = &imgs[id];
+    u64 mark = img_arena_mark();
+    struct image im;
+    if (img_decode(f->body, f->blen, &im) || !im.px || im.w <= 0) { img_arena_back(mark); m->state = 3; return; }
+    int maxw = W->width - 2 * MARGIN; if (maxw > COLW) maxw = COLW;
+    int tw = im.w, th = im.h;
+    if (m->aw) { th = m->ah ? m->ah : im.h * m->aw / im.w; tw = m->aw; }
+    else if (m->ah) { tw = im.w * m->ah / im.h; th = m->ah; }
+    if (tw > im.w * 2) { th = th * im.w * 2 / tw; tw = im.w * 2; }
+    if (tw > maxw) { th = th * maxw / tw; tw = maxw; }
+    if (th > 900) { tw = tw * 900 / th; th = 900; }
+    if (tw < 1) tw = 1;
+    if (th < 1) th = 1;
+    // fondo para las transparencias: oscuro, o claro si la imagen es oscura (logos negros)
+    u32 bg = 0x1A1A1D;
+    if (im.alpha) {
+        long lum = 0, cnt = 0;
+        for (long i = 0; i < (long)im.w * im.h; i += 7) { u32 p = im.px[i]; if ((p >> 24) > 128) { lum += ((p >> 16 & 255) * 3 + (p >> 8 & 255) * 6 + (p & 255)) / 10; cnt++; } }
+        if (cnt && lum / cnt < 90) bg = 0xF2F2F3;
+    }
+    u32 *out = img_arena_alloc((u64)tw * th * 4);
+    if (!out) { img_arena_back(mark); m->state = 3; return; }
+    for (int y = 0; y < th; y++) {                       // reducir promediando (o ampliar copiando)
+        int sy0 = (int)((long)y * im.h / th), sy1 = (int)((long)(y + 1) * im.h / th); if (sy1 <= sy0) sy1 = sy0 + 1;
+        for (int x = 0; x < tw; x++) {
+            int sx0 = (int)((long)x * im.w / tw), sx1 = (int)((long)(x + 1) * im.w / tw); if (sx1 <= sx0) sx1 = sx0 + 1;
+            u32 a = 0, r = 0, g = 0, b = 0, n = 0;
+            int stepy = (sy1 - sy0) > 4 ? (sy1 - sy0) / 4 : 1, stepx = (sx1 - sx0) > 4 ? (sx1 - sx0) / 4 : 1;
+            for (int yy = sy0; yy < sy1; yy += stepy) for (int xx = sx0; xx < sx1; xx += stepx) {
+                u32 p = im.px[(long)yy * im.w + xx], al = p >> 24;
+                a += al; r += (p >> 16 & 255) * al; g += (p >> 8 & 255) * al; b += (p & 255) * al; n++;
+            }
+            u32 c;
+            if (!a) c = bg;
+            else { u32 al = a / n; r /= a; g /= a; b /= a; c = mix(bg, r << 16 | g << 8 | b, (int)al); }
+            out[(long)y * tw + x] = c;
+        }
+    }
+    // mover los píxeles finales al principio y devolver la memoria temporal
+    u32 *dst = (u32 *)img_arena_at(mark);
+    for (long i = 0; i < (long)tw * th; i++) dst[i] = out[i];
+    img_arena_back(mark + (((u64)tw * th * 4 + 15) & ~15ull));      // conservar solo los píxeles finales
+    m->px = dst; m->w = tw; m->h = th; m->state = 2;
+    relayout_pending = 1;
+}
+static int imgs_poll(void) {
+    int busy = 0;
+    for (int k = 0; k < 2; k++) {
+        if (fz_img[k] >= 0) {
+            if (fetch_poll(&fz[k])) { busy = 1; continue; }
+            int id = fz_img[k]; fz_img[k] = -1;
+            if (id < nimgs) { if (fetch_ok(&fz[k])) img_ready(id, &fz[k]); else imgs[id].state = 3; }
+            fetch_reset(&fz[k]);
+        }
+        for (int i = 0; i < nimgs; i++) if (imgs[i].state == 0) {     // la siguiente de la cola
+            imgs[i].state = 1;
+            if (fetch_start(&fz[k], imgs[i].url) == 0) { fz_img[k] = i; busy = 1; }
+            else imgs[i].state = 3;
+            break;
+        }
+    }
+    u64 now = bega_time() / 1000000;
+    if (relayout_pending && W->raw_body && (now - last_relayout > 350 || !busy)) {    // recolocar con las imágenes nuevas
+        int sc = W->scroll, so = W->show_out; char t[120]; ustrcpy(t, W->title, 120);
+        layout_page(W->raw_body, W->raw_bl, W->raw_plain);
+        if (!W->title[0]) ustrcpy(W->title, t, 120);
+        W->scroll = sc; W->show_out = so;
+        int maxs = W->page_h - W->vh; if (W->scroll > maxs) W->scroll = maxs > 0 ? maxs : 0;
+        relayout_pending = 0; last_relayout = now; wdamage();
+    }
+    return busy || relayout_pending;
+}
+
 int web_poll(void) {
-    if (!W || W->lstate == L_IDLE) return 0;
+    if (!W) return 0;
+    if (W->lstate == L_IDLE && !W->home) return imgs_poll();
+    if (W->lstate == L_IDLE) return 0;
     u64 now = bega_time() / 1000000;
     tdamage();                                          // la barra de progreso se mueve
     if (now - W->t0 > 25000) return fail_load("Tiempo agotado", "La web no ha respondido en 25 segundos. Comprueba la red en el Monitor o prueba otra dirección.");
@@ -883,6 +1006,12 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
                 } else if (t->kind == IT_BULLET) rrect(s, ix, iy, 5, 5, 3, C_TXT3, 255);
                 else if (t->kind == IT_HR) fill(s, ix, iy, t->w, 1, C_LINE);
                 else if (t->kind == IT_QUOTE) fill(s, ix, iy, 3, t->h, 0x4A4A52);
+                else if (t->kind == IT_IMG) {
+                    struct pimg *m = t->off >= 0 && t->off < nimgs ? &imgs[t->off] : 0;
+                    if (m && m->state == 2 && m->px && m->w == t->w && m->h == t->h) { Surf src; s_init(&src, m->px, m->w, m->h, m->w); blit(s, ix, iy, &src, 0, 0, m->w, m->h); }
+                    else { rrect(s, ix, iy, t->w, t->h, 8, 0x26262A, 255); if (t->w > 40 && t->h > 30) rrect_line(s, ix + t->w / 2 - 10, iy + t->h / 2 - 8, 20, 16, 3, C_TXT3, 255); }
+                    if (t->link >= 0 && t->link == W->hover) rrect_line(s, ix - 2, iy - 2, t->w + 4, t->h + 4, 6, LINKC, 255);
+                }
                 else if (t->kind == IT_FIELD) {
                     rrect(s, ix, iy, t->w, 36, 18, C_PANEL2, 255);
                     rrect_line(s, ix, iy, t->w, 36, 18, W->field_focus ? C_TXT2 : 0xFFFFFF, W->field_focus ? 255 : 30);

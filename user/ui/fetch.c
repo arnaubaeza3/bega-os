@@ -1,0 +1,181 @@
+// Bega OS — descargas en segundo plano para Bega Web (imágenes, estilos, scripts).
+// Creado por Arnau.
+//
+// Igual que la página principal, pero varias a la vez y sin interfaz: cada
+// descarga es una pequeña máquina de estados (DNS -> TCP -> TLS -> HTTP) que
+// avanza un poco en cada fotograma sin bloquear nunca.
+#include "ui.h"
+#include "tls.h"
+#include "fetch.h"
+#include "img.h"
+
+#define H_NET H_NET_
+static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+static int ieq(const char *a, const char *b, int n) { for (int i = 0; i < n; i++) if (lower(a[i]) != lower(b[i])) return 0; return 1; }
+
+enum { F_IDLE, F_RESOLVE, F_CONNECT, F_TLS, F_RECV, F_DONE, F_ERR };
+
+static int parse(struct fetch *f, const char *u) {
+    f->https = 0; f->port = 80;
+    if (ieq(u, "http://", 7)) u += 7;
+    else if (ieq(u, "https://", 8)) { u += 8; f->https = 1; f->port = 443; }
+    else return 0;
+    int i = 0; while (u[i] && u[i] != '/' && u[i] != ':' && u[i] != '?' && u[i] != '#' && i < 79) { f->host[i] = (char)lower(u[i]); i++; }
+    f->host[i] = 0;
+    if (u[i] == ':') { i++; int p = 0; while (u[i] >= '0' && u[i] <= '9') p = p * 10 + u[i++] - '0'; if (p > 0 && p < 65536) f->port = p; }
+    while (u[i] && u[i] != '/' && u[i] != '?' && u[i] != '#') i++;
+    int k = 0; if (u[i] != '/') f->path[k++] = '/';
+    while (u[i] && u[i] != '#' && k < 398) f->path[k++] = u[i++];
+    f->path[k] = 0;
+    return f->host[0] != 0;
+}
+static void close_sock(struct fetch *f) { if (f->sock >= 0) bega_net_close(H_NET, f->sock); f->sock = -1; }
+static void fail(struct fetch *f) { close_sock(f); f->state = F_ERR; }
+
+int fetch_start(struct fetch *f, const char *url) {
+    if (!f->buf) { f->cap = FETCH_MAX; f->buf = ui_alloc(FETCH_MAX + 16); }
+    if (!f->tls) f->tls = ui_alloc(sizeof(struct tls));
+    f->sock = -1; f->len = 0; f->redirects = 0; f->body = 0; f->blen = 0;
+    if (!f->buf || !f->tls || !parse(f, url)) { f->state = F_ERR; return -1; }
+    f->state = F_RESOLVE; f->t0 = bega_time() / 1000000;
+    return 0;
+}
+int fetch_busy(struct fetch *f) { return f->state > F_IDLE && f->state < F_DONE; }
+int fetch_ok(struct fetch *f) { return f->state == F_DONE; }
+void fetch_reset(struct fetch *f) { close_sock(f); f->state = F_IDLE; }
+
+static int flush(struct fetch *f) {
+    while (f->tls->outlen) {
+        i64 r = bega_net_send(H_NET, f->sock, f->tls->out, (u64)(f->tls->outlen > 2048 ? 2048 : f->tls->outlen));
+        if (r <= 0) return r < 0 ? -1 : 0;
+        int k = (int)r;
+        for (int i = k; i < f->tls->outlen; i++) f->tls->out[i - k] = f->tls->out[i];
+        f->tls->outlen -= k;
+    }
+    return 0;
+}
+static int header_end(struct fetch *f) {
+    for (int i = 0; i + 3 < f->len; i++) if (f->buf[i] == '\r' && f->buf[i + 1] == '\n' && f->buf[i + 2] == '\r' && f->buf[i + 3] == '\n') return i;
+    return -1;
+}
+static int hdr(struct fetch *f, int he, const char *name, char *out, int max) {
+    int nl = 0; while (name[nl]) nl++;
+    for (int i = 0; i < he; i++) {
+        if (f->buf[i] != '\n' || !ieq((char *)f->buf + i + 1, name, nl)) continue;
+        int k = i + 1 + nl, m = 0; while (k < he && f->buf[k] == ' ') k++;
+        while (k < he && f->buf[k] != '\r' && m < max - 1) out[m++] = (char)f->buf[k++];
+        out[m] = 0; return 1;
+    }
+    return 0;
+}
+static int complete(struct fetch *f) {
+    int he = header_end(f); if (he < 0) return 0;
+    char v[40]; int chunked = hdr(f, he, "transfer-encoding:", v, 40) && (lower(v[0]) == 'c');
+    if (chunked) { int n = f->len; return n - he >= 9 && f->buf[n - 1] == '\n' && f->buf[n - 3] == '\n' && f->buf[n - 5] == '0' && f->buf[n - 6] == '\n'; }
+    if (hdr(f, he, "content-length:", v, 40)) { int cl = 0; for (int i = 0; v[i] >= '0' && v[i] <= '9'; i++) cl = cl * 10 + v[i] - '0'; return f->len - he - 4 >= cl; }
+    return 0;
+}
+// Respuesta completa: cabeceras, redirecciones, trozos y gzip
+static void finish(struct fetch *f) {
+    close_sock(f);
+    int he = header_end(f);
+    if (he < 12) { f->state = F_ERR; return; }
+    f->code = (f->buf[9] - '0') * 100 + (f->buf[10] - '0') * 10 + (f->buf[11] - '0');
+    char v[300];
+    if (f->code >= 300 && f->code < 400 && hdr(f, he, "location:", v, 300)) {
+        if (++f->redirects > 4) { f->state = F_ERR; return; }
+        char abs[420];
+        if (ieq(v, "http", 4)) { int i = 0; for (; v[i] && i < 400; i++) abs[i] = v[i]; abs[i] = 0; }
+        else {
+            int k = 0; const char *sch = f->https ? "https://" : "http://";
+            for (int i = 0; sch[i]; i++) abs[k++] = sch[i];
+            if (v[0] == '/' && v[1] == '/') { k = 0; const char *s2 = f->https ? "https:" : "http:"; for (int i = 0; s2[i]; i++) abs[k++] = s2[i]; }
+            else for (int i = 0; f->host[i]; i++) abs[k++] = f->host[i];
+            for (int i = 0; v[i] && k < 410; i++) abs[k++] = v[i];
+            abs[k] = 0;
+        }
+        int rd = f->redirects;
+        fetch_start(f, abs); f->redirects = rd;
+        return;
+    }
+    if (f->code >= 400) { f->state = F_ERR; return; }
+    hdr(f, he, "content-type:", f->ctype, sizeof f->ctype);
+    u8 *body = f->buf + he + 4; int bl = f->len - he - 4;
+    if (hdr(f, he, "transfer-encoding:", v, 40) && lower(v[0]) == 'c') {
+        int o = 0, i = 0;
+        while (i < bl) {
+            int sz = 0, any = 0;
+            while (i < bl) { int c = lower(body[i]), d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; if (d < 0) break; sz = sz * 16 + d; i++; any = 1; if (sz > FETCH_MAX) break; }
+            while (i < bl && body[i] != '\n') i++;
+            i++;
+            if (!any || sz == 0) break;
+            if (sz > bl - i) sz = bl - i;
+            for (int k = 0; k < sz; k++) body[o++] = body[i + k];
+            i += sz + 2;
+        }
+        bl = o;
+    }
+    f->body = body; f->blen = bl;
+    if (hdr(f, he, "content-encoding:", v, 40) && ieq(v, "gzip", 4)) {      // descomprimir (si cabe)
+        int room = f->cap - (int)(body - f->buf) - bl;
+        if (room > bl * 2) {
+            u8 *dst = body + bl;
+            int n = inflate_gzip(body, bl, dst, room);
+            if (n < 0) { f->state = F_ERR; return; }
+            f->body = dst; f->blen = n;
+        }
+    }
+    f->state = F_DONE;
+}
+
+int fetch_poll(struct fetch *f) {
+    if (!fetch_busy(f)) return 0;
+    u64 now = bega_time() / 1000000;
+    if (now - f->t0 > 20000) { fail(f); return 0; }
+    if (f->state == F_RESOLVE) {
+        i64 ip = bega_net_resolve(H_NET, f->host, (u64)ustrlen(f->host));
+        if (ip == E_AGAIN) return 1;
+        if (ip < 0) { fail(f); return 0; }
+        i64 s = bega_net_connect(H_NET, (u32)ip, (u16)f->port);
+        if (s == E_AGAIN) return 1;
+        if (s < 0) { fail(f); return 0; }
+        f->sock = (int)s; f->state = F_CONNECT; return 1;
+    }
+    char req[700]; int rl;
+    { char *q = req; q[0] = 0;
+      ustrcpy(q, "GET ", 700); ustrcat(q, f->path, 700); ustrcat(q, " HTTP/1.1\r\nHost: ", 700); ustrcat(q, f->host, 700);
+      ustrcat(q, "\r\nUser-Agent: Mozilla/5.0 (Bega OS) BegaWeb/0.19\r\nAccept: image/png,image/jpeg,image/gif,text/css,*/*;q=0.5\r\n"
+                 "Accept-Encoding: gzip\r\nConnection: close\r\n\r\n", 700);
+      rl = ustrlen(q); }
+    if (f->state == F_CONNECT) {
+        i64 st = bega_net_state(H_NET, f->sock);
+        if (st == 0) return 1;
+        if (st < 0) { fail(f); return 0; }
+        if (f->https) { u8 rnd[64]; bega_net_random(H_NET, rnd, 64); tls_start(f->tls, f->host, rnd); f->state = F_TLS; flush(f); return 1; }
+        bega_net_send(H_NET, f->sock, req, (u64)rl); f->state = F_RECV; return 1;
+    }
+    u8 b[4096];
+    for (int k = 0; k < 64; k++) {
+        if (f->https && flush(f) < 0) { fail(f); return 0; }
+        if (f->state == F_TLS && tls_ready(f->tls)) { tls_write(f->tls, req, rl); flush(f); f->state = F_RECV; }
+        if (f->https && f->state == F_RECV) {
+            f->len += tls_take_app(f->tls, f->buf + f->len, f->cap - f->len);
+            if (f->tls->closed) break;
+        }
+        if (f->state == F_RECV && complete(f)) break;
+        if (f->len >= f->cap) { fail(f); return 0; }                 // demasiado grande
+        i64 r = bega_net_recv(H_NET, f->sock, b, sizeof b);
+        if (r == E_AGAIN) return 1;
+        if (r <= 0) {
+            if (f->https && f->state == F_RECV) f->len += tls_take_app(f->tls, f->buf + f->len, f->cap - f->len);
+            if (f->state == F_RECV && f->len > 0) break;
+            fail(f); return 0;
+        }
+        if (f->https) { if (tls_feed(f->tls, b, (int)r) < 0) { fail(f); return 0; } }
+        else { int room = f->cap - f->len; if ((int)r > room) r = room; for (int i = 0; i < r; i++) f->buf[f->len + i] = b[i]; f->len += (int)r; }
+    }
+    if (f->state == F_TLS) return 1;
+    if (!complete(f) && !(f->https && f->tls->closed) && bega_net_state(H_NET, f->sock) == 1) return 1;
+    finish(f);
+    return fetch_busy(f);
+}
