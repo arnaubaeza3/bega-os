@@ -154,7 +154,7 @@ long sys_send(struct proc *p, u64 h, u64 buf, u64 len, u64 xfer) {
 }
 
 // Esperar y recoger un mensaje del extremo e (bloquea sin gastar CPU)
-static long take(struct proc *p, struct endpoint *e, u64 buf, u64 maxlen) {
+static long take(struct proc *p, struct endpoint *e, u64 buf, u64 maxlen, bool nowait) {
     struct channel *ch = e->ch;
     for (;;) {
         u64 f = arch_irq_save();
@@ -177,6 +177,7 @@ static long take(struct proc *p, struct endpoint *e, u64 buf, u64 maxlen) {
             return r;
         }
         if (!peer_of(e)) { spin_unlock(&ch->lock); arch_irq_restore(f); return E_CLOSED; }
+        if (nowait) { spin_unlock(&ch->lock); arch_irq_restore(f); return E_AGAIN; }   // sin esperar: "no hay nada"
         task_block_prepare();
         waitq_push(&e->waiters, task_current());
         spin_unlock(&ch->lock);
@@ -185,11 +186,11 @@ static long take(struct proc *p, struct endpoint *e, u64 buf, u64 maxlen) {
     }
 }
 
-long sys_recv(struct proc *p, u64 h, u64 buf, u64 maxlen) {
+long sys_recv(struct proc *p, u64 h, u64 buf, u64 maxlen, u64 flags) {
     long err;
     struct endpoint *e = get_ep(p, h, R_READ, &err);
     if (!e) return err;
-    return take(p, e, buf, maxlen > MSG_MAX ? MSG_MAX : maxlen);
+    return take(p, e, buf, maxlen > MSG_MAX ? MSG_MAX : maxlen, flags & 1);
 }
 
 // call = enviar + esperar la respuesta, con traspaso directo al servidor
@@ -216,7 +217,7 @@ long sys_call(struct proc *p, u64 h, u64 buf, u64 len) {
         if (must_wait) task_block_commit();
     }
     arch_irq_restore(f);
-    return take(p, e, buf, MSG_MAX);
+    return take(p, e, buf, MSG_MAX, false);
 }
 
 // ---------------- VMO: memoria compartida ----------------

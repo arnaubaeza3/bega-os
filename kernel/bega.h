@@ -15,7 +15,7 @@ typedef uint64_t u64;
 typedef int32_t  i32;
 typedef int64_t  i64;
 
-#define BEGA_VERSION "0.14"
+#define BEGA_VERSION "0.15"
 #define BEGA_AUTHOR  "Arnau"
 
 #define MAX_CPUS     64
@@ -229,9 +229,10 @@ enum {
 #define E_FAULT     (-4)
 #define E_NOSYS     (-5)
 #define E_CLOSED    (-6)              // el otro extremo del canal ya no existe
+#define E_AGAIN     (-7)              // recibir sin esperar: no hay mensajes
 long sys_channel_create(struct proc *p);
 long sys_send(struct proc *p, u64 h, u64 buf, u64 len, u64 xfer);
-long sys_recv(struct proc *p, u64 h, u64 buf, u64 maxlen);
+long sys_recv(struct proc *p, u64 h, u64 buf, u64 maxlen, u64 flags);
 long sys_call(struct proc *p, u64 h, u64 buf, u64 len);
 long sys_vmo_create(struct proc *p, u64 hmem, u64 size);
 long sys_vmo_map(struct proc *p, u64 h, u64 writable);

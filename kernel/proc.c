@@ -99,7 +99,14 @@ static void proc_main(void *arg) {
     u64 f = arch_irq_save();
     u64 top = this_cpu()->kstack_top;
     arch_irq_restore(f);
+    // x86: al entrar en una función la pila debe acabar en 8 (como tras un CALL).
+    // ARM: el procesador EXIGE la pila alineada a 16 en todo momento (en un
+    // chip Apple real, si no lo está, salta "pila desalineada" al instante).
+#if defined(__x86_64__)
     arch_enter_user(p->entry, USER_STACK - 8, top);
+#else
+    arch_enter_user(p->entry, USER_STACK - 16, top);
+#endif
 }
 
 struct proc *proc_spawn(const char *name, const u8 *elf, u64 elf_len,
@@ -268,7 +275,7 @@ long syscall_dispatch(u64 num, u64 a0, u64 a1, u64 a2, u64 a3) {
     case SYS_HANDLE_CLOSE: return sys_handle_close(p, a0);
     case SYS_CHANNEL_CREATE: return sys_channel_create(p);
     case SYS_SEND:         return sys_send(p, a0, a1, a2, a3);
-    case SYS_RECV:         return sys_recv(p, a0, a1, a2);
+    case SYS_RECV:         return sys_recv(p, a0, a1, a2, a3);
     case SYS_CALL:         return sys_call(p, a0, a1, a2);
     case SYS_VMO_CREATE:   return sys_vmo_create(p, a0, a1);
     case SYS_VMO_MAP:      return sys_vmo_map(p, a0, a1);
