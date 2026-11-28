@@ -458,6 +458,14 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - Enlaces de Bing (`bing.com/ck/a`) también van directos a su destino.
 - Arreglado: los enlaces de las listas no se podían pulsar en la mitad de arriba de la línea.
 
+### Versión 0.26 — Terminal de verdad, archivos y apps nuevas ✅
+- **BegaFS** (`user/ui/fs.c`): sistema de archivos con carpetas y archivos de texto (`/home/<usuario>` con Documentos, Descargas e Imágenes; `/sistema` de solo lectura). De momento vive en memoria y se borra al apagar: guardar en disco necesita un controlador de disco (siguiente etapa).
+- **Terminal:** `ls [-l]`, `cd`, `pwd`, `arbol`, `mkdir`, `touch`, `cat`, `rm [-r]`, `mv`, `cp`, `eco texto > archivo` (y `>>`), `espacio`, `whoami`, `fecha`, `calc` (con decimales: `calc (12,5 + 3) * 2`, o escribir la cuenta directamente), `temporizador 5 min pizza`, `alarma 07:30 motivo`, `historial`; flechas ↑↓ para el historial y Tab para completar nombres. En `js`, también `print("hola")`.
+- **Archivos:** navegar por las carpetas y ver el contenido de los archivos.
+- **Ajustes:** fondo de pantalla (Grafito, Noche, Aurora, Atardecer, Bosque), widgets del escritorio, información del sistema y de la red, privacidad; bloquear, reiniciar y apagar.
+- **Calculadora:** con decimales (coma fija de 6 decimales), teclado y ratón.
+- **Reloj:** hora grande, cronómetro, temporizadores rápidos (1, 5, 10, 25 min) y la lista de avisos en marcha.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
