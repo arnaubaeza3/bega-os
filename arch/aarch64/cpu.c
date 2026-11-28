@@ -138,6 +138,7 @@ void arch_cpu_init(struct cpu *c) {
 }
 
 void arch_init_syscalls(void) { }
+void arch_input_init(void) { }           // en ARM la entrada llega por virtio-input (PCI)
 void arch_set_kstack(u64 top) { this_cpu()->kstack_top = top; }
 
 // PAN: el kernel solo toca memoria de usuario con PAN apagado a propósito
