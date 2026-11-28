@@ -318,7 +318,8 @@ static void draw_window_raw(Surf *s, struct win *w) {
     { const char *t = w->app == APP_WEB ? web_title() : apps[w->app].name;   // el navegador muestra el título de la página
       char tt[96]; ustrcpy(tt, t, 96); int kx0, kw0; perm_pill(w, &kx0, &kw0);
       while (ustrlen(tt) > 4 && x + 16 + text_w(&B16, tt) > kx0 - 16) { int l = ustrlen(tt); tt[l - 4] = 0; ustrcat(tt, "...", 96); }
-      text(s, &B16, x + 16, y + 10, tt, act ? C_TXT : C_TXT3); }
+      if (w->app == APP_WEB) { extern void web_draw_tabs(Surf *, int, int, int, int); web_draw_tabs(s, x + 8, y, kx0 - x - 24, act); }
+      else text(s, &B16, x + 16, y + 10, tt, act ? C_TXT : C_TXT3); }
     // Permisos: la app solo puede tocar lo que dice esta lista
     int kx, kw; perm_pill(w, &kx, &kw);
     rrect(s, kx, y + 9, kw, 20, 10, w->show_perms ? C_TXT : C_PANEL2, 255);
@@ -735,7 +736,8 @@ static void on_click(int x, int y) {
             if (x >= w->x + w->w - 36) { win_close(w->app); return; }
             if (x >= w->x + w->w - 64) { win_minimize(w->app); return; }
             { int kx, kw; perm_pill(w, &kx, &kw);
-              if (x >= kx && x < kx + kw) { w->show_perms = !w->show_perms; damage(w->x - 80, w->y, w->w + 160, w->h + 220); return; } }
+              if (x >= kx && x < kx + kw) { w->show_perms = !w->show_perms; damage(w->x - 80, w->y, w->w + 160, w->h + 220); return; }
+              if (w->app == APP_WEB) { extern int web_tabs_click(int, int); if (web_tabs_click(x - w->x - 8, kx - w->x - 24)) { damage_win(w); return; } } }
             drag = w->app; drag_dx = x - w->x; drag_dy = y - w->y;
         } else if (apps[w->app].click) apps[w->app].click(w, x - w->x - 1, y - w->y - TITLE_H - 1);
         return;
@@ -771,6 +773,9 @@ static void on_key(int code, int val) {
     if (ctrl && code == 57) { launcher_toggle(!launcher); return; }   // Ctrl+Espacio (la tecla Super, arriba)
     if (smenu && code == K_ESC) { smenu_toggle(0); return; }
     if (ctrl && code == 38) { sys_action(0); return; }                   // Ctrl+L: bloquear
+    if (ctrl && !launcher && focus == APP_WEB && wins[APP_WEB].open) {   // pestañas, marcadores, historial
+        extern int web_shortcut(int); if (web_shortcut(code)) { damage_win(&wins[APP_WEB]); return; }
+    }
     if (ctrl && !launcher) {                                       // atajos de teclado
         if (code == 50) { win_open(APP_MEI); return; }                     // Ctrl+M: Mei
         if (code == 20) { win_open(APP_TERMINAL); return; }                // Ctrl+T: Terminal

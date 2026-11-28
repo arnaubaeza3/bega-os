@@ -25,6 +25,7 @@
 #include "bjs.h"
 #include "rnd.h"
 #include "../ext/ext.h"
+#include "fs.h"
 void *malloc(unsigned long n); void free(void *p);
 void rp_svg_reset(void);
 static void rm_render(const char *h, int n, int level);
@@ -1218,6 +1219,172 @@ static int meta_refresh(const char *b, int n, char *out) {
     }
     return 0;
 }
+
+// ---------------- Pestañas, historial y marcadores ----------------
+// Cada pestaña guarda su dirección, su historial y por dónde ibas. Solo la pestaña de delante
+// tiene la página montada en memoria; al volver a otra, se vuelve a cargar (como hace Chrome
+// con las pestañas "dormidas") y se recupera la posición.
+#define NTABS 10
+struct tab { char title[64]; int scroll, nhist, fwd; char hist[24][300]; };
+static struct tab *tabs; static int ntabs, ctab, pend_scroll = -1;
+#define NHIS 300
+#define NMARK 60
+struct hent { char url[300], title[64]; };
+static struct hent *his, *marks; static int nhis, nmarks, lists_loaded;
+static void go(const char *u0, int push);
+static void start_edit(void);
+static int list_file(const char *name, int create) {
+    int h = fs_home(); int n = fs_lookup(h, name);
+    if (n < 0 && create) { int err; n = fs_create(h, name, 0, &err); }
+    return n;
+}
+static void list_load(const char *name, struct hent *L_, int *n, int max) {
+    *n = 0; int f = list_file(name, 0); struct fnode *fn = f >= 0 ? fs_node(f) : 0;
+    if (!fn || !fn->data) return;
+    const char *d = fn->data; int len = fn->size, i = 0;
+    while (i < len && *n < max) {
+        struct hent *e = &L_[*n]; int k = 0;
+        while (i < len && d[i] != '\t' && d[i] != '\n') { if (k < 299) e->url[k++] = d[i]; i++; } e->url[k] = 0;
+        k = 0; if (i < len && d[i] == '\t') { i++; while (i < len && d[i] != '\n') { if (k < 63) e->title[k++] = d[i]; i++; } } e->title[k] = 0;
+        if (i < len) i++;
+        if (e->url[0]) (*n)++;
+    }
+}
+static void list_save(const char *name, struct hent *L_, int n) {
+    int f = list_file(name, 1); if (f < 0) return;
+    static char buf[NHIS * 370]; int o = 0;
+    for (int i = 0; i < n; i++) {
+        int a = ustrlen(L_[i].url), b = ustrlen(L_[i].title); if (o + a + b + 3 >= (int)sizeof buf) break;
+        mcpy(buf + o, L_[i].url, a); o += a; buf[o++] = '\t'; mcpy(buf + o, L_[i].title, b); o += b; buf[o++] = '\n';
+    }
+    fs_write(f, buf, o, 0); fs_mark_dirty();
+}
+static void lists_init(void) {
+    if (lists_loaded) return; lists_loaded = 1;
+    his = ui_alloc(sizeof(struct hent) * NHIS); marks = ui_alloc(sizeof(struct hent) * NMARK);
+    tabs = ui_alloc(sizeof(struct tab) * NTABS); ntabs = 1; ctab = 0;
+    list_load(".historial-web", his, &nhis, NHIS); list_load(".marcadores-web", marks, &nmarks, NMARK);
+}
+static void copy_title(char *dst, const char *t) { int k = 0; for (; t[k] && k < 63; k++) dst[k] = (t[k] == '\t' || t[k] == '\n') ? ' ' : t[k]; dst[k] = 0; if (k == 63) { int c = 60; while (c > 0 && (dst[c] & 0xC0) == 0x80) c--; dst[c] = 0; ustrcat(dst, "...", 64); } }
+static void his_add(const char *url, const char *title) {   // lo más nuevo, primero; sin repetidos
+    if (!his || pfx(url, "bega:")) return;
+    int j = 0; for (int i = 0; i < nhis; i++) if (ustrcmp_(his[i].url, url)) { if (j != i) his[j] = his[i]; j++; }
+    nhis = j; if (nhis == NHIS) nhis--;
+    for (int i = nhis; i > 0; i--) his[i] = his[i - 1];
+    ustrcpy(his[0].url, url, 300); copy_title(his[0].title, title); nhis++;
+    list_save(".historial-web", his, nhis);
+}
+static int mark_find(const char *url) { for (int i = 0; i < nmarks; i++) if (!ustrcmp_(marks[i].url, url)) return i; return -1; }
+static int mark_toggle(void) {                                 // 1 guardado, 0 quitado, -1 no se puede
+    if (W->home || pfx(W->url, "bega:")) return -1;
+    char cu[300]; current_url(cu);
+    int i = mark_find(cu);
+    if (i >= 0) { for (; i + 1 < nmarks; i++) marks[i] = marks[i + 1]; nmarks--; list_save(".marcadores-web", marks, nmarks); return 0; }
+    if (nmarks == NMARK) return -1;
+    ustrcpy(marks[nmarks].url, cu, 300); copy_title(marks[nmarks].title, W->title); nmarks++;
+    list_save(".marcadores-web", marks, nmarks); return 1;
+}
+static void html_esc(char *b, int max, const char *t) {
+    for (; *t; t++) { if (*t == '<') ustrcat(b, "&lt;", max); else if (*t == '&') ustrcat(b, "&amp;", max); else if (*t == '"') ustrcat(b, "&quot;", max);
+        else { int l = ustrlen(b); if (l + 1 < max) { b[l] = *t; b[l + 1] = 0; } } }
+}
+static void list_page(int history) {
+    static char b[NHIS * 800];
+    int max = (int)sizeof b;
+    ustrcpy(b, "<html><head><title>", max); ustrcat(b, history ? "Historial" : "Marcadores", max);
+    ustrcat(b, "</title><style>body{background:#f6f7f9;font-family:sans-serif;margin:0;color:#202124}.w{max-width:760px;margin:0 auto;padding:28px 20px}"
+               "h1{font-size:28px;margin:0 0 6px}.s{color:#5f6368;font-size:14px;margin-bottom:22px}.r{display:block;background:#fff;border-radius:12px;padding:12px 16px;margin:0 0 8px;text-decoration:none;border:1px solid #e3e5e8}"
+               ".t{color:#1a0dab;font-size:16px}.u{color:#188038;font-size:13px;margin-top:3px}.e{color:#5f6368;padding:40px 0;text-align:center}</style></head><body><div class=\"w\"><h1>", max);
+    ustrcat(b, history ? "Historial" : "Marcadores", max); ustrcat(b, "</h1><div class=\"s\">", max);
+    ustrcat(b, history ? "Las páginas que has abierto, de la más reciente a la más antigua. Se guardan en tu carpeta (.historial-web)."
+                       : "Tus páginas guardadas. Ctrl+D en una página la guarda o la quita.", max);
+    ustrcat(b, "</div>", max);
+    struct hent *L_ = history ? his : marks; int n = history ? nhis : nmarks;
+    if (!n) ustrcat(b, history ? "<div class=\"e\">Todavía no has visitado ninguna página.</div>" : "<div class=\"e\">Aún no tienes marcadores. Abre una página y pulsa Ctrl+D.</div>", max);
+    for (int i = 0; i < n; i++) {
+        if (ustrlen(b) + 900 >= max) break;
+        ustrcat(b, "<a class=\"r\" href=\"", max); html_esc(b, max, L_[i].url); ustrcat(b, "\"><div class=\"t\">", max);
+        html_esc(b, max, L_[i].title[0] ? L_[i].title : L_[i].url); ustrcat(b, "</div><div class=\"u\">", max); html_esc(b, max, L_[i].url); ustrcat(b, "</div></a>", max);
+    }
+    ustrcat(b, "</div></body></html>", max);
+    W->raw_body = b; W->raw_bl = ustrlen(b); W->raw_plain = 0; layout_page(b, W->raw_bl, 0);
+    ustrcpy(W->title, history ? "Historial" : "Marcadores", 120);
+}
+static void tab_save(void) {
+    struct tab *t = &tabs[ctab];
+    copy_title(t->title, W->home ? "Nueva pestaña" : W->title[0] ? W->title : W->url);
+    t->scroll = W->scroll; t->nhist = W->nhist; t->fwd = W->fwd;
+    for (int i = 0; i < W->nhist + W->fwd && i < 24; i++) ustrcpy(t->hist[i], W->hist[i], 300);
+}
+static void tab_show(int i) {
+    ctab = i; struct tab *t = &tabs[i];
+    W->nhist = t->nhist; W->fwd = t->fwd;
+    for (int k = 0; k < t->nhist + t->fwd && k < 24; k++) ustrcpy(W->hist[k], t->hist[k], 300);
+    if (!W->nhist) { go("bega:inicio", 1); W->editing = 1; W->url[0] = 0; W->urllen = 0; }
+    else { int f = W->fwd; char u[300]; ustrcpy(u, W->hist[W->nhist - 1], 300); go(u, 0); W->fwd = f; pend_scroll = t->scroll; }
+    wdamage();
+}
+static void tab_new(void) {
+    if (ntabs >= NTABS) return;
+    tab_save(); tabs[ntabs].nhist = 0; tabs[ntabs].fwd = 0; tabs[ntabs].scroll = 0; ustrcpy(tabs[ntabs].title, "Nueva pestaña", 64);
+    ntabs++; tab_show(ntabs - 1);
+}
+static void tab_close(int i) {
+    if (ntabs == 1) { tabs[0].nhist = 0; tabs[0].fwd = 0; tab_show(0); return; }
+    if (i != ctab) tab_save();
+    for (int k = i; k + 1 < ntabs; k++) tabs[k] = tabs[k + 1];
+    ntabs--;
+    if (i == ctab) tab_show(i < ntabs ? i : ntabs - 1);
+    else { if (i < ctab) ctab--; wdamage(); }
+}
+static void tab_switch(int i) { if (i == ctab || i < 0 || i >= ntabs) return; tab_save(); tab_show(i); }
+// Barra de pestañas (en la barra de título de la ventana, como Chrome)
+static void tabs_geom(int maxw, int *tw) { int w = (maxw - 44) / (ntabs ? ntabs : 1); if (w > 230) w = 230; if (w < 60) w = 60; *tw = w; }
+void web_draw_tabs(Surf *s, int x, int y, int maxw, int act) {
+    if (!W || !tabs) return;
+    int tw; tabs_geom(maxw, &tw);
+    for (int i = 0; i < ntabs; i++) {
+        int tx = x + i * (tw + 4), cur = i == ctab;
+        if (cur) rrect(s, tx, y + 5, tw, 28, 9, 0x3A3A40, 255);
+        else if (i + 1 != ctab && i + 1 < ntabs) fill(s, tx + tw + 1, y + 12, 1, 14, 0x48484E);
+        char tt[96]; ustrcpy(tt, cur ? (W->home ? "Nueva pestaña" : W->title[0] ? W->title : "Cargando...") : tabs[i].title, 96);
+        if (cur && W->lstate != L_IDLE) rrect(s, tx + 10, y + 15, 8, 8, 4, 0x8AB4F8, 255);
+        int tx0 = tx + (cur && W->lstate != L_IDLE ? 24 : 12);
+        while (ustrlen(tt) > 4 && text_w(&F16, tt) > tw - (tx0 - tx) - 26) { int l = ustrlen(tt); int c = l - 4; while (c > 0 && (tt[c] & 0xC0) == 0x80) c--; tt[c] = 0; ustrcat(tt, "...", 96); }
+        text(s, &F16, tx0, y + 10, tt, cur ? (act ? C_TXT : C_TXT2) : C_TXT3);
+        int cx = tx + tw - 18, cy = y + 15;                              // cerrar
+        u32 xc = cur ? C_TXT2 : C_TXT3;
+        for (int k = 0; k < 8; k++) { fill(s, cx + k, cy + k, 1, 1, xc); fill(s, cx + k, cy + 7 - k, 1, 1, xc); }
+    }
+    int px = x + ntabs * (tw + 4) + 6;                                    // nueva pestaña
+    if (ntabs < NTABS) { fill(s, px + 4, y + 18, 13, 2, C_TXT2); fill(s, px + 9, y + 13, 2, 12, C_TXT2); }
+}
+int web_tabs_click(int rx, int maxw) {          // rx relativo al comienzo de la barra; 1 si era una pestaña
+    if (!W || !tabs || rx < 0) return 0;
+    int tw; tabs_geom(maxw, &tw);
+    int i = rx / (tw + 4);
+    if (i < ntabs) { int ox = rx - i * (tw + 4); if (ox >= tw) return 0;
+        if (ox >= tw - 24) tab_close(i); else tab_switch(i); return 1; }
+    int px = ntabs * (tw + 4) + 6;
+    if (rx >= px && rx < px + 24 && ntabs < NTABS) { tab_new(); return 1; }
+    return 0;
+}
+int web_shortcut(int code) {                    // atajos con Ctrl en el navegador
+    if (!W || !tabs) return 0;
+    if (code == 20) { tab_new(); return 1; }                                   // Ctrl+T
+    if (code == 17) { tab_close(ctab); return 1; }                             // Ctrl+W
+    if (code == 15) { if (ntabs > 1) tab_switch((ctab + 1) % ntabs); return 1; }   // Ctrl+Tab
+    if (code == 35) { go("bega:historial", 1); return 1; }                     // Ctrl+H
+    if (code == 48) { go("bega:marcadores", 1); return 1; }                    // Ctrl+B
+    if (code == 32) {                                                          // Ctrl+D
+        int r = mark_toggle();
+        set_status(r == 1 ? "Guardada en marcadores" : r == 0 ? "Quitada de marcadores" : "Esta página no se puede guardar");
+        return 1;
+    }
+    if (code == 38 || code == 33) { start_edit(); wdamage(); return 1; }       // Ctrl+L / Ctrl+F: barra de direcciones
+    return 0;
+}
+static void start_edit(void);
 static void go(const char *u0, int push) {
     vid_stop();
     char u[300]; ustrcpy(u, u0, 300);
@@ -1225,6 +1392,12 @@ static void go(const char *u0, int push) {
     unwrap_redirect(u);                                   // enlaces de buscador que solo redirigen
     const char *p = u; while (is_sp(*p)) p++;
     W->editing = 0; W->notice[0] = 0; W->postlen = 0;
+    if (pfx(p, "bega:historial") || pfx(p, "bega:marcadores")) {           // páginas propias
+        stop_load(); reset_page(); W->home = 0; W->secure_page = 0; W->can_read = 0; W->scroll = 0;
+        ustrcpy(W->url, p[5] == 'h' ? "bega:historial" : "bega:marcadores", 300); W->urllen = ustrlen(W->url); W->host[0] = 0;
+        if (push) hist_push(W->url);
+        list_page(p[5] == 'h'); set_status(""); wdamage(); return;
+    }
     if (!*p || pfx(p, "bega:")) {
         stop_load(); reset_page(); W->home = 1; W->secure_page = 0; W->can_read = 0;
         ustrcpy(W->url, "bega:inicio", 300); W->urllen = ustrlen(W->url); W->host[0] = 0;
@@ -1388,6 +1561,7 @@ no_refresh:
         show_error("Archivo no compatible", msg, 0, 0);
     } else { W->raw_body = body; W->raw_bl = bl; W->raw_plain = plain; layout_page(body, bl, plain); }
     if (!W->title[0]) ustrcpy(W->title, W->host, 120);
+    { char cu[300]; current_url(cu); if (code < 400) his_add(cu, W->title); }
     char s[120], b[24]; u64 ms = bega_time() / 1000000 - W->t0;
     if (code >= 400) { ustrcpy(s, "Error ", 120); ustrcat(s, itoa_u(b, (u64)code), 120); }
     else {
@@ -1659,6 +1833,7 @@ static int wrap_text(Surf *s, int x, int y, int w, const char *t, u32 col) {
 static int scroll_anim(void);
 static void smooth_by(int px);
 int web_poll(void) {
+    if (W && pend_scroll >= 0 && W->lstate == L_IDLE && !rm_hold && W->page_h > 0) { W->scroll = pend_scroll; pend_scroll = -1; clamp_scroll(); wdamage(); }
     if (!W) return 0;
     int an = scroll_anim();
     if (W->lstate == L_IDLE && !W->home) { int jb = js_poll(); int vb = vid_poll(); return imgs_poll() | an | jb | vb; }
@@ -1794,7 +1969,7 @@ static void draw_home(Surf *s, int x, int y, int ww, int hh) {
         text(s, &B16, tx + 16, ty + 58, tiles[i].name, C_TXT);
         text(s, &F16, tx + 16, ty + 78, tiles[i].sub, C_TXT3);
     }
-    text_c(s, &F16, x + ww / 2, y + hh - 34, "Solo la parte útil de cada página: sin anuncios, sin rastreadores.", C_TXT3);
+    text_c(s, &F16, x + ww / 2, y + hh - 34, "Ctrl+T pestaña nueva  ·  Ctrl+D guardar en marcadores  ·  Ctrl+B marcadores  ·  Ctrl+H historial", C_TXT3);
 }
 static int home_hit(int px, int py) {
     int cols, tw, th, gx, gy, sx, sy, sw;
@@ -1814,6 +1989,7 @@ void web_open(struct win *w) {
         W->raw = ui_alloc(RAWMAX + 16); W->pool = ui_alloc(POOLMAX); W->tls = ui_alloc(sizeof(struct tls));
         W->it = ui_alloc(sizeof(struct item) * NITEMS); W->hrefs = ui_alloc(HREFMAX);
         W->w = w; W->width = w->w - 2; W->vh = w->h - 45; W->sock = -1; W->reader = 0;
+        lists_init();
         go("bega:inicio", 1);
         W->editing = 1; W->url[0] = 0; W->urllen = 0;
     }
@@ -1964,7 +2140,8 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         if (b > a) fill(s, bx + 18 + a, y + 44, b - a, 2, C_TXT2);
     }
     int tx = bx + 16;
-    if (!W->editing && !W->home) { lock_icon(s, tx, y + 20, W->secure_page ? C_TXT2 : C_ERR, W->secure_page); tx += 20; }
+    int bpage = !W->editing && !W->home && pfx(W->url, "bega:");
+    if (!W->editing && !W->home && !bpage) { lock_icon(s, tx, y + 20, W->secure_page ? C_TXT2 : C_ERR, W->secure_page); tx += 20; }
     int status_w = W->status[0] && !W->editing ? text_w(&F16, W->status) + 18 : 0;
     int maxw = bw - (tx - bx) - 18 - status_w;
     if (W->editing && !W->home) {
@@ -1974,6 +2151,8 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         fill(s, tx + 1 + text_w(&F16, sh), y + 20, 1, 17, C_TXT);
     } else if (W->home) {
         text(s, &F16, tx, y + 19, "Inicio", C_TXT2);
+    } else if (bpage) {
+        text(s, &F16, tx, y + 19, W->url, C_TXT2);
     } else {                                                         // dominio destacado, el resto apagado
         char host[90]; ustrcpy(host, pfx(W->host, "www.") ? W->host + 4 : W->host, 90);
         int hw = text_w(&F16, host);
