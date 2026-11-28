@@ -48,7 +48,7 @@ LDFLAGS := -T linker.ld -nostdlib -static --gc-sections --no-pie -z max-page-siz
 USER_CFLAGS := -O2 -std=c11 -ffreestanding -fno-builtin -nostdlib -fno-stack-protector -fno-pic -Wall
 USER_x86_64  := --target=x86_64-unknown-none -mno-mmx -mno-sse -mno-sse2 -mno-80387
 USER_aarch64 := --target=aarch64-unknown-none -mgeneral-regs-only
-UPROGS  := hola mudo intruso bench fpu privilegiado eco cliente
+UPROGS  := hola mudo intruso bench fpu privilegiado eco cliente teclas
 
 ARCHS   := x86_64 aarch64
 KSRC    := $(wildcard kernel/*.c)
@@ -114,9 +114,11 @@ run-x86-uefi: build/bega.iso    # PC moderno con UEFI
 	qemu-system-x86_64 -M q35 -smp 4 -m 512M -bios $(OVMF_X86) -cdrom $< -serial stdio
 run-arm: build/bega.iso         # máquina ARM64 con UEFI
 	qemu-system-aarch64 -M virt -cpu cortex-a72 -smp 4 -m 512M -bios $(OVMF_ARM) \
+	   -device virtio-keyboard-pci -device virtio-tablet-pci \
 	   -device ramfb -device qemu-xhci -device usb-kbd -cdrom $<
 run-mac: build/bega.iso         # tu Mac M4: ARM64 acelerado por hardware
 	qemu-system-aarch64 -M virt -accel hvf -cpu host -smp 4 -m 512M \
+	   -device virtio-keyboard-pci -device virtio-tablet-pci \
 	   -drive if=pflash,format=raw,readonly=on,file=$(OVMF_ARM) \
 	   -device ramfb -device qemu-xhci -device usb-kbd -cdrom $<
 

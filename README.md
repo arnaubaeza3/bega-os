@@ -38,7 +38,7 @@ Las ideas vienen de sistemas de investigación (seL4, Fuchsia, la familia L4), c
 ```sh
 brew install llvm lld xorriso qemu
 make            # genera build/bega.iso
-make run-mac    # ARM64 acelerado por hardware en tu M4 (4 núcleos)
+make run-mac    # ARM64 acelerado por hardware en tu M4 (4 núcleos, teclado y tableta virtio)
 make run-x86    # emula un PC (más lento, pero funciona)
 make TEST=1     # pruebas de seguridad: 1 doble free, 2 pila, 3 buffer, 4 puntero basura
 ```
@@ -62,15 +62,19 @@ kernel/          código común a todas las CPU (lo importante)
   smp.c          arranque de los demás núcleos
   proc.c         procesos, cargador ELF, objetos y llamadas al sistema
   ipc.c          canales, mensajes con permisos y memoria compartida (VMO)
+  input.c        eventos de teclado/ratón, entregados por un canal
+  pci.c          bus PCI Express (ECAM, vía ACPI MCFG)
+  virtio_input.c teclado/ratón/tableta de máquinas virtuales (QEMU, UTM...)
   userbins.S     programas de usuario incluidos en la imagen
 user/            PROGRAMAS DE USUARIO (se compilan aparte, como ELF)
   bega.h         la "libc" de Bega: llamadas al sistema propias
-  hola.c, mudo.c, intruso.c, bench.c, fpu.c, privilegiado.c, eco.c, cliente.c
+  hola.c, mudo.c, intruso.c, bench.c, fpu.c, privilegiado.c, eco.c, cliente.c, teclas.c
   acpi.c         lector de tablas ACPI (describen el hardware)
 arch/x86_64/     lo específico de Intel/AMD
   entry.S        entrada (_start) y cambio de contexto
   cpu.c          GDT, IDT, APIC local, calibración, puerto serie
   paging.c       formato de las entradas de página x86
+  ps2.c          teclado y ratón PS/2 + IOAPIC
   isr.S          entradas de interrupción en ensamblador
 arch/aarch64/    lo específico de ARM64
   entry.S        entrada (_start) y cambio de contexto
@@ -295,11 +299,25 @@ Hasta aquí todo corría **dentro** del kernel. Ahora hay **programas**: código
 4. El cliente comparte un VMO y `eco` lee su contenido sin ninguna copia.
 5. Al terminar el cliente, `eco` recibe `E_CLOSED` y acaba limpio.
 
+### Etapa 8 — Teclado y ratón ✅
+**La entrada también es un objeto con permisos.** Los drivers entregan los eventos por un **canal** normal, y solo los recibe el programa que tiene el handle. Ningún otro programa puede espiar el teclado: el típico *keylogger* no tiene cómo pedirlo.
+
+**Formato estándar:** los mismos códigos de tecla que Linux y virtio. Curiosidad: el "set 1" del teclado PS/2 coincide con los códigos de Linux para casi todas las teclas, así que la traducción es casi gratis.
+
+**Drivers:**
+- **PS/2 (x86):** teclado y ratón, con **interrupciones reales** a través del **IOAPIC**. Su dirección y sus excepciones de cableado se leen de la tabla ACPI MADT. Funciona en casi cualquier PC, porque la BIOS/UEFI emula PS/2 con los dispositivos USB.
+- **PCI Express:** el bus de casi todos los dispositivos. Su configuración (ECAM) se encuentra con la tabla ACPI MCFG, en x86 y en ARM igual.
+- **virtio-input:** el teclado, ratón y tableta de las máquinas virtuales (QEMU, **UTM en Mac**, la nube). El driver se comunica con el dispositivo por *virtqueues*, anillos en memoria compartida. De momento revisa la cola 100 veces por segundo y duerme entre medias; las interrupciones MSI llegarán más adelante.
+
+**Un fallo encontrado en las pruebas:** el driver virtio abandonaba al leer una capacidad PCI (la de tipo 5) que no apunta a memoria. Lo detecté con mensajes de depuración en x86 y lo corregí.
+
+**Probado** pulsando teclas y moviendo el ratón desde el monitor de QEMU: PS/2 en x86, y virtio (teclado y tableta) en x86 y ARM.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
 | 7 | ~~Mensajes (IPC)~~ ✅ | |
-| 8 | Teclado y ratón | PS/2 y virtio-input |
+| 8 | ~~Teclado y ratón~~ ✅ | |
 | 9 | **Interfaz gráfica propia** | compositor, pantalla de inicio, login, escritorio, apps, asistente |
 | 8 | **Shell de Bega** | comandos propios, nada de POSIX |
 | 9 | Almacenamiento | objetos persistentes en disco |
