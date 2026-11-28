@@ -15,7 +15,7 @@ int screen_w, screen_h;
 u32 accent = C_TXT;
 
 static Surf fb, back, wall, glass, login_bg;
-static enum { ST_LOGIN, ST_DESKTOP } state = ST_LOGIN;
+static enum { ST_LOGIN, ST_DESKTOP, ST_SLEEP, ST_OFF } state = ST_LOGIN;
 static int mx, my, buttons;
 static int dmg_x0, dmg_y0, dmg_x1, dmg_y1, dmg_any;
 
@@ -159,8 +159,52 @@ static void try_login(void) {
 static struct win wins[APP_COUNT];
 static int zorder[APP_COUNT], nz;
 static int focus = -1, drag = -1, drag_dx, drag_dy;
-static int launcher, lsel; static char lq[64]; static int lqlen;
+static int launcher, lsel, launcher_dy; static char lq[64]; static int lqlen;
 static char toast_t[64], toast_b[96]; static int toast_ttl, toast_icon;
+
+// ================= Animaciones (60 fps) =================
+// Cada elemento que aparece o desaparece lleva una animación: inicio,
+// duración y sentido. Mientras alguna está en marcha, la interfaz dibuja un
+// fotograma cada 16 ms; cuando no, duerme hasta el siguiente evento (0% CPU).
+// Curva "ease-out" cúbica: arranca rápido y frena suave, como en macOS/iOS.
+static u64 frame_now;
+static u64 now_ms(void) { return bega_time() / 1000000ull; }
+static int anim_p(struct anim *a) {
+    if (!a->t0) return 256;
+    u64 d = frame_now - a->t0;
+    return d >= (u64)a->dur ? 256 : (int)(d * 256 / (u64)a->dur);
+}
+static int ease(int p) { int q = 256 - p; return 256 - q * q / 256 * q / 256; }
+static int anim_vis(struct anim *a) { int e = ease(anim_p(a)); return a->dir < 0 ? 256 - e : e; }
+static int anim_running(struct anim *a) { return a->t0 && frame_now - a->t0 < (u64)a->dur; }
+static void anim_start(struct anim *a, int dir, int dur) {
+    int p = anim_p(a), np = (a->t0 && a->dir == -dir && p < 256) ? 256 - p : 0;   // invertir a medio camino
+    a->dir = dir; a->dur = dur;
+    a->t0 = frame_now - (u64)np * (u64)dur / 256;
+    if (!a->t0) a->t0 = 1;
+}
+static struct anim lan = { 0, 0, -1 }, tan = { 0, 0, -1 }, san = { 0, 0, -1 }, ian;   // buscador, aviso, menú (ocultos al empezar), entrada al escritorio
+
+// Fundido: se guarda lo que hay debajo, se dibuja el elemento encima y se
+// mezclan ambos con la opacidad del momento. Solo dentro de la zona a redibujar.
+static u32 *ftmp; static int fr0x, fr0y, fr1x, fr1y;
+static int fade_begin(Surf *s, int x, int y, int w, int h) {
+    fr0x = x > s->cx0 ? x : s->cx0; fr0y = y > s->cy0 ? y : s->cy0;
+    fr1x = x + w < s->cx1 ? x + w : s->cx1; fr1y = y + h < s->cy1 ? y + h : s->cy1;
+    if (fr0x >= fr1x || fr0y >= fr1y) return 0;
+    for (int yy = fr0y; yy < fr1y; yy++) {
+        u32 *src = s->px + (long)yy * s->stride, *dst = ftmp + (long)yy * screen_w;
+        for (int xx = fr0x; xx < fr1x; xx++) dst[xx] = src[xx];
+    }
+    return 1;
+}
+static void fade_end(Surf *s, int a) {
+    if (a >= 255) return;
+    for (int yy = fr0y; yy < fr1y; yy++) {
+        u32 *px = s->px + (long)yy * s->stride, *old = ftmp + (long)yy * screen_w;
+        for (int xx = fr0x; xx < fr1x; xx++) px[xx] = mix(old[xx], px[xx], a);
+    }
+}
 
 #define ISLA_H 60
 static int isla_x, isla_y, isla_w;
@@ -171,12 +215,13 @@ static void isla_layout(void) {
 
 static void toast(const char *t, const char *b) {
     ustrcpy(toast_t, t, 64); ustrcpy(toast_b, b, 96); toast_ttl = 6; toast_icon = 0;
-    damage(screen_w - 380, 0, 380, 110);
+    anim_start(&tan, 1, 260);
+    damage(screen_w - 520, 0, 520, 120);
 }
 // Avisos de Mei: con su icono y más tiempo en pantalla
 void notify(const char *t, const char *b) { toast(t, b); toast_icon = 3; toast_ttl = 10; }
 
-void damage_win(struct win *w) { damage(w->x - 30, w->y - 30, w->w + 60, w->h + 60); }
+void damage_win(struct win *w) { damage(w->x - 40, w->y - 40, w->w + 80, w->h + 96); }
 
 static void raise(int app) {
     int j = 0;
@@ -196,24 +241,43 @@ void win_open(int a) {
         if (w->y < 10) w->y = 10;
         if (apps[a].open) apps[a].open(w);
     }
-    w->minimized = 0;
+    if (w->minimized || w->closing || anim_vis(&w->an) < 256 || !w->an.t0) anim_start(&w->an, 1, 220);   // aparecer
+    w->minimized = 0; w->closing = 0;
     raise(a);
     damage_win(w);
     damage(isla_x, isla_y, isla_w, ISLA_H);
 }
-void win_close(int a) {
+static void refocus(void) {
+    focus = -1;
+    for (int i = nz - 1; i >= 0; i--) if (!wins[zorder[i]].minimized && !wins[zorder[i]].closing) { focus = zorder[i]; break; }
+}
+// Cerrar o minimizar: primero la animación de salida; al terminar, se aplica
+static void win_leave(int a, int how) {
     struct win *w = &wins[a];
-    if (!w->open) return;
+    if (!w->open || w->closing || w->minimized) return;
+    w->closing = how; w->show_perms = 0;
+    anim_start(&w->an, -1, 170);
+    refocus();
     damage_win(w);
-    w->open = 0;
-    int j = 0;
-    for (int i = 0; i < nz; i++) if (zorder[i] != a) zorder[j++] = zorder[i];
-    nz = j; focus = nz ? zorder[nz - 1] : -1;
     damage(isla_x, isla_y, isla_w, ISLA_H);
+}
+void win_close(int a) { win_leave(a, 1); }
+static void win_minimize(int a) { win_leave(a, 2); }
+static void win_finish(struct win *w) {
+    if (w->closing == 1) {
+        w->open = 0;
+        int j = 0;
+        for (int i = 0; i < nz; i++) if (zorder[i] != w->app) zorder[j++] = zorder[i];
+        nz = j;
+    } else w->minimized = 1;
+    w->closing = 0;
+    refocus();
+    damage_win(w);
 }
 
 #define TITLE_H 38
-static void draw_window(Surf *s, struct win *w) {
+static void perm_pill(struct win *w, int *kx, int *kw) { *kw = text_w(&F16, "permisos") + 36; *kx = w->x + w->w - 78 - *kw; }
+static void draw_window_raw(Surf *s, struct win *w) {
     int x = w->x, y = w->y, W = w->w, H = w->h, act = (focus == w->app);
     shadow(s, x, y, W, H, 12, act ? 26 : 16, act ? 130 : 70);
     rrect(s, x, y, W, H, 12, C_PANEL, 255);
@@ -221,8 +285,8 @@ static void draw_window(Surf *s, struct win *w) {
     rrect_line(s, x, y, W, H, 12, 0xFFFFFF, act ? 26 : 14);
     text(s, &B16, x + 16, y + 10, apps[w->app].name, act ? C_TXT : C_TXT3);
     // Permisos: la app solo puede tocar lo que dice esta lista
-    int kx = x + W - 168;
-    rrect(s, kx, y + 9, 86, 20, 10, w->show_perms ? C_TXT : C_PANEL2, 255);
+    int kx, kw; perm_pill(w, &kx, &kw);
+    rrect(s, kx, y + 9, kw, 20, 10, w->show_perms ? C_TXT : C_PANEL2, 255);
     rrect(s, kx + 9, y + 15, 7, 7, 4, w->show_perms ? C_BG : C_TXT2, 255);
     fill(s, kx + 14, y + 18, 7, 2, w->show_perms ? C_BG : C_TXT2);
     text(s, &F16, kx + 27, y + 10, "permisos", w->show_perms ? C_BG : C_TXT2);
@@ -236,10 +300,16 @@ static void draw_window(Surf *s, struct win *w) {
     if (s->cx0 < s->cx1 && s->cy0 < s->cy1) apps[w->app].draw(w, s, cx0, cy0, cx1 - cx0, cy1 - cy0);
     s->cx0 = ox0; s->cy0 = oy0; s->cx1 = ox1; s->cy1 = oy1;
     if (w->show_perms) {
-        int px = kx - 120, py = y + 34, pw2 = 250, ph = 26;
         const char *p = apps[w->app].perms;
-        for (int i = 0; p[i]; i++) if (p[i] == '\n') ph += 20;
-        ph += 20;
+        int ph = 46, pw2 = text_w(&B16, "Esta app puede") + 28;
+        { char line[64]; int li = 0;                        // ancho según la línea más larga
+          for (int i = 0;; i++) {
+              if (p[i] == '\n' || !p[i]) { line[li] = 0; int tw = text_w(&F16, line) + 28; if (tw > pw2) pw2 = tw; li = 0; if (!p[i]) break; ph += 20; }
+              else if (li < 62) line[li++] = p[i];
+          } }
+        ph += 14;
+        int px = kx + kw - pw2, py = y + 36;
+        if (px < 8) px = 8;
         shadow(s, px, py, pw2, ph, 12, 16, 90);
         rrect(s, px, py, pw2, ph, 12, C_PANEL2, 255);
         rrect_line(s, px, py, pw2, ph, 12, 0xFFFFFF, 22);
@@ -252,6 +322,18 @@ static void draw_window(Surf *s, struct win *w) {
     }
 }
 
+static void draw_window(Surf *s, struct win *w) {
+    int v = anim_vis(&w->an);
+    if (v <= 0) return;
+    if (v >= 256) { draw_window_raw(s, w); return; }
+    int off = (256 - v) * 16 / 256;                   // sube un poco al aparecer y baja al irse
+    if (fade_begin(s, w->x - 40, w->y - 40, w->w + 80, w->h + 96)) {
+        w->y += off; draw_window_raw(s, w); w->y -= off;
+        fade_end(s, v * 255 / 256);
+    }
+}
+
+static int isla_hover = -9;
 static void draw_isla(Surf *s) {
     int x = isla_x, y = isla_y;
     glass_panel(s, x, y, isla_w, ISLA_H, 16, 0);
@@ -260,7 +342,8 @@ static void draw_isla(Surf *s) {
     ix += 40 + 14;
     fill(s, ix - 7, y + 18, 1, ISLA_H - 36, C_LINE);
     for (int a = 0; a < APP_COUNT; a++, ix += 50) {
-        icon(s, a + 1, ix + 4, y + 10, 40);
+        int up = isla_hover == a ? 3 : 0;                         // al pasar el ratón, el icono se eleva
+        icon(s, a + 1, ix + 4, y + 10 - up, 40);
         if (wins[a].open) rrect(s, ix + 22, y + ISLA_H - 6, 4, 4, 2, wins[a].minimized ? C_TXT3 : C_TXT, 255);
     }
     fill(s, ix + 4, y + 18, 1, ISLA_H - 36, C_LINE);
@@ -285,8 +368,9 @@ static void draw_isla(Surf *s) {
 }
 
 // ---------- Buscador (Ctrl+Espacio o botón de Bega) ----------
-static const char *cmd_names[] = { "Bloquear la sesión", "Reiniciar", "Apagar" };
-#define NCMDS 3
+static const char *cmd_names[] = { "Bloquear la sesión", "Reposo", "Reiniciar", "Apagar" };
+#define NCMDS 4
+static void sys_action(int i);
 static int lres[8], nres;                     // <APP_COUNT: app; 100+i: comando; 200: Mei
 static int lower(int c) { return (c >= 'A' && c <= 'Z') ? c + 32 : c; }
 static int contains(const char *h, const char *n) {
@@ -307,7 +391,7 @@ static void launcher_search(void) {
 }
 static int lw(void) { return screen_w < 700 ? screen_w - 40 : 600; }
 static void draw_launcher(Surf *s) {
-    int w = lw(), x = (screen_w - w) / 2, y = screen_h / 6, h = 64 + nres * 48 + (nres ? 12 : 0);
+    int w = lw(), x = (screen_w - w) / 2, y = screen_h / 6 + launcher_dy, h = 64 + nres * 48 + (nres ? 12 : 0);
     glass_panel(s, x, y, w, h, 22, 30);
     icon(s, 3, x + 18, y + 16, 30);
     if (lqlen) text(s, &B24, x + 60, y + 19, lq, C_TXT);
@@ -327,9 +411,11 @@ static void draw_launcher(Surf *s) {
     }
 }
 static void launcher_toggle(int on) {
-    launcher = on; lqlen = 0; lq[0] = 0; lsel = 0;
-    if (on) launcher_search();
-    damage((screen_w - lw()) / 2 - 30, screen_h / 6 - 30, lw() + 60, 64 + 8 * 48 + 80);
+    if (on == launcher) return;
+    launcher = on;
+    if (on) { lqlen = 0; lq[0] = 0; lsel = 0; launcher_search(); }
+    anim_start(&lan, on ? 1 : -1, on ? 180 : 140);
+    damage((screen_w - lw()) / 2 - 40, screen_h / 6 - 40, lw() + 80, 64 + 8 * 48 + 100);
 }
 extern void mei_ask_from_launcher(const char *q);
 static void launcher_activate(void) {
@@ -338,13 +424,16 @@ static void launcher_activate(void) {
     char q[64]; ustrcpy(q, lq, 64);
     launcher_toggle(0);
     if (id < APP_COUNT) win_open(id);
-    else if (id == 100) { state = ST_LOGIN; damage_all(); }          // bloquear
-    else if (id == 101 || id == 102) { if (h_power >= 0) sc(SYS_POWER, h_power, id == 101, 0); }
+    else if (id >= 100 && id < 200) sys_action(id - 100);
     else { win_open(APP_MEI); mei_ask_from_launcher(q); }
 }
 
-static void draw_toast(Surf *s) {
-    int w = 340, x = screen_w - w - 16, y = 16;
+static void draw_toast_raw(Surf *s, int dx) {
+    int tw = text_w(&B16, toast_t), bw = text_w(&F16, toast_b);
+    int w = (tw > bw ? tw : bw) + 96;
+    if (w < 280) w = 280;
+    if (w > 500) w = 500;
+    int x = screen_w - w - 16 + dx, y = 16;
     glass_panel(s, x, y, w, 68, 14, 0);
     icon(s, toast_icon, x + 14, y + 14, 40);
     text(s, &B16, x + 68, y + 15, toast_t, C_TXT);
@@ -352,6 +441,62 @@ static void draw_toast(Surf *s) {
     int l = ustrlen(b);
     if (text_w(&F16, b) > w - 84) { while (l > 3 && text_w(&F16, b) > w - 96) b[--l] = 0; ustrcat(b, "...", 96); }
     text(s, &F16, x + 68, y + 36, b, C_TXT2);
+}
+static void draw_toast(Surf *s) {
+    int v = anim_vis(&tan);
+    if (v <= 0) return;
+    if (v >= 256) { draw_toast_raw(s, 0); return; }
+    if (fade_begin(s, screen_w - 560, 0, 560, 120)) { draw_toast_raw(s, (256 - v) * 40 / 256); fade_end(s, v * 255 / 256); }
+}
+
+// ---------- Menú del sistema (botón de Bega) ----------
+static int smenu, shover = -1;
+static const char *sm_items[] = { "Acerca de Bega", "Bloquear", "Reposo", "Reiniciar", "Apagar" };
+static const char *sm_keys[]  = { "", "Ctrl+L", "", "", "" };
+#define SM_N 5
+#define SM_W 250
+#define SM_ROW 38
+static void sm_rect(int *x, int *y, int *h) { *h = 16 + SM_N * SM_ROW + 9; *x = isla_x; *y = isla_y - *h - 10; }
+static int sm_hit(int mx2, int my2) {
+    int x, y, h; sm_rect(&x, &y, &h);
+    if (mx2 < x || mx2 >= x + SM_W || my2 < y + 8 || my2 >= y + h - 8) return -1;
+    int ry = my2 - y - 8;
+    if (ry >= SM_ROW) ry -= 9;                        // separador tras "Acerca de"
+    int i = ry / SM_ROW;
+    return i >= 0 && i < SM_N ? i : -1;
+}
+static void draw_smenu_raw(Surf *s, int dy) {
+    int x, y, h; sm_rect(&x, &y, &h); y += dy;
+    glass_panel(s, x, y, SM_W, h, 14, 0);
+    int ry = y + 8;
+    for (int i = 0; i < SM_N; i++) {
+        if (i == 1) { fill(s, x + 12, ry + 4, SM_W - 24, 1, C_LINE); ry += 9; }
+        if (i == shover) rrect(s, x + 6, ry, SM_W - 12, SM_ROW - 4, 8, C_HOVER, 255);
+        text(s, &F16, x + 18, ry + 9, sm_items[i], i == 4 ? C_ERR : C_TXT);
+        if (sm_keys[i][0]) text(s, &F16, x + SM_W - 18 - text_w(&F16, sm_keys[i]), ry + 9, sm_keys[i], C_TXT3);
+        ry += SM_ROW;
+    }
+}
+static void draw_smenu(Surf *s) {
+    int v = anim_vis(&san);
+    if (v <= 0) return;
+    if (v >= 256) { draw_smenu_raw(s, 0); return; }
+    int x, y, h; sm_rect(&x, &y, &h);
+    if (fade_begin(s, x - 30, y - 30, SM_W + 60, h + 60)) { draw_smenu_raw(s, (256 - v) * 10 / 256); fade_end(s, v * 255 / 256); }
+}
+static void smenu_damage(void) { int x, y, h; sm_rect(&x, &y, &h); damage(x - 30, y - 30, SM_W + 60, h + 60); }
+static void smenu_toggle(int on) {
+    if (on == smenu) return;
+    smenu = on; shover = -1;
+    anim_start(&san, on ? 1 : -1, on ? 170 : 130);
+    smenu_damage();
+}
+static void power_now(int reboot);
+static void sys_action(int i) {                      // 0 bloquear, 1 reposo, 2 reiniciar, 3 apagar
+    smenu_toggle(0); launcher_toggle(0);
+    if (i == 0) { state = ST_LOGIN; damage_all(); }
+    else if (i == 1) { state = ST_SLEEP; damage_all(); }
+    else power_now(i == 2);
 }
 
 // Widget del escritorio: la hora en grande, la fecha y lo próximo de Mei
@@ -371,13 +516,38 @@ static void draw_widget(Surf *s) {
     text(s, &F16, WG_X + 32, WG_Y + 92, m, k == 2 ? C_TXT : C_TXT2);
 }
 
+static void draw_launcher_anim(Surf *s) {
+    int v = anim_vis(&lan);
+    if (v <= 0) return;
+    if (v >= 256) { draw_launcher(s); return; }
+    int w = lw(), x = (screen_w - w) / 2, y = screen_h / 6;
+    if (fade_begin(s, x - 40, y - 40, w + 80, 64 + 8 * 48 + 100)) {
+        int off = (256 - v) * 12 / 256;
+        int oy0 = screen_h; (void)oy0;
+        launcher_dy = -off; draw_launcher(s); launcher_dy = 0;
+        fade_end(s, v * 255 / 256);
+    }
+}
 static void draw_desktop(Surf *s) {
     blit(s, 0, 0, &wall, 0, 0, screen_w, screen_h);
-    draw_widget(s);
+    int v = anim_vis(&ian);                                    // entrada: el escritorio aparece suave
+    if (fade_begin(s, 0, 0, 420, 170)) { draw_widget(s); fade_end(s, v * 255 / 256); }
     for (int i = 0; i < nz; i++) if (!wins[zorder[i]].minimized) draw_window(s, &wins[zorder[i]]);
-    draw_isla(s);
-    if (toast_ttl > 0) draw_toast(s);
-    if (launcher) draw_launcher(s);
+    if (v >= 256) draw_isla(s);
+    else if (fade_begin(s, isla_x - 30, isla_y - 30, isla_w + 60, ISLA_H + 120)) {
+        int off = (256 - v) * 60 / 256;
+        isla_y += off; draw_isla(s); isla_y -= off;
+        fade_end(s, v * 255 / 256);
+    }
+    if (isla_hover >= 0 && !smenu && !launcher) {                // nombre de la app bajo el ratón
+        const char *n = apps[isla_hover].name;
+        int tw = text_w(&F16, n) + 24, tx = isla_x + 12 + 54 + isla_hover * 50 + 24 - tw / 2, ty = isla_y - 42;
+        glass_panel(s, tx, ty, tw, 30, 8, 0);
+        text(s, &F16, tx + 12, ty + 6, n, C_TXT);
+    }
+    draw_toast(s);
+    draw_smenu(s);
+    draw_launcher_anim(s);
 }
 
 static void desktop_enter(void) {
@@ -389,7 +559,21 @@ static void desktop_enter(void) {
     for (int i = 0; t[i]; i++) if (t[i] == ',') { t[i] = 0; break; }
     ustrcat(b, " · Ctrl+Espacio para buscar", 96);
     notify(t, b);
+    anim_start(&ian, 1, 420);
     damage_all();
+}
+
+// Apagar/reiniciar: primero un fundido a negro con el mensaje, luego el núcleo
+static void power_now(int reboot) {
+    state = ST_OFF; damage_all();
+    extern void present(void);
+    present();
+    bega_sleep(400);
+    if (h_power >= 0) sc(SYS_POWER, h_power, reboot, 0);
+}
+static void draw_off(Surf *s, int reboot_msg) {
+    fill(s, 0, 0, screen_w, screen_h, 0x000000);
+    if (reboot_msg) text_c(s, &F16, screen_w / 2, screen_h / 2 - 9, "Hasta pronto", C_TXT3);
 }
 
 // ================= Presentar en pantalla =================
@@ -400,7 +584,9 @@ void present(void) {
         int x1 = dmg_x1 > screen_w ? screen_w : dmg_x1, y1 = dmg_y1 > screen_h ? screen_h : dmg_y1;
         if (x0 < x1 && y0 < y1) {
             s_clip(&back, x0, y0, x1, y1);
-            if (state == ST_LOGIN) draw_login(&back); else draw_desktop(&back);
+            if (state == ST_LOGIN) draw_login(&back);
+            else if (state == ST_DESKTOP) draw_desktop(&back);
+            else draw_off(&back, state == ST_OFF);
             s_noclip(&back);
             s_clip(&fb, x0, y0, x1, y1);
             blit(&fb, x0, y0, &back, x0, y0, x1 - x0, y1 - y0);   // solo la zona cambiada
@@ -437,14 +623,16 @@ static int keymap(int code) {
 // ================= Entrada =================
 static int hit_isla(int x, int y) {
     if (x < isla_x || x >= isla_x + isla_w || y < isla_y || y >= isla_y + ISLA_H) return -2;
-    int ix = isla_x + 16;
-    if (x < ix + 50) return -1;                           // botón de Bega
-    ix += 56;
-    for (int a = 0; a < APP_COUNT; a++, ix += 52) if (x >= ix && x < ix + 52) return a;
+    int ix = isla_x + 12;
+    if (x < ix + 47) return -1;                           // botón de Bega
+    ix += 54;
+    for (int a = 0; a < APP_COUNT; a++, ix += 50) if (x >= ix && x < ix + 50) return a;
     return -3;
 }
 
 static void on_click(int x, int y) {
+    if (state == ST_SLEEP) { state = ST_LOGIN; damage_all(); return; }      // despertar del reposo
+    if (state == ST_OFF) return;
     if (state != ST_DESKTOP) {
         int cx, cy, cw, ch; login_layout(&cx, &cy, &cw, &ch);
         int fx = cx + cw / 2 - 130, fy = cy + 136;                     // campo de contraseña y su flecha
@@ -459,23 +647,31 @@ static void on_click(int x, int y) {
         launcher_toggle(0);
         return;
     }
+    if (smenu) {
+        int i = sm_hit(x, y);
+        if (i == 0) { smenu_toggle(0); win_open(APP_ABOUT); }
+        else if (i > 0) sys_action(i - 1);
+        else if (hit_isla(x, y) != -1) smenu_toggle(0);
+        if (i >= 0 || hit_isla(x, y) != -1) return;
+    }
     int hi = hit_isla(x, y);
-    if (hi == -1) { launcher_toggle(1); return; }
+    if (hi == -1) { smenu_toggle(!smenu); return; }                       // menú del sistema
     if (hi >= 0) {
         struct win *w = &wins[hi];
-        if (w->open && !w->minimized && focus == hi) { w->minimized = 1; damage_win(w); focus = -1; damage(isla_x, isla_y, isla_w, ISLA_H); }
+        if (w->open && !w->minimized && !w->closing && focus == hi) win_minimize(hi);
         else win_open(hi);
         return;
     }
     if (hi != -2) return;
     for (int i = nz - 1; i >= 0; i--) {                     // de arriba a abajo
         struct win *w = &wins[zorder[i]];
-        if (w->minimized || x < w->x || x >= w->x + w->w || y < w->y || y >= w->y + w->h) continue;
+        if (w->minimized || w->closing || x < w->x || x >= w->x + w->w || y < w->y || y >= w->y + w->h) continue;
         if (focus != w->app) { raise(w->app); damage_win(w); }
         if (y < w->y + TITLE_H) {
             if (x >= w->x + w->w - 36) { win_close(w->app); return; }
-            if (x >= w->x + w->w - 64) { w->minimized = 1; damage_win(w); focus = -1; damage(isla_x, isla_y, isla_w, ISLA_H); return; }
-            if (x >= w->x + w->w - 168 && x < w->x + w->w - 82) { w->show_perms = !w->show_perms; damage(w->x - 140, w->y, w->w + 160, w->h + 200); return; }
+            if (x >= w->x + w->w - 64) { win_minimize(w->app); return; }
+            { int kx, kw; perm_pill(w, &kx, &kw);
+              if (x >= kx && x < kx + kw) { w->show_perms = !w->show_perms; damage(w->x - 80, w->y, w->w + 160, w->h + 220); return; } }
             drag = w->app; drag_dx = x - w->x; drag_dy = y - w->y;
         }
         return;
@@ -489,6 +685,8 @@ static void on_key(int code, int val) {
     if (!val) return;
     if (code == 58) { caps = !caps; return; }
     int cp = keymap(code);
+    if (state == ST_SLEEP) { state = ST_LOGIN; damage_all(); return; }      // cualquier tecla despierta
+    if (state == ST_OFF) return;
     if (state != ST_DESKTOP) {
         if (code == K_ENTER) { try_login(); return; }
         if (code == K_BACKSPACE) { if (pwlen) pw[--pwlen] = 0; }
@@ -498,11 +696,13 @@ static void on_key(int code, int val) {
         return;
     }
     if ((ctrl && code == 57) || code == 125) { launcher_toggle(!launcher); return; }   // Ctrl+Espacio / tecla Super
+    if (smenu && code == K_ESC) { smenu_toggle(0); return; }
+    if (ctrl && code == 38) { sys_action(0); return; }                   // Ctrl+L: bloquear
     if (ctrl && !launcher) {                                       // atajos de teclado
         if (code == 50) { win_open(APP_MEI); return; }                     // Ctrl+M: Mei
         if (code == 20) { win_open(APP_TERMINAL); return; }                // Ctrl+T: Terminal
         if (code == 17 && focus >= 0) { win_close(focus); return; }        // Ctrl+W: cerrar ventana
-        if (code == 15 && nz > 1) { int a = zorder[0]; if (wins[a].minimized) wins[a].minimized = 0; raise(a); damage_all(); return; }  // Ctrl+Tab
+        if (code == 15 && nz > 1) { win_open(zorder[0]); return; }  // Ctrl+Tab
     }
     if (launcher) {
         if (code == K_ESC) launcher_toggle(0);
@@ -532,11 +732,33 @@ static void on_tick(void) {
     damage(isla_x, isla_y, isla_w, ISLA_H);
     mei_tick();
     damage(WG_X - 20, WG_Y - 20, WG_W + 40, WG_H + 40);     // el widget: reloj y cuenta atrás
-    if (toast_ttl > 0 && --toast_ttl == 0) damage(screen_w - 380, 0, 380, 110);
+    if (toast_ttl > 0 && --toast_ttl == 0) anim_start(&tan, -1, 220);
     for (int a = 0; a < APP_COUNT; a++) if (wins[a].open && !wins[a].minimized && apps[a].tick) apps[a].tick(&wins[a]);
 }
 
 // ================= Arranque =================
+// Avanza las animaciones: marca qué redibujar y aplica las que terminan.
+// Devuelve 1 si queda alguna en marcha (hay que seguir a 60 fps).
+static int anims_step(void) {
+    int any = 0;
+    for (int a = 0; a < APP_COUNT; a++) {
+        struct win *w = &wins[a];
+        if (!w->open || !w->an.t0) continue;
+        if (anim_running(&w->an)) { damage_win(w); any = 1; }
+        else if (w->closing) win_finish(w);
+        else if (w->an.dur) { damage_win(w); w->an.dur = 0; }
+    }
+    if (anim_running(&lan)) { damage((screen_w - lw()) / 2 - 40, screen_h / 6 - 40, lw() + 80, 64 + 8 * 48 + 100); any = 1; }
+    else if (lan.dur) { damage((screen_w - lw()) / 2 - 40, screen_h / 6 - 40, lw() + 80, 64 + 8 * 48 + 100); lan.dur = 0; }
+    if (anim_running(&tan)) { damage(screen_w - 560, 0, 560, 120); any = 1; }
+    else if (tan.dur) { damage(screen_w - 560, 0, 560, 120); tan.dur = 0; }
+    if (anim_running(&san)) { smenu_damage(); any = 1; }
+    else if (san.dur) { smenu_damage(); san.dur = 0; }
+    if (anim_running(&ian)) { damage(0, 0, 420, 170); damage(isla_x - 30, isla_y - 30, isla_w + 60, ISLA_H + 120); any = 1; }
+    else if (ian.dur) { damage_all(); ian.dur = 0; }
+    return any;
+}
+
 int main(void) {
     info_refresh();
     screen_w = (int)info.fb_w; screen_h = (int)info.fb_h;
@@ -548,7 +770,8 @@ int main(void) {
     s_init(&wall, ui_alloc(px), screen_w, screen_h, screen_w);
     s_init(&glass, ui_alloc(px), screen_w, screen_h, screen_w);
     s_init(&login_bg, ui_alloc(px), screen_w, screen_h, screen_w);
-    if (!back.px || !wall.px || !glass.px || !login_bg.px) { logmsg("bega-ui: sin memoria\n"); return 1; }
+    ftmp = ui_alloc(px);
+    if (!back.px || !wall.px || !glass.px || !login_bg.px || !ftmp) { logmsg("bega-ui: sin memoria\n"); return 1; }
     make_wallpaper();
     isla_layout();
     mx = screen_w / 2; my = screen_h / 2;
@@ -556,10 +779,24 @@ int main(void) {
     logmsg("bega-ui: lista\n");
 
     struct { u16 type, code; i32 value; } ev[32];
+    u64 last_frame = 0;
     for (;;) {
-        i64 r = bega_recv(H_INPUT, ev, sizeof ev);
+        frame_now = now_ms();
+        int animating = anims_step();
+        // Animando: recoger lo que haya SIN esperar, dibujar y dormir hasta el
+        // siguiente fotograma (16 ms = 60 fps). Si no, esperar al próximo evento.
+        i64 r = animating ? bega_recv_now(H_INPUT, ev, sizeof ev) : bega_recv(H_INPUT, ev, sizeof ev);
+        if (r == E_AGAIN) {
+            present();
+            u64 spent = now_ms() - frame_now;
+            if (spent < 16) bega_sleep(16 - spent);
+            last_frame = frame_now;
+            continue;
+        }
         if (r < 0) return 1;
+        frame_now = now_ms();
         int n = (int)(recv_len(r) / 8);
+        int omx = mx, omy = my;
         for (int i = 0; i < n; i++) {
             if (ev[i].type == 2) {                         // ratón relativo
                 if (ev[i].code == 0) mx += ev[i].value; else if (ev[i].code == 1) my += ev[i].value;
@@ -576,6 +813,12 @@ int main(void) {
         if (my < 0) my = 0;
         if (mx >= screen_w) mx = screen_w - 1;
         if (my >= screen_h) my = screen_h - 1;
+        if ((mx != omx || my != omy) && state == ST_DESKTOP) {   // efectos al pasar el ratón
+            int h = hit_isla(mx, my);
+            if (h < 0) h = -9;
+            if (h != isla_hover) { isla_hover = h; damage(isla_x - 80, isla_y - 50, isla_w + 160, ISLA_H + 60); }
+            if (smenu) { int sh = sm_hit(mx, my); if (sh != shover) { shover = sh; smenu_damage(); } }
+        }
         if (drag >= 0 && buttons) {                        // arrastrar ventana
             struct win *w = &wins[drag];
             int nx = mx - drag_dx, ny = my - drag_dy;
@@ -583,6 +826,7 @@ int main(void) {
             if (nx != w->x || ny != w->y) { damage_win(w); w->x = nx; w->y = ny; damage_win(w); }
         }
         present();
+        (void)last_frame;
     }
 }
 

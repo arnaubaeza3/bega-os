@@ -97,9 +97,11 @@ struct app {
     void (*key)(struct win *, int cp, int keycode);
     void (*tick)(struct win *);
 };
+struct anim { u64 t0; int dur, dir; };
 struct win {
     int app, x, y, w, h, open, minimized;
-    int show_perms;
+    int show_perms, closing;          // closing: 1 cerrándose, 2 minimizándose (animación de salida)
+    struct anim an;
     void *state;
 };
 extern const struct app apps[APP_COUNT];

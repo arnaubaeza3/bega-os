@@ -10,7 +10,7 @@ const struct app apps[APP_COUNT] = {
     [APP_MONITOR]  = { "Monitor", "Leer el estado del sistema\n(solo lectura: no puede cambiar nada)",
                        600, 520, mon_open, mon_draw, 0, mon_tick },
     [APP_MEI]    = { "Mei", "Leer el estado del sistema\nAbrir y cerrar apps\nSin red: todo se queda en tu equipo",
-                       480, 480, mei_open, mei_draw, mei_key, 0 },
+                       480, 440, mei_open, mei_draw, mei_key, 0 },
     [APP_ABOUT]    = { "Acerca de Bega", "Leer la versión y el hardware",
                        420, 340, 0, about_draw, 0, 0 },
 };
