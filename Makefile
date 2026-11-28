@@ -53,6 +53,10 @@ LDFLAGS := -T linker.ld -nostdlib -static --gc-sections --no-pie -z max-page-siz
 # Programas de usuario: sin FPU (el kernel aún no guarda sus registros
 # entre procesos; si un programa la usa, se le detiene) y sin canario.
 USER_CFLAGS := -O2 -std=c11 -ffreestanding -fno-builtin -nostdlib -fno-stack-protector -fno-pic -Wall
+# Con la contraseña de fábrica, el login la recuerda (cámbiala con make BEGA_PASSWORD=...)
+ifeq ($(BEGA_PASSWORD),bega)
+USER_CFLAGS += -DBEGA_PW_HINT
+endif
 USER_x86_64  := --target=x86_64-unknown-none -mno-mmx -mno-sse -mno-sse2 -mno-80387
 USER_aarch64 := --target=aarch64-unknown-none -mgeneral-regs-only
 UPROGS  := hola mudo intruso bench fpu privilegiado eco cliente teclas ui

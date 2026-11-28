@@ -382,6 +382,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Ratones y touchpads de cualquier tipo:** Bega lee el *report descriptor* HID de cada ratón USB (como Linux y Windows) para saber qué bits son los botones, la X, la Y y la rueda, y si la posición es relativa (ratón) o absoluta (touchpad de una máquina virtual). Admite informes con identificador y valores con signo.
 - **La hora en cualquier máquina:** si no conoce el reloj del hardware, usa la hora que da el firmware (UEFI/BIOS) al arrancar.
 
+### Versión 0.13 — Alta resolución ✅
+- Arranca a **1920×1200**, con la misma proporción que la pantalla de un Mac (antes, la resolución mínima del firmware). Si una máquina no la admite, el cargador elige otra automáticamente.
+- **Hora correcta en VMware/Parallels:** el reloj del firmware UEFI ya da la hora local, así que no se le suma la zona horaria.
+- **Login:** el campo de contraseña se puede clicar y muestra un cursor de texto, la flecha sirve para entrar y, mientras la contraseña sea la de fábrica, el login la recuerda.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
