@@ -20,6 +20,7 @@
 #include "tls.h"
 #include "img.h"
 #include "fetch.h"
+#include "css.h"
 static void resolve_href(const char *href, char *out);
 
 #define H_NET H_NET_
@@ -44,9 +45,9 @@ static int has_sub(const char *h, const char *n) { int l = ustrlen(n); for (; *h
 
 // ---------------- Estado ----------------
 enum { L_IDLE, L_RESOLVE, L_CONNECT, L_TLS, L_RECV };
-enum { IT_TEXT, IT_BULLET, IT_HR, IT_FIELD, IT_QUOTE, IT_IMG };
+enum { IT_TEXT, IT_BULLET, IT_HR, IT_FIELD, IT_QUOTE, IT_IMG, IT_BOX };
 enum { ST_NORMAL, ST_BOLD, ST_H1, ST_H2, ST_H3, ST_PRE, ST_LINK, ST_DIM };
-struct item { int x, y, w; short h; u8 kind, style; int link, off, len; };
+struct item { int x, y, w; short h; u8 kind, style; int link, off, len; u32 col; };
 struct outl { int y, level; char t[64]; };
 
 static struct web {
@@ -62,7 +63,7 @@ static struct web {
     struct item *it; int nit;
     char *hrefs; int hreflen; int link_off[NLINKS]; int nlinks;
     struct outl out[NOUT]; int nout, show_out;
-    int reader, can_read; char *raw_body; int raw_bl, raw_plain;                         // modo lectura: solo el contenido principal
+    int reader, can_read; u32 page_bg; char *raw_body; int raw_bl, raw_plain;                         // modo lectura: solo el contenido principal
     int words;
     int page_h, scroll, width, vh, hover;
     char form_action[300], form_name[40], field[120]; int fieldlen, has_field, field_focus;
@@ -75,11 +76,13 @@ static struct web {
 #define NIMG 64
 struct pimg { char url[300]; int aw, ah, state, w, h; u32 *px; };   // state: 0 en cola, 1 bajando, 2 lista, 3 fallo
 static struct pimg imgs[NIMG]; static int nimgs;
-static struct fetch fz[2]; static int fz_img[2] = { -1, -1 };
+static struct sheet { char url[300]; int state; char *txt; int len; } sheets[8];
+static int nsheets;
+static struct fetch fz[2]; static int fz_img[2] = { -1, -1 }, fz_sheet[2] = { -1, -1 };
 static int relayout_pending; static u64 last_relayout;
 static void imgs_reset(void) {
-    for (int k = 0; k < 2; k++) { fetch_reset(&fz[k]); fz_img[k] = -1; }
-    nimgs = 0; relayout_pending = 0; img_arena_reset();
+    for (int k = 0; k < 2; k++) { fetch_reset(&fz[k]); fz_img[k] = -1; fz_sheet[k] = -1; }
+    nimgs = 0; nsheets = 0; relayout_pending = 0; img_arena_reset();
 }
 static int img_slot(const char *url, int aw, int ah) {
     for (int i = 0; i < nimgs; i++) if (!ustrcmp_(imgs[i].url, url)) return i;
@@ -99,17 +102,33 @@ static int line_h(int st) { return st == ST_H1 ? 46 : st == ST_H2 ? 36 : st == S
 
 static struct lay { int x, y, lh, pend_space, left, right, at_line_start, col0; } L;
 static int cur_link = -1, cur_out = -1;
+// ---- Diseño original (CSS): pila de elementos abiertos con su estilo ----
+static int dmode;                                   // 1 = colores y formato de la página
+#define NST 64
+static struct celem cel[NST];
+static struct est { u32 col; int bold, italic, size, align, box; } est[NST];
+static int nst, line_first;
+#define DTEXT 0x202124
+#define DLINK 0x1A0DAB
 
 static void newline(void) {
+    if (dmode && nst && !L.at_line_start && est[nst - 1].align && line_first < W->nit) {   // centrar / alinear a la derecha
+        int free = L.right - L.x; if (free > 0) {
+            int dx = est[nst - 1].align == 1 ? free / 2 : free;
+            for (int i = line_first; i < W->nit; i++) if (W->it[i].kind != IT_BOX) W->it[i].x += dx;
+        }
+    }
     if (!L.at_line_start) L.y += L.lh;
     L.x = L.left; L.lh = 27; L.at_line_start = 1; L.pend_space = 0;
 }
 static void vgap(int g) { newline(); if (W->nit) L.y += g; }
 static struct item *add_item(int kind, int st, int x, int y, int w, int h) {
     if (W->nit >= NITEMS) return 0;
+    if (L.at_line_start && kind != IT_BOX) line_first = W->nit;
     struct item *t = &W->it[W->nit++];
     t->kind = (u8)kind; t->style = (u8)st; t->x = x; t->y = y; t->w = w; t->h = (short)h;
     t->link = cur_link; t->off = W->poollen; t->len = 0;
+    t->col = dmode ? (nst ? est[nst - 1].col : DTEXT) | 0xFF000000u : 0;
     return t;
 }
 static void put_word(const char *s, int n, int st) {
@@ -165,6 +184,13 @@ static struct hs {
 } H;
 static int style_now(void) {
     if (H.pre) return ST_PRE;
+    if (dmode && nst) {                                  // tamaño y grosor según el CSS
+        struct est *e = &est[nst - 1];
+        if (e->size >= 28) return ST_H1;
+        if (e->size >= 21) return ST_H2;
+        if (e->bold || e->size >= 18) return ST_BOLD;
+        return ST_NORMAL;
+    }
     if (H.head == 1) return ST_H1;
     if (H.head == 2) return ST_H2;
     if (H.head >= 3) return ST_H3;
@@ -179,6 +205,16 @@ static int rmode;                                   // modo lectura activo en es
 static const char *clutter[] = { "nav", "menu", "toolbar", "sidebar", "footer", "cookie", "noprint", "portlet",
                                  "dropdown", "breadcrumb", "banner", "advert", "promo", "social", "share", "related",
                                  "indicator", "catlinks", "mw-editsection", "skip", 0 };
+// En diseño original solo se quitan menús desplegables y piezas que la página
+// esconde con JavaScript (Bega no lo ejecuta todavía, así que saldrían abiertas)
+static const char *jsonly[] = { "dropdown", "vector-menu", "portlet", "sidebar", "skip", "toolbar", "cookie", "noprint",
+                                 "indicator", "catlinks", "mw-editsection", "vector-pinnable", "modal", "popup", "overlay", 0 };
+static int is_jsonly(const char *t, int tl) {
+    char v[200], w[200];
+    attr(t, tl, "class", v, sizeof v); attr(t, tl, "id", w, sizeof w);
+    for (int i = 0; jsonly[i]; i++) if (has_sub(v, jsonly[i]) || has_sub(w, jsonly[i])) return 1;
+    return 0;
+}
 static int is_clutter(const char *t, int tl) {
     char v[200], w[200];
     attr(t, tl, "class", v, sizeof v); attr(t, tl, "id", w, sizeof w);
@@ -236,6 +272,63 @@ static void put_text_item(int x, const char *b, int st) {      // texto suelto (
     mcpy(W->pool + W->poollen, b, n + 1); it->len = n; W->poollen += n + 1; it->link = -1;
 }
 
+static int is_void(const char *n) {
+    static const char *v[] = { "br", "img", "input", "hr", "meta", "link", "area", "base", "col", "embed", "source", "track", "wbr", "param", "!doctype", 0 };
+    for (int i = 0; v[i]; i++) if (!ustrcmp_(n, v[i])) return 1;
+    return 0;
+}
+static int is_block(const char *n) {
+    static const char *v[] = { "div", "section", "header", "footer", "nav", "main", "article", "aside", "table", "td", "th", "ul", "ol",
+                               "form", "center", "p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "pre", "figure", 0 };
+    for (int i = 0; v[i]; i++) if (!ustrcmp_(n, v[i])) return 1;
+    return 0;
+}
+// Abrir un elemento: calcular su estilo (heredando del padre). 1 = está oculto
+static int css_push(const char *nm, const char *t, int tl) {
+    if (nst >= NST) return 0;
+    struct est *p = nst ? &est[nst - 1] : 0, *e = &est[nst];
+    struct celem *c = &cel[nst];
+    ustrcpy(c->tag, nm, 12);
+    attr(t, tl, "id", c->id, sizeof c->id); for (int i = 0; c->id[i]; i++) c->id[i] = (char)lower(c->id[i]);
+    attr(t, tl, "class", c->cls, sizeof c->cls);
+    nst++;
+    char sty[400]; int sl = attr(t, tl, "style", sty, sizeof sty) ? ustrlen(sty) : 0;
+    struct cdecl d; css_compute(cel, nst, sty, sl, &d);
+    if ((d.set & CS_HIDE) && d.hide) { nst--; return 1; }
+    e->col = p ? p->col : DTEXT; e->bold = p ? p->bold : 0; e->italic = p ? p->italic : 0;
+    e->size = p ? p->size : 16; e->align = p ? p->align : 0; e->box = -1;
+    if (!ustrcmp_(nm, "h1")) { e->size = 32; e->bold = 1; } else if (!ustrcmp_(nm, "h2")) { e->size = 24; e->bold = 1; }
+    else if (!ustrcmp_(nm, "h3")) { e->size = 19; e->bold = 1; } else if (nm[0] == 'h' && nm[1] >= '4' && nm[1] <= '6' && !nm[2]) e->bold = 1;
+    else if (!ustrcmp_(nm, "b") || !ustrcmp_(nm, "strong") || !ustrcmp_(nm, "th")) e->bold = 1;
+    else if (!ustrcmp_(nm, "center")) e->align = 1;
+    else if (!ustrcmp_(nm, "a")) e->col = DLINK;
+    else if (!ustrcmp_(nm, "small")) e->size = 13;
+    if (d.set & CS_COLOR) e->col = d.color;
+    if (d.set & CS_BOLD) e->bold = d.bold;
+    if (d.set & CS_ITALIC) e->italic = d.italic;
+    if (d.set & CS_SIZE) e->size = d.size;
+    if (d.set & CS_ALIGN) e->align = d.align;
+    { char al[12]; if (attr(t, tl, "align", al, 12) && (al[0] == 'c' || al[0] == 'C')) e->align = 1; }
+    if ((d.set & CS_BG) && d.bg != 0x1000000) {
+        if (!ustrcmp_(nm, "body") || !ustrcmp_(nm, "html")) W->page_bg = d.bg;
+        else if (is_block(nm) && d.bg != W->page_bg) {          // caja con fondo de color
+            newline();
+            struct item *b = add_item(IT_BOX, ST_NORMAL, L.col0 - 12, L.y, L.right - L.col0 + 24, 0);
+            if (b) { b->col = d.bg | 0xFF000000u; b->link = -1; e->box = W->nit - 1; L.y += 8; }
+        }
+    }
+    return 0;
+}
+static void css_pop(const char *nm) {
+    int k = nst - 1; while (k >= 0 && k >= nst - 12 && ustrcmp_(cel[k].tag, nm)) k--;
+    if (k < 0 || k < nst - 12) return;
+    for (int i = nst - 1; i >= k; i--) if (est[i].box >= 0 && est[i].box < W->nit) {
+        newline(); L.y += 8;
+        struct item *b = &W->it[est[i].box]; int h = L.y - b->y; b->h = (short)(h > 32000 ? 32000 : h);
+    }
+    nst = k;
+}
+
 static void tag(const char *t, int tl) {
     int close = 0;
     if (tl && t[0] == '/') { close = 1; t++; tl--; }
@@ -246,6 +339,9 @@ static void tag(const char *t, int tl) {
     if (H.hide) {                                          // dentro de un menú o barra: se salta entero
         if (IS(H.hide_tag)) { if (close) H.hide--; else if (tl && t[tl - 1] != '/') H.hide++; }
         return;
+    }
+    if (dmode && !close && !H.skip && (IS("div") || IS("ul") || IS("section") || IS("nav") || IS("span") || IS("label") || IS("input")) && is_jsonly(t, tl)) {
+        flush_word(); if (!IS("input") && !IS("label")) { H.hide = 1; ustrcpy(H.hide_tag, nm, 16); } return;
     }
     if (rmode && !close && !H.skip && (IS("nav") || IS("aside") || IS("footer") ||
         ((IS("div") || IS("ul") || IS("section") || IS("span") || IS("table") || IS("header")) && is_clutter(t, tl)))) {
@@ -258,6 +354,10 @@ static void tag(const char *t, int tl) {
     if (IS("title")) { H.in_title = !close; return; }
     if (H.skip) return;
     flush_word();
+    if (dmode) {
+        if (close) css_pop(nm);
+        else if (!is_void(nm) && (tl == 0 || t[tl - 1] != '/') && css_push(nm, t, tl)) { H.hide = 1; ustrcpy(H.hide_tag, nm, 16); return; }
+    }
     if (IS("br")) { newline(); return; }
     if (IS("p") || IS("div") || IS("section") || IS("article") || IS("header") || IS("footer") || IS("nav") ||
         IS("table") || IS("tr") || IS("form") || IS("center") || IS("main") || IS("dl") || IS("dt") || IS("figure") ||
@@ -393,7 +493,8 @@ static void layout_html(const char *h, int n, int plain) {
     reset_page();
     for (int i = 0; i < (int)sizeof H; i++) ((u8 *)&H)[i] = 0;
     cur_link = -1; cur_out = -1;
-    int cw = W->width - 2 * MARGIN; if (cw > COLW) cw = COLW;
+    int cw = W->width - 2 * MARGIN; if (cw > (dmode ? 960 : COLW)) cw = dmode ? 960 : COLW;
+    nst = 0; line_first = 0; W->page_bg = dmode ? 0xFFFFFF : 0x1A1A1D;
     L.col0 = (W->width - cw) / 2; L.right = L.col0 + cw;
     L.left = L.col0; L.x = L.col0; L.y = TOOL_H + 30; L.lh = 27; L.at_line_start = 1; L.pend_space = 0;
     if (W->notice[0]) {                               // aviso de Bega sobre esta página
@@ -458,8 +559,28 @@ static int find_ci(const char *h, int n, int from, const char *w) {
     for (int i = from; i + l <= n; i++) if (ieq(h + i, w, l)) return i;
     return -1;
 }
+static void css_collect(char *h, int n) {               // <style> de la página + hojas externas ya descargadas
+    css_reset();
+    for (int i = 0; i < nsheets; i++) if (sheets[i].state == 2) css_add(sheets[i].txt, sheets[i].len);
+    for (int a = 0; (a = find_ci(h, n, a, "<style")) >= 0; ) {
+        int b = find_ci(h, n, a, ">"); if (b < 0) break;
+        int c = find_ci(h, n, b, "</style"); if (c < 0) break;
+        css_add(h + b + 1, c - b - 1); a = c + 7;
+    }
+    for (int a = 0; nsheets < 8 && (a = find_ci(h, n, a, "<link")) >= 0; a += 5) {   // hojas externas: a la cola
+        int b = find_ci(h, n, a, ">"); if (b < 0) break;
+        char rel[40], href[400];
+        if (!attr(h + a + 1, b - a - 1, "rel", rel, 40) || !has_sub(rel, "stylesheet")) continue;
+        if (!attr(h + a + 1, b - a - 1, "href", href, 400) || !href[0]) continue;
+        char abs[300]; resolve_href(href, abs);
+        int dup = 0; for (int i = 0; i < nsheets; i++) if (!ustrcmp_(sheets[i].url, abs)) dup = 1;
+        if (!dup) { ustrcpy(sheets[nsheets].url, abs, 300); sheets[nsheets].state = 0; nsheets++; }
+    }
+}
 static void layout_page(char *h, int n, int plain) {
-    W->can_read = 0;
+    W->can_read = !plain;
+    dmode = !W->reader && !plain;
+    if (dmode) { css_collect(h, n); layout_html(h, n, plain); W->can_read = 1; dmode = 0; return; }
     if (!plain) {
         int a = find_ci(h, n, 0, "<main"), b = -1;
         if (a < 0) { a = find_ci(h, n, 0, "role=\"main\""); while (a > 0 && h[a] != '<') a--; }
@@ -484,7 +605,9 @@ static void layout_page(char *h, int n, int plain) {
         }
     }
     int cr = W->can_read;
+    rmode = W->reader && !plain;                       // sin <main>: página entera, sin menús
     layout_html(h, n, plain);
+    rmode = 0;
     W->can_read = cr;
 }
 static void show_error(const char *title, const char *msg, const char *extra_link, const char *extra_text) {
@@ -734,8 +857,9 @@ static void img_ready(int id, struct fetch *f) {
     if (tw < 1) tw = 1;
     if (th < 1) th = 1;
     // fondo para las transparencias: oscuro, o claro si la imagen es oscura (logos negros)
-    u32 bg = 0x1A1A1D;
-    if (im.alpha) {
+    u32 bg = W->page_bg;
+    int pb_light = ((bg >> 16 & 255) + (bg >> 8 & 255) + (bg & 255)) > 384;
+    if (im.alpha && !pb_light) {
         long lum = 0, cnt = 0;
         for (long i = 0; i < (long)im.w * im.h; i += 7) { u32 p = im.px[i]; if ((p >> 24) > 128) { lum += ((p >> 16 & 255) * 3 + (p >> 8 & 255) * 6 + (p & 255)) / 10; cnt++; } }
         if (cnt && lum / cnt < 90) bg = 0xF2F2F3;
@@ -768,12 +892,32 @@ static void img_ready(int id, struct fetch *f) {
 static int imgs_poll(void) {
     int busy = 0;
     for (int k = 0; k < 2; k++) {
+        if (fz_sheet[k] >= 0) {                                    // hoja de estilos externa
+            if (fetch_poll(&fz[k])) { busy = 1; continue; }
+            struct sheet *sh = &sheets[fz_sheet[k]]; fz_sheet[k] = -1;
+            sh->state = 3;
+            if (fetch_ok(&fz[k]) && fz[k].blen > 0) {
+                sh->txt = img_arena_alloc((u64)fz[k].blen + 1);
+                if (sh->txt) { for (int i = 0; i < fz[k].blen; i++) sh->txt[i] = (char)fz[k].body[i]; sh->len = fz[k].blen; sh->state = 2; relayout_pending = 1; }
+            }
+            fetch_reset(&fz[k]);
+        }
+        if (fz_img[k] < 0) {
+            int started = 0;
+            for (int i = 0; i < nsheets; i++) if (sheets[i].state == 0) {
+                sheets[i].state = 1;
+                if (fetch_start(&fz[k], sheets[i].url) == 0) { fz_sheet[k] = i; busy = 1; started = 1; } else sheets[i].state = 3;
+                break;
+            }
+            if (started) continue;
+        }
         if (fz_img[k] >= 0) {
             if (fetch_poll(&fz[k])) { busy = 1; continue; }
             int id = fz_img[k]; fz_img[k] = -1;
             if (id < nimgs) { if (fetch_ok(&fz[k])) img_ready(id, &fz[k]); else imgs[id].state = 3; }
             fetch_reset(&fz[k]);
         }
+        if (fz_sheet[k] >= 0 || fz_img[k] >= 0) continue;
         for (int i = 0; i < nimgs; i++) if (imgs[i].state == 0) {     // la siguiente de la cola
             imgs[i].state = 1;
             if (fetch_start(&fz[k], imgs[i].url) == 0) { fz_img[k] = i; busy = 1; }
@@ -947,7 +1091,7 @@ void web_open(struct win *w) {
         W = ui_alloc(sizeof *W);
         W->raw = ui_alloc(RAWMAX + 16); W->pool = ui_alloc(POOLMAX); W->tls = ui_alloc(sizeof(struct tls));
         W->it = ui_alloc(sizeof(struct item) * NITEMS); W->hrefs = ui_alloc(HREFMAX);
-        W->w = w; W->width = w->w - 2; W->vh = w->h - 45; W->sock = -1; W->reader = 1;
+        W->w = w; W->width = w->w - 2; W->vh = w->h - 45; W->sock = -1; W->reader = 0;
         go("bega:inicio", 1);
         W->editing = 1; W->url[0] = 0; W->urllen = 0;
     }
@@ -987,24 +1131,26 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     int ox0 = s->cx0, oy0 = s->cy0, ox1 = s->cx1, oy1 = s->cy1;
     if (s->cy1 > vy0) {
         s_clip(s, ox0, vy0 > oy0 ? vy0 : oy0, ox1, oy1);
-        fill(s, x, vy0, ww, hh - TOOL_H, 0x1A1A1D);
+        int light = !W->home && ((W->page_bg >> 16 & 255) + (W->page_bg >> 8 & 255) + (W->page_bg & 255)) > 384;
+        fill(s, x, vy0, ww, hh - TOOL_H, W->home ? 0x1A1A1D : W->page_bg);
         if (W->home) draw_home(s, x, y, ww, hh);
         else {
             int off = y - W->scroll;
             int top = s->cy0 - off, bot = s->cy1 - off;
-            for (int i = first_visible(top); i < W->nit; i++) {
+            for (int i = first_visible(top - 1500); i < W->nit; i++) {
                 struct item *t = &W->it[i];
                 if (t->y > bot) break;
                 if (t->y + t->h < top) continue;
                 int ix = x + t->x, iy = t->y + off;
                 if (t->kind == IT_TEXT) {
                     const struct font *f = fnt(t->style);
-                    u32 c = style_color(t->link >= 0 ? ST_LINK : t->style);
+                    u32 c = t->col ? t->col & 0xFFFFFF : style_color(t->link >= 0 ? ST_LINK : t->style);
                     int dy = t->style == ST_PRE ? 0 : (t->h - f->h) / 2;
                     text(s, f, ix, iy + dy, W->pool + t->off, c);
                     if (t->link >= 0 && t->link == W->hover) fill(s, ix, iy + dy + f->h, t->w, 1, c);
-                } else if (t->kind == IT_BULLET) rrect(s, ix, iy, 5, 5, 3, C_TXT3, 255);
-                else if (t->kind == IT_HR) fill(s, ix, iy, t->w, 1, C_LINE);
+                } else if (t->kind == IT_BULLET) rrect(s, ix, iy, 5, 5, 3, t->col ? t->col & 0xFFFFFF : C_TXT3, 255);
+                else if (t->kind == IT_BOX) { if (t->h > 0) rrect(s, ix, iy, t->w, t->h, 8, t->col & 0xFFFFFF, 255); }
+                else if (t->kind == IT_HR) fill(s, ix, iy, t->w, 1, light ? 0xDADCE0 : C_LINE);
                 else if (t->kind == IT_QUOTE) fill(s, ix, iy, 3, t->h, 0x4A4A52);
                 else if (t->kind == IT_IMG) {
                     struct pimg *m = t->off >= 0 && t->off < nimgs ? &imgs[t->off] : 0;
@@ -1013,11 +1159,11 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
                     if (t->link >= 0 && t->link == W->hover) rrect_line(s, ix - 2, iy - 2, t->w + 4, t->h + 4, 6, LINKC, 255);
                 }
                 else if (t->kind == IT_FIELD) {
-                    rrect(s, ix, iy, t->w, 36, 18, C_PANEL2, 255);
-                    rrect_line(s, ix, iy, t->w, 36, 18, W->field_focus ? C_TXT2 : 0xFFFFFF, W->field_focus ? 255 : 30);
-                    if (W->fieldlen) text(s, &F16, ix + 16, iy + 9, W->field, C_TXT);
-                    else text(s, &F16, ix + 16, iy + 9, "Escribe y pulsa Intro", C_TXT3);
-                    if (W->field_focus) fill(s, ix + 17 + text_w(&F16, W->field), iy + 10, 1, 17, C_TXT);
+                    u32 fb = light ? 0xFFFFFF : C_PANEL2, ft = light ? 0x202124 : C_TXT, fl = light ? (W->field_focus ? 0x5F6368 : 0xDFE1E5) : (W->field_focus ? C_TXT2 : 0x3A3A40);
+                    rrect(s, ix, iy, t->w, 36, 18, fl, 255); rrect(s, ix + 1, iy + 1, t->w - 2, 34, 17, fb, 255);
+                    if (W->fieldlen) text(s, &F16, ix + 16, iy + 9, W->field, ft);
+                    else text(s, &F16, ix + 16, iy + 9, "Escribe y pulsa Intro", light ? 0x80868B : C_TXT3);
+                    if (W->field_focus) fill(s, ix + 17 + text_w(&F16, W->field), iy + 10, 1, 17, ft);
                 }
             }
             if (W->page_h > hh) {
