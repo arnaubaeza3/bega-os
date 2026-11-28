@@ -106,8 +106,21 @@ static void security_enable(void) {
     // PAN: el kernel no puede tocar memoria de usuario por accidente
     if (has_pan) __asm__ volatile(".inst 0xd500419f" ::: "memory");   // msr pan, #1
     // WXN: el HARDWARE impone W^X: toda página escribible es no ejecutable
+    // Permisos del propio núcleo, fijados por nosotros (no nos fiamos del
+    // cargador: Limine dejaba escribible la parte del código más allá de
+    // 64 KiB, y con WXN eso la volvía NO ejecutable):
+    //   código: solo lectura + ejecutable | datos de solo lectura: ni escribir ni ejecutar
+    { extern u64 *vmm_kernel_pte(u64 va); extern char __kernel_start[], __text_end[], __rodata_end[];
+      for (u64 va = (u64)__kernel_start; va < (u64)__rodata_end; va += PAGE_SIZE) {
+          u64 *e = vmm_kernel_pte(va);
+          if (!e || !(*e & 1)) continue;
+          *e |= 1ull << 7;                                         // solo lectura
+          if (va < (u64)__text_end) *e &= ~(1ull << 53);           // ejecutable por el kernel
+          else *e |= 1ull << 53;                                   // rodata: no ejecutable
+      }
+      __asm__ volatile("dsb ishst; tlbi vmalle1; dsb ish; isb" ::: "memory"); }
     __asm__ volatile("mrs %0, sctlr_el1" : "=r"(sctlr));
-    sctlr |= 1ull << 19;
+    sctlr |= 1ull << 19 | 1ull << 4;      // WXN + comprobar alineación de la pila de los programas (EL0), como un chip real
     __asm__ volatile("msr sctlr_el1, %0; isb; tlbi vmalle1; dsb nsh; isb" :: "r"(sctlr) : "memory");
 }
 
