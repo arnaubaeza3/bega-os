@@ -23,7 +23,8 @@ static int mx, my, buttons;
 #define NDMG 8
 static struct { int x0, y0, x1, y1; } dr[NDMG]; static int ndr;
 #define dmg_any (ndr > 0)
-int ui_fps, ui_ms;                                   // fotogramas por segundo y coste del más lento
+int ui_fps, ui_ms, ui_draw_us, ui_copy_us;      // + cuánto cuesta dibujar y copiar a la pantalla
+static int w_draw, w_copy;                                   // fotogramas por segundo y coste del más lento
 static int frames, worst;
 
 // ---------- Utilidades del sistema ----------
@@ -609,13 +610,18 @@ void present(void) {
     for (int r = 0; r < ndr; r++) {
         int x0 = dr[r].x0, y0 = dr[r].y0, x1 = dr[r].x1, y1 = dr[r].y1;
         if (x0 < x1 && y0 < y1) {
+            u64 t0 = bega_time();
             s_clip(&back, x0, y0, x1, y1);
             if (state == ST_LOGIN) draw_login(&back);
             else if (state == ST_DESKTOP) draw_desktop(&back);
             else draw_off(&back, state == ST_OFF);
             s_noclip(&back);
+            u64 t1 = bega_time();
             s_clip(&fb, x0, y0, x1, y1);
             blit(&fb, x0, y0, &back, x0, y0, x1 - x0, y1 - y0);   // solo la zona cambiada
+            { u64 t2 = bega_time(); int d = (int)((t1 - t0) / 1000), c = (int)((t2 - t1) / 1000);
+              if (d > w_draw) w_draw = d;
+              if (c > w_copy) w_copy = c; }
             s_noclip(&fb);
             if (cur_x < x1 && cur_x + CURSOR_W > x0 && cur_y < y1 && cur_y + CURSOR_H > y0) cursor_draw(&fb, cur_x, cur_y);
         }
@@ -777,6 +783,7 @@ static void on_tick(void) {
     damage(WG_X - 20, WG_Y - 20, WG_W + 40, WG_H + 40);     // el widget: reloj y cuenta atrás
     widgets_tick();
     ui_fps = frames; ui_ms = worst; frames = 0; worst = 0;
+    ui_draw_us = w_draw; ui_copy_us = w_copy; w_draw = w_copy = 0;
     if (toast_ttl > 0 && --toast_ttl == 0) anim_start(&tan, -1, 220);
     for (int a = 0; a < APP_COUNT; a++) if (wins[a].open && !wins[a].minimized && apps[a].tick) apps[a].tick(&wins[a]);
 }

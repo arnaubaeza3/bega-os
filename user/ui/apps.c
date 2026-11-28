@@ -8,7 +8,7 @@ const struct app apps[APP_COUNT] = {
     [APP_TERMINAL] = { "Terminal", "Leer el estado del sistema\nApagar o reiniciar (si se lo pides)\nEscribir solo en su ventana",
                        640, 400, term_open, term_draw, term_key, 0 },
     [APP_MONITOR]  = { "Monitor", "Leer el estado del sistema\n(solo lectura: no puede cambiar nada)",
-                       600, 560, mon_open, mon_draw, 0, mon_tick },
+                       620, 590, mon_open, mon_draw, 0, mon_tick },
     [APP_MEI]    = { "Mei", "Leer el estado del sistema\nAbrir y cerrar apps\nSin red: todo se queda en tu equipo",
                        480, 440, mei_open, mei_draw, mei_key, 0 },
     [APP_ABOUT]    = { "Acerca de Bega", "Leer la versión y el hardware",
@@ -158,6 +158,13 @@ void mon_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     ustrcat(b, itoa_u(n, up / 60 % 60), 96); ustrcat(b, "m ", 96); ustrcat(b, itoa_u(n, up % 60), 96); ustrcat(b, "s", 96);
     text(s, &F16, x + 18, yy, b, C_TXT2);
     yy += 34;
+    { extern int ui_fps, ui_draw_us, ui_copy_us; char t[96];          // pantalla: ¿dónde se va el tiempo?
+      text(s, &B16, x + 18, yy, "Pantalla", C_TXT);
+      ustrcpy(t, itoa_u(n, (u64)ui_fps), 96); ustrcat(t, " fps · dibujar ", 96); ustrcat(t, itoa_u(n, (u64)(ui_draw_us / 1000)), 96); ustrcat(t, ".", 96);
+      ustrcat(t, itoa_u(n, (u64)(ui_draw_us / 100 % 10)), 96); ustrcat(t, " ms · copiar ", 96); ustrcat(t, itoa_u(n, (u64)(ui_copy_us / 1000)), 96);
+      ustrcat(t, ".", 96); ustrcat(t, itoa_u(n, (u64)(ui_copy_us / 100 % 10)), 96); ustrcat(t, " ms", 96);
+      text(s, &F16, x + ww - 18 - text_w(&F16, t), yy, t, C_TXT3); }
+    yy += 30;
     { struct bega_net_status st; char ip[64];                 // red: tarjeta y dirección
       text(s, &B16, x + 18, yy, "Red", C_TXT);
       if (bega_net_status(H_NET_, &st) < 0 || st.nic[0] == 'n') ustrcpy(ip, "Sin tarjeta compatible", 64);

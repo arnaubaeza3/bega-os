@@ -36,9 +36,29 @@ u32 mix(u32 a, u32 b, int t) {
     int X1 = x + w > s->cx1 ? s->cx1 : x + w, Y1 = y + h > s->cy1 ? s->cy1 : y + h; \
     if (X0 >= X1 || Y0 >= Y1) return
 
+// Copiar y rellenar de 2 en 2 píxeles (64 bits) y 8 por vuelta: la memoria de
+// vídeo recibe escrituras grandes y seguidas, mucho más rápidas que de 4 en 4 bytes.
+static void copy_px(u32 *d, const u32 *s, int n) {
+    if (n > 0 && ((unsigned long)d & 4)) { *d++ = *s++; n--; }
+    if (((unsigned long)s & 4) == 0) {
+        u64 *d8 = (u64 *)d; const u64 *s8 = (const u64 *)s;
+        while (n >= 8) { u64 a = s8[0], b = s8[1], c = s8[2], e = s8[3]; d8[0] = a; d8[1] = b; d8[2] = c; d8[3] = e; d8 += 4; s8 += 4; n -= 8; }
+        while (n >= 2) { *d8++ = *s8++; n -= 2; }
+        d = (u32 *)d8; s = (const u32 *)s8;
+    }
+    while (n-- > 0) *d++ = *s++;
+}
+static void fill_px(u32 *d, u32 c, int n) {
+    if (n > 0 && ((unsigned long)d & 4)) { *d++ = c; n--; }
+    u64 cc = (u64)c << 32 | c, *d8 = (u64 *)d;
+    while (n >= 8) { d8[0] = cc; d8[1] = cc; d8[2] = cc; d8[3] = cc; d8 += 4; n -= 8; }
+    while (n >= 2) { *d8++ = cc; n -= 2; }
+    d = (u32 *)d8;
+    if (n) *d = c;
+}
 void fill(Surf *s, int x, int y, int w, int h, u32 c) {
     CLIPR(s, x, y, w, h, x0, y0, x1, y1);
-    for (int yy = y0; yy < y1; yy++) { u32 *p = P(s, x0, yy); for (int xx = x0; xx < x1; xx++) *p++ = c; }
+    for (int yy = y0; yy < y1; yy++) fill_px(P(s, x0, yy), c, x1 - x0);
 }
 
 void blend(Surf *s, int x, int y, int w, int h, u32 c, int a) {
@@ -175,8 +195,7 @@ void blit(Surf *d, int dx, int dy, const Surf *src, int sx, int sy, int w, int h
     CLIPR(d, dx, dy, w, h, x0, y0, x1, y1);
     for (int yy = y0; yy < y1; yy++) {
         const u32 *sp = src->px + (long)(sy + yy - dy) * src->stride + (sx + x0 - dx);
-        u32 *dp = P(d, x0, yy);
-        for (int xx = x0; xx < x1; xx++) *dp++ = *sp++;
+        copy_px(P(d, x0, yy), sp, x1 - x0);
     }
 }
 

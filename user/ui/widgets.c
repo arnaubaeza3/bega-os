@@ -15,7 +15,7 @@
 #define WW 330
 #define GAP 14
 extern int cpu_pct[16];
-extern int ui_fps, ui_ms;
+extern int ui_fps, ui_ms, ui_draw_us, ui_copy_us;
 u64 ui_now_secs(void);
 int mei_item(int i, char *out, int max, u64 *left);
 
@@ -235,9 +235,8 @@ static void draw_sys(Surf *s) {
     else { ustrcpy(net, "Red ", 64); for (int i = 3; i >= 0; i--) { ustrcat(net, itoa_u(k, st.ip >> (i * 8) & 255), 64); if (i) ustrcat(net, ".", 64); } }
     text(s, &F16, WX + 18, y0 + 118, net, C_TXT3);
     // Interfaz: fotogramas del último segundo (en reposo no se dibuja nada) y el más lento
-    if (ui_fps >= 20) { ustrcpy(b, itoa_u(k, (u64)ui_fps), 64); ustrcat(b, " fps", 64); }
+    if (ui_fps >= 2) { ustrcpy(b, itoa_u(k, (u64)ui_fps), 64); ustrcat(b, " fps · ", 64); ustrcat(b, itoa_u(k, (u64)ui_ms), 64); ustrcat(b, " ms", 64); }
     else ustrcpy(b, "Interfaz en reposo", 64);
-    if (ui_fps >= 20 && ui_ms) { ustrcat(b, " · ", 64); ustrcat(b, itoa_u(k, (u64)ui_ms), 64); ustrcat(b, " ms", 64); }
     text(s, &F16, WX + WW - 18 - text_w(&F16, b), y0 + 118, b, C_TXT3);
 }
 
