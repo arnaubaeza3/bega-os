@@ -14,7 +14,7 @@ typedef unsigned int u32;
 enum { SYS_EXIT = 0, SYS_WRITE, SYS_SLEEP, SYS_YIELD, SYS_TIME,
        SYS_MEM_ALLOC, SYS_HANDLE_DUP, SYS_HANDLE_CLOSE,
        SYS_CHANNEL_CREATE, SYS_SEND, SYS_RECV, SYS_CALL, SYS_VMO_CREATE, SYS_VMO_MAP,
-       SYS_INFO, SYS_POWER, SYS_NET, SYS_DISK };
+       SYS_INFO, SYS_POWER, SYS_NET, SYS_DISK, SYS_AUDIO };
 #define E_BADHANDLE (-1)
 #define E_DENIED    (-2)
 #define E_QUOTA     (-3)
@@ -115,6 +115,14 @@ struct bega_disk_info { u64 sectors; u32 secsize, present, writable, pad; char m
 static inline i64 bega_disk_info(i64 h, struct bega_disk_info *di) { return sc4(SYS_DISK, h | (DISK_INFO << 16), 0, (i64)di, 0); }
 static inline i64 bega_disk_read(i64 h, u64 lba, void *buf, u64 n) { return sc4(SYS_DISK, h | (DISK_READ << 16), (i64)lba, (i64)buf, (i64)n); }
 static inline i64 bega_disk_write(i64 h, u64 lba, const void *buf, u64 n) { return sc4(SYS_DISK, h | (DISK_WRITE << 16), (i64)lba, (i64)buf, (i64)n); }
+// Sonido (HD Audio): anillo de muestras de 16 bits en estéreo
+enum { AU_INFO, AU_START, AU_WRITE, AU_STOP, AU_VOLUME };
+struct bega_audio_info { u32 present, rate, ring, freebytes, running, volume; char name[40]; };
+static inline i64 bega_audio_info(i64 h, struct bega_audio_info *ai) { return sc4(SYS_AUDIO, h | (AU_INFO << 16), (i64)ai, 0, 0); }
+static inline i64 bega_audio_start(i64 h, u32 rate) { return sc4(SYS_AUDIO, h | (AU_START << 16), rate, 0, 0); }
+static inline i64 bega_audio_write(i64 h, const void *pcm, u64 bytes) { return sc4(SYS_AUDIO, h | (AU_WRITE << 16), (i64)pcm, (i64)bytes, 0); }
+static inline i64 bega_audio_stop(i64 h) { return sc4(SYS_AUDIO, h | (AU_STOP << 16), 0, 0, 0); }
+static inline i64 bega_audio_volume(i64 h, u32 v) { return sc4(SYS_AUDIO, h | (AU_VOLUME << 16), v, 0, 0); }
 static inline i64 bega_net_close(i64 h, i64 s) { return sc4(SYS_NET, h, NET_CLOSE | s << 8, 0, 0); }
 
 #endif
