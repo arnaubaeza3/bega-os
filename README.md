@@ -452,6 +452,12 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - Los buscadores no enlazan directamente a la web: pasan por una página intermedia que salta con JavaScript (`duckduckgo.com/l/?uddg=...`, `google.com/url?q=...`). Bega Web ahora saca el destino real del enlace y va directo, así que al pulsar un resultado se abre la web.
 - También sigue las redirecciones con `<meta http-equiv="refresh">`, que usan muchas webs antiguas y páginas de aviso.
 
+### Versión 0.25 — Bega Buscar y YouTube en Bega ✅
+- **Bega Buscar** (`user/ui/sites.c`): al buscar desde la barra, los resultados se muestran en una página propia de Bega, clara y con el estilo de los buscadores grandes (título, dirección y extracto), sin anuncios. Los resultados vienen de DuckDuckGo: Google bloquea desde 2025 a los navegadores que no ejecutan todo su JavaScript («Tu navegador ya no es compatible»).
+- **YouTube en Bega:** YouTube manda una página vacía que monta con JavaScript; Bega lee los datos de vídeos que vienen dentro y dibuja su propia vista: buscar vídeos con miniatura, título, canal, visitas, fecha y duración, y la ficha de cada vídeo (título, canal, visitas, duración y descripción). Reproducir vídeo aún no (hace falta un decodificador de vídeo propio).
+- Enlaces de Bing (`bing.com/ck/a`) también van directos a su destino.
+- Arreglado: los enlaces de las listas no se podían pulsar en la mitad de arriba de la línea.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
