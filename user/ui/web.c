@@ -812,9 +812,41 @@ static void hist_push(const char *u) {
     if (W->nhist == 24) { for (int i = 1; i < 24; i++) ustrcpy(W->hist[i - 1], W->hist[i], 300); W->nhist--; }
     ustrcpy(W->hist[W->nhist++], u, 300); W->fwd = 0;
 }
+
+// Los buscadores envuelven sus resultados en una página intermedia que salta con JavaScript
+// (duckduckgo.com/l/?uddg=..., google.com/url?q=...). Bega va directamente al destino.
+static int str_has(const char *s, const char *t) { int n = ustrlen(t); for (; *s; s++) if (ieq(s, t, n)) return 1; return 0; }
+static void unwrap_redirect(char *u) {
+    for (int round = 0; round < 3; round++) {
+        char t[300]; t[0] = 0;
+        if (str_has(u, "duckduckgo.com/l/")) query_param(u, "uddg", t, 300);
+        else if (str_has(u, "google.") && str_has(u, "/url?")) { if (!query_param(u, "q", t, 300)) query_param(u, "url", t, 300); }
+        if (!(pfx(t, "http://") || pfx(t, "https://"))) return;
+        ustrcpy(u, t, 300);
+    }
+}
+// <meta http-equiv="refresh" content="0; url=..."> en las primeras líneas de la página
+static int meta_refresh(const char *b, int n, char *out) {
+    if (n > 20000) n = 20000;
+    for (int i = 0; i + 10 < n; i++) {
+        if (b[i] != '<' || !ieq(b + i + 1, "meta", 4)) continue;
+        int e = i; while (e < n && b[e] != '>') e++;
+        char he[24], ct[300];
+        if (attr(b + i + 1, e - i - 1, "http-equiv", he, 24) && ieq(he, "refresh", 7) && attr(b + i + 1, e - i - 1, "content", ct, 300)) {
+            for (int k = 0; ct[k]; k++) if (ieq(ct + k, "url=", 4)) {
+                const char *v = ct + k + 4; while (*v == '\'' || *v == '"' || *v == ' ') v++;
+                ustrcpy(out, v, 300); int l = ustrlen(out); while (l && (out[l - 1] == '\'' || out[l - 1] == '"' || out[l - 1] == ' ')) out[--l] = 0;
+                return l > 0;
+            }
+        }
+        i = e;
+    }
+    return 0;
+}
 static void go(const char *u0, int push) {
     char u[300]; ustrcpy(u, u0, 300);
     int n = ustrlen(u); while (n && is_sp(u[n - 1])) u[--n] = 0;
+    unwrap_redirect(u);                                   // enlaces de buscador que solo redirigen
     const char *p = u; while (is_sp(*p)) p++;
     W->editing = 0; W->notice[0] = 0; W->postlen = 0;
     if (!*p || pfx(p, "bega:")) {
@@ -929,6 +961,19 @@ static void finish(void) {
         dst[m] = 0; body = (char *)dst; bl = m;
     }
     W->postlen = 0;
+    if (html && bl > 0 && W->redirects < 8) {              // redirección con <meta refresh>
+        char mr[300];
+        if (meta_refresh(body, bl, mr)) {
+            char abs[300], cur[300]; resolve_href(mr, abs); unwrap_redirect(abs); current_url(cur);
+            if (!ustrcmp_(abs, cur)) goto no_refresh;
+            int rd = ++W->redirects; char nt[160]; ustrcpy(nt, W->notice, 160);
+            parse_url(abs); current_url(W->url); W->urllen = ustrlen(W->url);
+            if (W->nhist) ustrcpy(W->hist[W->nhist - 1], W->url, 300);
+            start_load(); W->redirects = rd; ustrcpy(W->notice, nt, 160);
+            return;
+        }
+    }
+no_refresh:
     W->jsinfo[0] = 0;
     if (html && bl > 0) {                                    // ejecutar los scripts de la página (BegaScript)
         char *nb; int nl;
