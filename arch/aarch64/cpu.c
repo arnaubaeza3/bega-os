@@ -181,3 +181,24 @@ u64 arch_stack_init(u64 top, void (*entry)(void)) {
 }
 
 void arch_halt(void) { for (;;) __asm__ volatile("msr daifset, #0xf; wfi"); }
+
+// ================= Apagar / reiniciar =================
+// PSCI: la interfaz estándar de ARM para hablar con el firmware. Según la
+// tabla ACPI FADT se llama con "hvc" (hipervisor) o "smc" (monitor seguro).
+void arch_power(bool reboot) {
+    u64 fn = reboot ? 0x84000009ull : 0x84000008ull;      // SYSTEM_RESET / SYSTEM_OFF
+    u8 *fadt = acpi_find("FACP");
+    bool hvc = fadt && (*(u16 *)(fadt + 129) & 2);
+    register u64 x0 __asm__("x0") = fn;
+    if (hvc) __asm__ volatile("hvc #0" : "+r"(x0) :: "memory");
+    else     __asm__ volatile("smc #0" : "+r"(x0) :: "memory");
+    arch_halt();
+}
+
+// Reloj de tiempo real PL031 (el de la máquina "virt" de QEMU y UTM)
+u64 arch_rtc_epoch(void) {
+    static volatile u32 *rtc;
+    if (!rtc) rtc = vmm_map_phys(0x09010000, PAGE_SIZE, VMM_DEVICE);
+    u32 id = rtc[0xFE0 / 4] & 0xFF;               // PrimeCell ID: 0x31 = PL031
+    return id == 0x31 ? rtc[0] : 0;
+}

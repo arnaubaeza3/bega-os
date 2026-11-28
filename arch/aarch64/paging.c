@@ -15,7 +15,7 @@
 #define SW_SHARED (1ull << 55)  // bit libre para el SO: página compartida (no se libera)
 #define ADDR    0x0000FFFFFFFFF000ull
 
-static u64 attr_normal, attr_device, kernel_root;
+static u64 attr_normal, attr_device, attr_nc, kernel_root;
 static u64 empty_root;          // tabla vacía para cuando no hay proceso
 
 const char *arch_paging_check(void) {
@@ -47,7 +47,8 @@ u64 arch_pte_table(u64 pa, bool user) {
 
 u64 arch_pte_leaf(u64 pa, u32 f) {
     u64 e = (pa & ADDR) | VALID | PAGE | AF | SH_IN;
-    e |= (f & VMM_DEVICE) ? attr_device : attr_normal;
+    if (f & VMM_WC) e |= (attr_nc >> 63) ? (attr_nc & 0x1C) : attr_device;   // vídeo
+    else e |= (f & VMM_DEVICE) ? attr_device : attr_normal;
     if (!(f & VMM_WRITE)) e |= AP_RO;
     if (f & VMM_SHARED) e |= SW_SHARED;
     if (f & VMM_USER) {
