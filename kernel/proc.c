@@ -8,7 +8,7 @@
 
 #define USER_BASE   0x0000000000400000ull   // donde se cargan los programas
 #define USER_STACK  0x00007FFFFFF00000ull   // cima de la pila del programa
-#define USTACK_SIZE (64 * 1024)
+#define USTACK_SIZE (1024 * 1024)            // 1 MiB: JavaScript (QuickJS) usa la pila para el análisis y las llamadas
 #define USER_HEAP   0x0000000010000000ull   // memoria pedida con mem_alloc
 
 static volatile u32 next_pid = 1;

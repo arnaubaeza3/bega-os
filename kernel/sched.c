@@ -37,7 +37,17 @@ struct task {
     const char *name;
     struct proc *proc;                // NULL = tarea del kernel
     volatile bool on_cpu;             // aún corriendo (o guardando registros) en un núcleo
+    u8 *fpu;                          // registros de FPU/SIMD guardados (NULL: no los usa)
 };
+void arch_fpu_save(void *a); void arch_fpu_restore(void *a); void arch_fpu_init_state(void *a);
+static u8 fpu_template[528] __attribute__((aligned(64))); static bool fpu_template_ok;
+static u8 *fpu_area_new(void) {
+    u8 *raw = kmalloc(528 + 64); if (!raw) return NULL;
+    u8 *a = (u8 *)(((u64)raw + 63) & ~63ull);
+    if (!fpu_template_ok) { arch_fpu_init_state(fpu_template); fpu_template_ok = true; }
+    memcpy(a, fpu_template, 528);
+    return a;
+}
 
 // ---------------- colas (con el cerrojo de esa cola cogido) ----------------
 static void rq_push(struct cpu *c, struct task *t) {
@@ -202,6 +212,8 @@ static void schedule(bool rotate) {
     c->slice_end = arch_time_ns() + SLICE_NS;
     c->switches++;
     timer_reprogram(c);
+    if (prev->fpu) arch_fpu_save(prev->fpu);          // registros de FPU de cada tarea
+    if (next->fpu) arch_fpu_restore(next->fpu);
     arch_switch(&prev->sp, next->sp);                 // <- prev se congela aquí
     finish_switch();                                  // ...y se reanuda aquí
 }
@@ -227,6 +239,7 @@ struct task *task_create(const char *name, task_fn fn, void *arg, u32 prio, int 
     t->stack_top = kstack_alloc();
     t->sp = arch_stack_init(t->stack_top, task_start);
     t->fn = fn; t->arg = arg; t->name = name; t->proc = NULL;
+    t->fpu = fpu_area_new();
     t->prio = prio < PRIO_MAX ? prio : PRIO_MAX - 1;
     t->pinned = cpu >= 0;
     struct cpu *target;

@@ -211,7 +211,7 @@ static void launch_ui(void) {
     // La pantalla es un VMO: memoria que la interfaz mapea y pinta directamente
     struct object *disp = vmo_from_phys((u64)f->address - hhdm_offset, f->pitch * f->height);
     struct object *mem = obj_new(OBJ_MEMORY);
-    mem->quota = 128ull << 20;
+    mem->quota = 448ull << 20;                  // interfaz + navegador con JavaScript
     // Lo ÚNICO que recibe la interfaz antes del login:
     struct handle give[] = {
         { disp, R_MAP | R_WRITE },          // 0: pantalla
