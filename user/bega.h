@@ -14,7 +14,7 @@ typedef unsigned int u32;
 enum { SYS_EXIT = 0, SYS_WRITE, SYS_SLEEP, SYS_YIELD, SYS_TIME,
        SYS_MEM_ALLOC, SYS_HANDLE_DUP, SYS_HANDLE_CLOSE,
        SYS_CHANNEL_CREATE, SYS_SEND, SYS_RECV, SYS_CALL, SYS_VMO_CREATE, SYS_VMO_MAP,
-       SYS_INFO, SYS_POWER, SYS_NET };
+       SYS_INFO, SYS_POWER, SYS_NET, SYS_DISK };
 #define E_BADHANDLE (-1)
 #define E_DENIED    (-2)
 #define E_QUOTA     (-3)
@@ -109,6 +109,12 @@ static inline i64 bega_net_send(i64 h, i64 s, const void *b, u64 n) { return sc4
 static inline i64 bega_net_recv(i64 h, i64 s, void *b, u64 n) { return sc4(SYS_NET, h, NET_RECV | s << 8, (i64)b, (i64)n); }
 static inline i64 bega_net_state(i64 h, i64 s) { return sc4(SYS_NET, h, NET_STATE | s << 8, 0, 0); }   // 0 conectando, 1 abierta, 2 cerrada, <0 error
 static inline i64 bega_net_random(i64 h, void *b, u64 n) { return sc4(SYS_NET, h, NET_RANDOM, (i64)b, (i64)n); }
+// ---- Disco (handle DISK) ----
+enum { DISK_INFO, DISK_READ, DISK_WRITE };
+struct bega_disk_info { u64 sectors; u32 secsize, present, writable, pad; char model[48]; };
+static inline i64 bega_disk_info(i64 h, struct bega_disk_info *di) { return sc4(SYS_DISK, h | (DISK_INFO << 16), 0, (i64)di, 0); }
+static inline i64 bega_disk_read(i64 h, u64 lba, void *buf, u64 n) { return sc4(SYS_DISK, h | (DISK_READ << 16), (i64)lba, (i64)buf, (i64)n); }
+static inline i64 bega_disk_write(i64 h, u64 lba, const void *buf, u64 n) { return sc4(SYS_DISK, h | (DISK_WRITE << 16), (i64)lba, (i64)buf, (i64)n); }
 static inline i64 bega_net_close(i64 h, i64 s) { return sc4(SYS_NET, h, NET_CLOSE | s << 8, 0, 0); }
 
 #endif
