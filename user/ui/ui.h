@@ -79,6 +79,7 @@ extern struct bega_info {
     u32  fb_w, fb_h, fb_pitch, pad;
     u64  epoch;
     i32  tz_min;
+    char devices[512];
 } info;
 extern i64 h_sysinfo, h_power;
 void info_refresh(void);

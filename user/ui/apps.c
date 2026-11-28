@@ -8,7 +8,7 @@ const struct app apps[APP_COUNT] = {
     [APP_TERMINAL] = { "Terminal", "Leer el estado del sistema\nApagar o reiniciar (si se lo pides)\nEscribir solo en su ventana",
                        640, 400, term_open, term_draw, term_key, 0 },
     [APP_MONITOR]  = { "Monitor", "Leer el estado del sistema\n(solo lectura: no puede cambiar nada)",
-                       560, 380, mon_open, mon_draw, 0, mon_tick },
+                       600, 520, mon_open, mon_draw, 0, mon_tick },
     [APP_MEI]    = { "Mei", "Leer el estado del sistema\nAbrir y cerrar apps\nSin red: todo se queda en tu equipo",
                        480, 480, mei_open, mei_draw, mei_key, 0 },
     [APP_ABOUT]    = { "Acerca de Bega", "Leer la versión y el hardware",
@@ -155,6 +155,15 @@ void mon_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     ustrcat(b, "     Encendido: ", 96); ustrcat(b, itoa_u(n, up / 3600), 96); ustrcat(b, "h ", 96);
     ustrcat(b, itoa_u(n, up / 60 % 60), 96); ustrcat(b, "m ", 96); ustrcat(b, itoa_u(n, up % 60), 96); ustrcat(b, "s", 96);
     text(s, &F16, x + 18, yy, b, C_TXT2);
+    yy += 34;
+    text(s, &B16, x + 18, yy, "Dispositivos de entrada", C_TXT);       // lo que ha detectado Bega
+    yy += 24;
+    char line[160]; int li = 0;
+    if (!info.devices[0]) text(s, &F16, x + 18, yy, "Ningún USB detectado (teclado PS/2 o virtio)", C_TXT3);
+    for (int i = 0; info.devices[i] && yy < y + hh - 18; i++) {
+        if (info.devices[i] == '\n' || li >= 158) { line[li] = 0; text(s, &F16, x + 18, yy, line, C_TXT2); yy += 20; li = 0; }
+        else line[li++] = info.devices[i];
+    }
 }
 
 // =================== Mei (ventana de chat) ===================
