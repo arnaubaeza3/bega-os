@@ -1,0 +1,314 @@
+// Bega OS — vistas propias para webs que solo funcionan con JavaScript completo. Creado por Arnau.
+//
+// Algunas webs mandan una página vacía y la montan entera con JavaScript (YouTube) o
+// tienen un diseño pensado para otra cosa (DuckDuckGo Lite). Para ellas, Bega lee los
+// datos que vienen dentro de la página y escribe su propio HTML, limpio y rápido:
+//   · Bega Buscar: resultados de búsqueda con un diseño claro, al estilo de los buscadores grandes.
+//   · YouTube: buscar vídeos (miniatura, título, canal, duración, visitas) y la ficha de cada vídeo.
+// No se ejecuta nada de la web: solo se leen sus datos.
+#include "sites.h"
+
+// ---------------- utilidades ----------------
+struct sb { char *p; int n, max; };
+static void put(struct sb *b, const char *s) { while (*s && b->n < b->max - 1) b->p[b->n++] = *s++; b->p[b->n] = 0; }
+static void putn(struct sb *b, const char *s, int n) { for (int i = 0; i < n && b->n < b->max - 1; i++) b->p[b->n++] = s[i]; b->p[b->n] = 0; }
+static void put_esc(struct sb *b, const char *s) {               // texto dentro del HTML
+    for (; *s; s++) {
+        if (*s == '<') put(b, "&lt;"); else if (*s == '>') put(b, "&gt;");
+        else if (*s == '&') put(b, "&amp;"); else if (*s == '"') put(b, "&quot;");
+        else putn(b, s, 1);
+    }
+}
+static int slen_(const char *s) { int n = 0; while (s[n]) n++; return n; }
+static int lowc(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+static int find(const char *h, int n, int from, const char *t) {
+    int tl = slen_(t);
+    for (int i = from < 0 ? 0 : from; i + tl <= n; i++) {
+        if (h[i] != t[0]) continue;
+        int k = 1; while (k < tl && h[i + k] == t[k]) k++;
+        if (k == tl) return i;
+    }
+    return -1;
+}
+static int has(const char *s, const char *t) { return find(s, slen_(s), 0, t) >= 0; }
+static int pfx_(const char *s, const char *p) { while (*p) if (lowc(*s++) != lowc(*p++)) return 0; return 1; }
+static int hexv(int c) { c = lowc(c); return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; }
+static void put_utf8(char *o, int *k, int max, unsigned cp) {
+    if (*k + 4 >= max) return;
+    if (cp < 0x80) o[(*k)++] = (char)cp;
+    else if (cp < 0x800) { o[(*k)++] = (char)(0xC0 | cp >> 6); o[(*k)++] = (char)(0x80 | (cp & 63)); }
+    else if (cp < 0x10000) { o[(*k)++] = (char)(0xE0 | cp >> 12); o[(*k)++] = (char)(0x80 | (cp >> 6 & 63)); o[(*k)++] = (char)(0x80 | (cp & 63)); }
+    else { o[(*k)++] = (char)(0xF0 | cp >> 18); o[(*k)++] = (char)(0x80 | (cp >> 12 & 63)); o[(*k)++] = (char)(0x80 | (cp >> 6 & 63)); o[(*k)++] = (char)(0x80 | (cp & 63)); }
+}
+// Parámetro de una URL (?a=b&c=d), con %xx y + decodificados
+static int qparam(const char *url, const char *name, char *out, int max) {
+    int nl = slen_(name);
+    for (int i = 0; url[i]; i++) {
+        if ((url[i] == '?' || url[i] == '&') && find(url + i + 1, nl, 0, name) == 0 && url[i + 1 + nl] == '=') {
+            int k = 0; const char *p = url + i + 2 + nl;
+            while (*p && *p != '&' && k < max - 1) {
+                if (*p == '+') { out[k++] = ' '; p++; }
+                else if (*p == '%' && hexv(p[1]) >= 0 && hexv(p[2]) >= 0) { out[k++] = (char)(hexv(p[1]) * 16 + hexv(p[2])); p += 3; }
+                else out[k++] = *p++;
+            }
+            out[k] = 0; return 1;
+        }
+    }
+    out[0] = 0; return 0;
+}
+static void urlenc_(struct sb *b, const char *s) {
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') putn(b, s, 1);
+        else if (c == ' ') put(b, "+");
+        else { char x[4] = { '%', "0123456789ABCDEF"[c >> 4], "0123456789ABCDEF"[c & 15], 0 }; put(b, x); }
+    }
+}
+// Cadena JSON que empieza justo después de la comilla de apertura en h[i]
+static int json_str(const char *h, int n, int i, char *o, int max) {
+    int k = 0;
+    while (i < n && h[i] != '"') {
+        if (h[i] == '\\' && i + 1 < n) {
+            char c = h[i + 1]; i += 2;
+            if (c == 'n') { if (k < max - 1) o[k++] = '\n'; }
+            else if (c == 't' || c == 'r') { if (k < max - 1) o[k++] = ' '; }
+            else if (c == 'u' && i + 4 <= n) {
+                unsigned cp = 0; for (int j = 0; j < 4; j++) cp = cp * 16 + (unsigned)(hexv(h[i + j]) < 0 ? 0 : hexv(h[i + j])); i += 4;
+                if (cp >= 0xD800 && cp < 0xDC00 && i + 6 <= n && h[i] == '\\' && h[i + 1] == 'u') {
+                    unsigned lo = 0; for (int j = 0; j < 4; j++) lo = lo * 16 + (unsigned)(hexv(h[i + 2 + j]) < 0 ? 0 : hexv(h[i + 2 + j]));
+                    cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00); i += 6;
+                }
+                put_utf8(o, &k, max, cp);
+            } else if (k < max - 1) o[k++] = c;
+        } else { if (k < max - 1) o[k++] = h[i]; i++; }
+    }
+    o[k] = 0;
+    return i;
+}
+// Busca "clave" entre from y to y lee la primera cadena "text"/"simpleText" que le sigue
+static int json_text_after(const char *h, int n, int from, int to, const char *key, char *o, int max) {
+    o[0] = 0;
+    int i = find(h, to < n ? to : n, from, key); if (i < 0) return 0;
+    int lim = i + 600 < to ? i + 600 : to;
+    int a = find(h, lim, i, "\"text\":\""), b = find(h, lim, i, "\"simpleText\":\"");
+    int p = a < 0 ? b : b < 0 ? a : (a < b ? a : b);
+    if (p < 0) return 0;
+    p = p == a ? a + 8 : b + 14;
+    json_str(h, n, p, o, max);
+    return o[0] != 0;
+}
+// Quita etiquetas y deja el texto (para títulos de DuckDuckGo con <b>)
+static void strip_tags(const char *s, int n, char *o, int max) {
+    int k = 0, in = 0;
+    for (int i = 0; i < n && k < max - 1; i++) {
+        if (s[i] == '<') in = 1; else if (s[i] == '>') in = 0;
+        else if (!in) { if ((s[i] == '\n' || s[i] == '\r' || s[i] == '\t') ) { if (k && o[k - 1] != ' ') o[k++] = ' '; } else if (!(s[i] == ' ' && k && o[k - 1] == ' ')) o[k++] = s[i]; }
+    }
+    while (k && o[k - 1] == ' ') k--;
+    int st = 0; while (o[st] == ' ') st++;
+    for (int i = 0; i + st <= k; i++) o[i] = o[i + st];
+    o[k - st < 0 ? 0 : k - st] = 0;
+}
+static void amp_fix(char *s) {                                   // &amp; → &
+    int k = 0; for (int i = 0; s[i]; ) { if (pfx_(s + i, "&amp;")) { s[k++] = '&'; i += 5; } else s[k++] = s[i++]; } s[k] = 0;
+}
+
+// ---------------- estilo común ----------------
+static void head(struct sb *b, const char *title, const char *extra_css) {
+    put(b, "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>"); put_esc(b, title);
+    put(b, "</title><style>body{background:#ffffff;color:#202124}"
+           ".u{color:#4d5156;font-size:14px}.s{color:#4d5156}.n{color:#70757a;font-size:14px}"
+           "a{color:#1a0dab}h3{color:#1a0dab}.foot{color:#70757a;font-size:14px}");
+    if (extra_css) put(b, extra_css);
+    put(b, "</style></head><body>");
+}
+
+// ---------------- Bega Buscar (resultados de DuckDuckGo Lite) ----------------
+static int ddg(const char *path, const char *h, int n, struct sb *b) {
+    char q[200]; qparam(path, "q", q, sizeof q);
+    if (find(h, n, 0, "result-link") < 0 && find(h, n, 0, "No results") < 0 && find(h, n, 0, "No more results") < 0) return -1;
+    char t[220]; t[0] = 0; { struct sb tb = { t, 0, 220 }; put(&tb, q); put(&tb, " - Bega Buscar"); }
+    head(b, t, 0);
+    put(b, "<p><span style=\"color:#4285f4;font-size:30px;font-weight:bold\">B</span><span style=\"color:#ea4335;font-size:30px;font-weight:bold\">e</span>"
+           "<span style=\"color:#fbbc05;font-size:30px;font-weight:bold\">g</span><span style=\"color:#34a853;font-size:30px;font-weight:bold\">a</span>"
+           "<span style=\"color:#70757a;font-size:30px\"> Buscar</span></p>");
+    put(b, "<form action=\"https://lite.duckduckgo.com/lite/\"><input type=\"text\" name=\"q\" value=\""); put_esc(b, q); put(b, "\"></form><hr>");
+    int cnt = 0, i = 0;
+    while ((i = find(h, n, i, "class='result-link'")) >= 0) {
+        int a0 = i; while (a0 > 0 && !(h[a0] == '<' && h[a0 + 1] == 'a')) a0--;
+        int te = find(h, n, i, "</a>"); if (te < 0) break;
+        int gt = i; while (gt < te && h[gt] != '>') gt++;
+        // ¿anuncio? DuckDuckGo marca las filas patrocinadas
+        int row = a0; int k2 = 0; while (row > 0 && k2 < 400) { row--; k2++; }
+        int sponsored = find(h, a0, row, "sponsored") >= 0;
+        char href[600]; int hp = find(h, gt, a0, "href=\"");
+        href[0] = 0;
+        if (hp >= 0) { hp += 6; int k = 0; while (hp < gt && h[hp] != '"' && k < 599) href[k++] = h[hp++]; href[k] = 0; amp_fix(href); }
+        char url[400]; if (!qparam(href, "uddg", url, sizeof url)) { int k = 0; const char *s = href; if (s[0] == '/' && s[1] == '/') { url[0] = 0; struct sb ub = { url, 0, 400 }; put(&ub, "https:"); put(&ub, s); } else { while (s[k] && k < 399) { url[k] = s[k]; k++; } url[k] = 0; } }
+        char title[300]; strip_tags(h + gt + 1, te - gt - 1, title, sizeof title);
+        int ss = find(h, n, te, "result-snippet"), nx = find(h, n, te, "class='result-link'");
+        char snip[700]; snip[0] = 0;
+        if (ss >= 0 && (nx < 0 || ss < nx)) { int s0 = ss; while (s0 < n && h[s0] != '>') s0++; int s1 = find(h, n, s0, "</td>"); if (s1 > 0) { int L = s1 - s0 - 1; if (L > 900) L = 900; char raw[1000]; for (int k = 0; k < L; k++) raw[k] = h[s0 + 1 + k]; raw[L] = 0; struct sb sn = { snip, 0, 700 }; (void)sn; strip_tags(raw, L, snip, sizeof snip); } }
+        int lt = find(h, n, te, "class='link-text'");
+        char disp[200]; disp[0] = 0;
+        if (lt >= 0 && (nx < 0 || lt < nx)) { int s0 = lt; while (s0 < n && h[s0] != '>') s0++; int s1 = find(h, n, s0, "</span>"); if (s1 > 0) strip_tags(h + s0 + 1, s1 - s0 - 1, disp, sizeof disp); }
+        i = te;
+        if (sponsored || !title[0]) continue;
+        cnt++;
+        put(b, "<p><span class=\"u\">"); put(b, disp[0] ? disp : url); put(b, "</span><br><a href=\""); put_esc(b, url); put(b, "\"><b style=\"font-size:20px\">");
+        put(b, title); put(b, "</b></a><br><span class=\"s\">"); put(b, snip); put(b, "</span></p>");
+    }
+    if (!cnt) { put(b, "<p>No hay resultados para <b>"); put_esc(b, q); put(b, "</b>. Prueba con otras palabras.</p>"); }
+    put(b, "<hr><p class=\"foot\">Bega Buscar · resultados de DuckDuckGo, sin rastreo. Google no deja buscar a navegadores que no ejecutan todo su JavaScript.</p>");
+    put(b, "</body></html>");
+    return b->n;
+}
+
+// ---------------- YouTube ----------------
+// Lo que ya sabemos de los vídeos que salieron en una búsqueda: si YouTube no deja abrir
+// la página del vídeo (a veces pide un captcha), Bega enseña la ficha con estos datos.
+#define YTC 40
+static struct { char id[16], title[200], ch[80], meta[120]; } ytc[YTC]; static int ytc_n, ytc_next;
+static void yt_remember(const char *id, const char *title, const char *ch, const char *meta) {
+    int slot = -1;
+    for (int i = 0; i < ytc_n; i++) if (has(ytc[i].id, id) && slen_(ytc[i].id) == slen_(id)) slot = i;
+    if (slot < 0) { if (ytc_n < YTC) slot = ytc_n++; else { slot = ytc_next; ytc_next = (ytc_next + 1) % YTC; } }
+    struct sb a = { ytc[slot].id, 0, 16 }; put(&a, id);
+    struct sb b = { ytc[slot].title, 0, 200 }; put(&b, title);
+    struct sb c = { ytc[slot].ch, 0, 80 }; put(&c, ch);
+    struct sb d = { ytc[slot].meta, 0, 120 }; put(&d, meta);
+}
+static const char *YT_CSS = ".ch{color:#606060;font-size:14px}.yt{color:#ff0000;font-size:28px;font-weight:bold}";
+static void yt_header(struct sb *b, const char *q) {
+    put(b, "<p><span class=\"yt\">YouTube</span></p>");
+    put(b, "<form action=\"https://www.youtube.com/results\"><input type=\"text\" name=\"search_query\" value=\""); put_esc(b, q); put(b, "\"></form>");
+}
+static int yt_results(const char *path, const char *h, int n, struct sb *b) {
+    char q[200]; qparam(path, "search_query", q, sizeof q);
+    char t[220]; t[0] = 0; { struct sb tb = { t, 0, 220 }; put(&tb, q); put(&tb, " - YouTube"); }
+    head(b, t, YT_CSS); yt_header(b, q);
+    int i = 0, cnt = 0;
+    while (cnt < 30 && (i = find(h, n, i, "\"videoRenderer\":{\"videoId\":\"")) >= 0) {
+        char id[24]; int p = json_str(h, n, i + 28, id, sizeof id);
+        int end = find(h, n, p, "\"videoRenderer\":{"); if (end < 0) end = n;
+        char title[300], ch[120], len[24], views[80], when[60];
+        json_text_after(h, n, p, end, "\"title\":{", title, sizeof title);
+        json_text_after(h, n, p, end, "\"ownerText\":{", ch, sizeof ch);
+        json_text_after(h, n, p, end, "\"lengthText\":{", len, sizeof len);
+        json_text_after(h, n, p, end, "\"viewCountText\":{", views, sizeof views);
+        json_text_after(h, n, p, end, "\"publishedTimeText\":{", when, sizeof when);
+        i = p;
+        if (!id[0] || !title[0]) continue;
+        cnt++;
+        put(b, "<p><a href=\"https://www.youtube.com/watch?v="); put(b, id); put(b, "\"><img src=\"https://i.ytimg.com/vi/"); put(b, id);
+        put(b, "/mqdefault.jpg\" width=\"320\" height=\"180\" alt=\"\"></a><br><a href=\"https://www.youtube.com/watch?v="); put(b, id);
+        put(b, "\"><b style=\"font-size:18px;color:#0f0f0f\">"); put_esc(b, title); put(b, "</b></a><br><span class=\"ch\">");
+        put_esc(b, ch);
+        if (views[0]) { put(b, " · "); put_esc(b, views); }
+        if (when[0]) { put(b, " · "); put_esc(b, when); }
+        if (len[0]) { put(b, " · "); put_esc(b, len); }
+        put(b, "</span></p>");
+        char meta[120]; struct sb mb = { meta, 0, 120 }; put(&mb, views); if (when[0]) { put(&mb, " · "); put(&mb, when); } if (len[0]) { put(&mb, " · "); put(&mb, len); }
+        yt_remember(id, title, ch, meta);
+    }
+    if (!cnt) put(b, "<p>YouTube no ha devuelto vídeos para esta búsqueda.</p>");
+    put(b, "<hr><p class=\"foot\">Vista de YouTube de Bega: lista de vídeos sin anuncios ni rastreadores. Bega todavía no puede reproducir vídeo.</p></body></html>");
+    return b->n;
+}
+static int yt_watch(const char *path, const char *h, int n, struct sb *b) {
+    char id[24]; qparam(path, "v", id, sizeof id);
+    char title[300] = "", author[120] = "", desc[3000] = "", views[24] = "", secs[16] = "";
+    int vd = find(h, n, 0, "\"videoDetails\":{");
+    if (vd >= 0) {
+        int end = vd + 20000 < n ? vd + 20000 : n, k;
+        if ((k = find(h, end, vd, "\"title\":\"")) >= 0) json_str(h, n, k + 9, title, sizeof title);
+        if ((k = find(h, end, vd, "\"author\":\"")) >= 0) json_str(h, n, k + 10, author, sizeof author);
+        if ((k = find(h, end, vd, "\"shortDescription\":\"")) >= 0) json_str(h, n, k + 20, desc, sizeof desc);
+        if ((k = find(h, end, vd, "\"viewCount\":\"")) >= 0) json_str(h, n, k + 13, views, sizeof views);
+        if ((k = find(h, end, vd, "\"lengthSeconds\":\"")) >= 0) json_str(h, n, k + 17, secs, sizeof secs);
+    }
+    int cached = -1;
+    if (!title[0]) for (int i = 0; i < ytc_n; i++) if (slen_(ytc[i].id) == slen_(id) && has(ytc[i].id, id)) cached = i;
+    if (cached >= 0) {
+        struct sb a = { title, 0, 300 }; put(&a, ytc[cached].title);
+        struct sb c = { author, 0, 120 }; put(&c, ytc[cached].ch);
+        struct sb d = { desc, 0, 3000 }; put(&d, ytc[cached].meta);
+    }
+    if (!title[0]) {                                             // sin datos: usar el título de la página
+        int a = find(h, n, 0, "<title>"), e = a >= 0 ? find(h, n, a, "</title>") : -1;
+        if (a >= 0 && e > a) strip_tags(h + a + 7, e - a - 7, title, sizeof title);
+        if (!title[0]) { struct sb tb = { title, 0, 300 }; put(&tb, "Vídeo de YouTube"); }
+    }
+    head(b, title, YT_CSS); yt_header(b, "");
+    if (id[0]) { put(b, "<p><img src=\"https://i.ytimg.com/vi/"); put(b, id); put(b, "/hqdefault.jpg\" width=\"480\" height=\"360\" alt=\"\"></p>"); }
+    put(b, "<h2>"); put_esc(b, title); put(b, "</h2><p class=\"ch\"><b>"); put_esc(b, author); put(b, "</b>");
+    if (views[0]) {                                              // 1234567 → 1.234.567
+        char f[40]; int L = slen_(views), k = 0;
+        for (int j = 0; j < L && k < 36; j++) { f[k++] = views[j]; if ((L - j - 1) % 3 == 0 && j < L - 1) f[k++] = '.'; } f[k] = 0;
+        put(b, " · "); put(b, f); put(b, " visualizaciones");
+    }
+    if (secs[0]) {
+        int s = 0; for (int j = 0; secs[j]; j++) s = s * 10 + secs[j] - '0';
+        char d[24]; struct sb db = { d, 0, 24 }; char x[12]; int m = s / 60, hh = m / 60; m %= 60; s %= 60;
+        put(&db, " · "); if (hh) { int q = 0; char y[8]; int v = hh; do { y[q++] = (char)('0' + v % 10); v /= 10; } while (v); while (q) putn(&db, &y[--q], 1); put(&db, ":"); }
+        x[0] = (char)('0' + m / 10); x[1] = (char)('0' + m % 10); x[2] = ':'; x[3] = (char)('0' + s / 10); x[4] = (char)('0' + s % 10); x[5] = 0;
+        put(&db, hh || m >= 10 ? x : x + 1); put(b, d);
+    }
+    put(b, "</p><p style=\"color:#606060\">Bega todavía no puede reproducir vídeo (necesita un decodificador de vídeo propio). Aquí tienes la ficha del vídeo.</p>");
+    if (desc[0]) {
+        put(b, "<p>");
+        for (int j = 0; desc[j]; j++) {
+            if (desc[j] == '\n') put(b, "<br>");
+            else if (desc[j] == '<') put(b, "&lt;"); else if (desc[j] == '>') put(b, "&gt;"); else if (desc[j] == '&') put(b, "&amp;");
+            else putn(b, desc + j, 1);
+        }
+        put(b, "</p>");
+    }
+    put(b, "</body></html>");
+    return b->n;
+}
+static int yt_home(struct sb *b) {
+    head(b, "YouTube", YT_CSS); yt_header(b, "");
+    put(b, "<p>Busca un vídeo arriba o empieza por aquí:</p><ul>");
+    static const char *topics[] = { "Música", "Videojuegos", "Noticias", "Deportes", "Tecnología", "Ciencia", "Humor", "Cocina", 0 };
+    for (int i = 0; topics[i]; i++) {
+        put(b, "<li><a href=\"https://www.youtube.com/results?search_query="); urlenc_(b, topics[i]); put(b, "\">"); put(b, topics[i]); put(b, "</a></li>");
+    }
+    put(b, "</ul><hr><p class=\"foot\">Vista de YouTube de Bega: lista de vídeos sin anuncios ni rastreadores. Bega todavía no puede reproducir vídeo.</p></body></html>");
+    return b->n;
+}
+
+int site_transform(const char *host, const char *path, const char *body, int bl, char *out, int max) {
+    struct sb b = { out, 0, max }; out[0] = 0;
+    if (has(host, "duckduckgo.com") && (pfx_(path, "/lite") || pfx_(path, "/html"))) return ddg(path, body, bl, &b);
+    int yt = !slen_(host) ? 0 : (has(host, "youtube.com") && !has(host, "music.") && !has(host, "studio."));
+    if (has(host, "google.") && pfx_(path, "/sorry") && has(path, "youtube.com%2Fwatch") ) {   // YouTube pidió un captcha
+        char cont[300]; qparam(path, "continue", cont, sizeof cont);
+        int q = find(cont, slen_(cont), 0, "/watch"); if (q >= 0) return yt_watch(cont + q, body, 0, &b);
+    }
+    if (has(host, "google.") && pfx_(path, "/sorry") && has(path, "youtube.com/watch")) {
+        char cont[300]; qparam(path, "continue", cont, sizeof cont);
+        int q = find(cont, slen_(cont), 0, "/watch"); if (q >= 0) return yt_watch(cont + q, body, 0, &b);
+    }
+    if (yt) {
+        if (pfx_(path, "/results")) return yt_results(path, body, bl, &b);
+        if (pfx_(path, "/watch")) return yt_watch(path, body, bl, &b);
+        if (path[0] == 0 || !slen_(path) || (path[0] == '/' && (path[1] == 0 || path[1] == '?'))) return yt_home(&b);
+    }
+    return -1;
+}
+
+// Base64 de URL (a1aHR0cHM6Ly9...) → texto
+int site_unwrap_bing(const char *url, char *out, int max) {
+    if (!has(url, "bing.com/ck/a")) return 0;
+    char u[600]; if (!qparam(url, "u", u, sizeof u) || u[0] != 'a' || u[1] != '1') return 0;
+    int k = 0, bits = 0; unsigned acc = 0;
+    for (const char *p = u + 2; *p && k < max - 1; p++) {
+        int c = *p, v = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : (c == '-' || c == '+') ? 62 : (c == '_' || c == '/') ? 63 : -1;
+        if (v < 0) break;
+        acc = acc << 6 | (unsigned)v; bits += 6;
+        if (bits >= 8) { bits -= 8; out[k++] = (char)(acc >> bits & 255); }
+    }
+    out[k] = 0;
+    return pfx_(out, "http");
+}

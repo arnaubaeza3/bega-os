@@ -21,6 +21,7 @@
 #include "img.h"
 #include "fetch.h"
 #include "css.h"
+#include "sites.h"
 #include "js.h"
 static void urlenc(char *dst, int max, const char *src);
 static void set_cookie(const char *v);
@@ -820,6 +821,7 @@ static void unwrap_redirect(char *u) {
     for (int round = 0; round < 3; round++) {
         char t[300]; t[0] = 0;
         if (str_has(u, "duckduckgo.com/l/")) query_param(u, "uddg", t, 300);
+        else if (str_has(u, "bing.com/ck/a")) site_unwrap_bing(u, t, 300);
         else if (str_has(u, "google.") && str_has(u, "/url?")) { if (!query_param(u, "q", t, 300)) query_param(u, "url", t, 300); }
         if (!(pfx(t, "http://") || pfx(t, "https://"))) return;
         ustrcpy(u, t, 300);
@@ -961,6 +963,12 @@ static void finish(void) {
         dst[m] = 0; body = (char *)dst; bl = m;
     }
     W->postlen = 0;
+    int own_view = 0;
+    if (html && bl > 0) {                                    // vistas propias de Bega (buscador, YouTube)
+        int cap = 768 * 1024; char *dst = (char *)img_arena_alloc((u64)cap);
+        int m = dst ? site_transform(W->host, W->path, body, bl, dst, cap) : -1;
+        if (m > 0) { body = dst; bl = m; own_view = 1; }
+    }
     if (html && bl > 0 && W->redirects < 8) {              // redirección con <meta refresh>
         char mr[300];
         if (meta_refresh(body, bl, mr)) {
@@ -975,7 +983,7 @@ static void finish(void) {
     }
 no_refresh:
     W->jsinfo[0] = 0;
-    if (html && bl > 0) {                                    // ejecutar los scripts de la página (BegaScript)
+    if (html && bl > 0 && !own_view) {                       // ejecutar los scripts de la página (BegaScript)
         char *nb; int nl;
         if (run_scripts(body, bl, &nb, &nl) == 0) { body = nb; bl = nl; }
     }
@@ -1037,6 +1045,7 @@ static void build_req(void) {
     ustrcat(q, "\r\nUser-Agent: Mozilla/5.0 (Bega OS) BegaWeb/0.21\r\nAccept: text/html,text/plain;q=0.9,*/*;q=0.5\r\n"
                "Accept-Language: es-ES,es;q=0.9,en;q=0.7\r\nAccept-Encoding: gzip\r\nConnection: close\r\n", M);
     int first = 1;
+    if (has_sub(W->host, "youtube.com")) { ustrcat(q, "Cookie: SOCS=CAI", M); first = 0; }   // rechazar cookies opcionales (sin muro de consentimiento)
     for (int c = 0; c < njar; c++) if (dom_match(W->host, jar[c].dom) && ustrlen(q) + ustrlen(jar[c].val) + 80 < M) {
         ustrcat(q, first ? "Cookie: " : "; ", M); ustrcat(q, jar[c].name, M); ustrcat(q, "=", M); ustrcat(q, jar[c].val, M); first = 0;
     }
@@ -1639,7 +1648,7 @@ static int hit_item(int x, int y) {
     int py = y + W->scroll;
     for (int i = first_visible(py - 60); i < W->nit; i++) {
         struct item *t = &W->it[i];
-        if (t->y > py) break;
+        if (t->y > py + 40) break;              // margen: viñetas e iconos van algo más abajo que su texto
         if (x >= t->x - 2 && x < t->x + t->w + 2 && py >= t->y && py < t->y + t->h) return i;
     }
     return -1;
