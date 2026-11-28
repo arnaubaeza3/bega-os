@@ -406,7 +406,7 @@ class Document_ extends Node_ {
   _find(t) { const h = this.documentElement; return h ? h.childNodes.find(c => c.localName === t) || null : null; }
   get title() { const t = this.querySelector('title'); return t ? t.textContent.trim() : ''; }
   set title(v) { let t = this.querySelector('title'); if (!t && this.head) { t = this.createElement('title'); this.head.appendChild(t); } if (t) t.textContent = v; }
-  get cookie() { return this._cookie; } set cookie(v) { const kv = String(v).split(';')[0]; const k = kv.split('=')[0].trim(); const parts = this._cookie ? this._cookie.split('; ').filter(p => p.split('=')[0] !== k) : []; parts.push(kv.trim()); this._cookie = parts.join('; '); }
+  get cookie() { try { return B.cookies(); } catch (e) { return this._cookie; } } set cookie(v) { try { B.setcookie(String(v)); } catch (e) {} }
   get location() { return G.location; } set location(v) { G.location.href = v; }
   get defaultView() { return G; }
   get URL() { return B.url; } get documentURI() { return B.url; } get baseURI() { return B.url; } get domain() { return G.location.hostname; }
@@ -478,6 +478,10 @@ const loc = {};
   get() { return new URL_(B.url)[k]; },
   set(v) { if (k === 'hash') { B.url = B.url.replace(/#.*$/, '') + (String(v).startsWith('#') ? v : '#' + v); return; } if (k === 'href') { B.nav(absURL(v)); return; } const u = new URL_(B.url); u[k] = v; B.nav(u.href); }, enumerable: true }));
 loc.assign = u => B.nav(absURL(u)); loc.replace = u => B.nav(absURL(u)); loc.reload = () => B.nav(B.url); loc.toString = () => B.url;
+const origin_ = () => { const m = /^[a-z]+:\/\/[^\/?#]+/i.exec(B.url || ''); return m ? m[0] : 'local'; };
+const pstore = () => { const org = origin_(); let m; try { m = new Map(Object.entries(JSON.parse(B.lsload(org) || '{}'))); } catch (e) { m = new Map(); }
+  const save = () => { try { B.lssave(org, JSON.stringify(Object.fromEntries(m))); } catch (e) {} };
+  return { getItem: k => m.has(String(k)) ? m.get(String(k)) : null, setItem: (k, v) => { m.set(String(k), String(v)); save(); }, removeItem: k => { m.delete(String(k)); save(); }, clear: () => { m.clear(); save(); }, key: i => [...m.keys()][i] ?? null, get length() { return m.size; } }; };
 const store = () => { const m = new Map(); return { getItem: k => m.has(String(k)) ? m.get(String(k)) : null, setItem: (k, v) => m.set(String(k), String(v)), removeItem: k => m.delete(String(k)), clear: () => m.clear(), key: i => [...m.keys()][i] ?? null, get length() { return m.size; } }; };
 
 // temporizadores: el C llama a __bega_tick(ahora) en cada fotograma
@@ -488,7 +492,10 @@ function clearTimer(id) { timers = timers.filter(t => t.id !== id); }
 // peticiones de red (fetch y XMLHttpRequest): el C las hace en segundo plano y avisa
 const pending = new Map(); let reqId = 1;
 function netRequest(url, method, body, headers) {
-  return new Promise((res, rej) => { const id = reqId++; pending.set(id, { res, rej }); B.fetch(id, absURL(url), method || 'GET', body == null ? '' : String(body), JSON.stringify(headers || {})); });
+  let hs = ''; if (headers) for (const k of Object.keys(headers)) { const kl = k.toLowerCase(); if (kl === 'host' || kl === 'content-length' || kl === 'cookie' || kl === 'connection') continue; hs += k + ': ' + String(headers[k]).replace(/[\r\n]/g, ' ') + '\r\n'; }
+  if (body != null && typeof body === 'object' && !(headers && Object.keys(headers).some(k => k.toLowerCase() === 'content-type'))) { if (body instanceof URLSearchParams_) { hs += 'Content-Type: application/x-www-form-urlencoded\r\n'; } }
+  if (body != null && typeof body === 'string' && method && method !== 'GET' && !/content-type:/i.test(hs)) hs += 'Content-Type: text/plain;charset=UTF-8\r\n';
+  return new Promise((res, rej) => { const id = reqId++; pending.set(id, { res, rej }); B.fetch(id, absURL(url), method || 'GET', body == null ? '' : String(body), hs); });
 }
 class Headers_ { constructor(h) { this._m = new Map(); if (h) { if (h instanceof Headers_) h.forEach((v, k) => this.set(k, v)); else if (Array.isArray(h)) h.forEach(([k, v]) => this.set(k, v)); else for (const k of Object.keys(h)) this.set(k, h[k]); } }
   get(k) { return this._m.get(String(k).toLowerCase()) ?? null; } set(k, v) { this._m.set(String(k).toLowerCase(), String(v)); } append(k, v) { this.set(k, v); } has(k) { return this._m.has(String(k).toLowerCase()); } delete(k) { this._m.delete(String(k).toLowerCase()); }
@@ -537,7 +544,7 @@ const props = {
   location: loc, history: { length: 1, state: null, pushState(s, t, u) { this.state = s; if (u) B.url = absURL(u); }, replaceState(s, t, u) { this.state = s; if (u) B.url = absURL(u); }, back() {}, forward() {}, go() {} },
   screen: { width: 1920, height: 1080, availWidth: 1920, availHeight: 1080, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0 } },
   innerWidth: 1280, innerHeight: 800, outerWidth: 1280, outerHeight: 800, devicePixelRatio: 1, scrollX: 0, scrollY: 0, pageXOffset: 0, pageYOffset: 0,
-  localStorage: store(), sessionStorage: store(),
+  localStorage: pstore(), sessionStorage: store(),
   setTimeout: (f, ms, ...a) => addTimer(f, ms, a, false), setInterval: (f, ms, ...a) => addTimer(f, ms, a, true),
   clearTimeout: clearTimer, clearInterval: clearTimer,
   requestAnimationFrame: f => addTimer(() => f(B.now()), 16, [], false), cancelAnimationFrame: clearTimer,

@@ -52,10 +52,34 @@ static JSValue n_nav(JSContext *c, JSValueConst t, int argc, JSValueConst *v) {
     if (s) { q_push(&q_nav, 0, s, (int)l); JS_FreeCString(c, s); } return JS_UNDEFINED;
 }
 static JSValue n_fetch(JSContext *c, JSValueConst t, int argc, JSValueConst *v) {
+    // (id, url, método, cuerpo, cabeceras "Nombre: valor\r\n...") -> "MÉTODO\nURL\nCABECERAS\x01CUERPO"
     (void)t; if (argc < 2) return JS_UNDEFINED;
     int id = 0; JS_ToInt32(c, &id, v[0]);
-    size_t l; const char *s = JS_ToCStringLen(c, &l, v[1]);
-    if (s) { q_push(&q_req, id, s, (int)l); JS_FreeCString(c, s); }
+    const char *u = JS_ToCString(c, v[1]), *m = argc > 2 ? JS_ToCString(c, v[2]) : 0, *b = argc > 3 ? JS_ToCString(c, v[3]) : 0, *h = argc > 4 ? JS_ToCString(c, v[4]) : 0;
+    if (u) {
+        size_t n = strlen(u) + (m ? strlen(m) : 3) + (b ? strlen(b) : 0) + (h ? strlen(h) : 0) + 8;
+        char *s = malloc(n);
+        if (s) { snprintf(s, n, "%s\n%s\n%s\x01%s", m && *m ? m : "GET", u, h ? h : "", b ? b : ""); q_push(&q_req, id, s, (int)strlen(s)); free(s); }
+    }
+    if (u) JS_FreeCString(c, u); if (m) JS_FreeCString(c, m); if (b) JS_FreeCString(c, b); if (h) JS_FreeCString(c, h);
+    return JS_UNDEFINED;
+}
+void web_cookie_get(char *out, int max); void web_cookie_set(const char *v);
+int web_ls_load(const char *origin, char *out, int max); void web_ls_save(const char *origin, const char *json, int len);
+static JSValue n_cookies(JSContext *c, JSValueConst t, int argc, JSValueConst *v) { (void)t; (void)argc; (void)v; char b[1600]; web_cookie_get(b, sizeof b); return JS_NewString(c, b); }
+static JSValue n_setcookie(JSContext *c, JSValueConst t, int argc, JSValueConst *v) { (void)t; if (argc < 1) return JS_UNDEFINED; const char *s = JS_ToCString(c, v[0]); if (s) { web_cookie_set(s); JS_FreeCString(c, s); } return JS_UNDEFINED; }
+static JSValue n_lsload(JSContext *c, JSValueConst t, int argc, JSValueConst *v) {
+    (void)t; if (argc < 1) return JS_NewString(c, "");
+    const char *o = JS_ToCString(c, v[0]); if (!o) return JS_NewString(c, "");
+    char *b = malloc(512 * 1024 + 1); JSValue r = JS_NewString(c, "");
+    if (b) { int n = web_ls_load(o, b, 512 * 1024); JS_FreeValue(c, r); r = JS_NewStringLen(c, b, (size_t)n); free(b); }
+    JS_FreeCString(c, o); return r;
+}
+static JSValue n_lssave(JSContext *c, JSValueConst t, int argc, JSValueConst *v) {
+    (void)t; if (argc < 2) return JS_UNDEFINED;
+    const char *o = JS_ToCString(c, v[0]); size_t l; const char *j = JS_ToCStringLen(c, &l, v[1]);
+    if (o && j) web_ls_save(o, j, (int)l);
+    if (o) JS_FreeCString(c, o); if (j) JS_FreeCString(c, j);
     return JS_UNDEFINED;
 }
 static void add_native(JSContext *ctx, const char *url) {
@@ -65,6 +89,10 @@ static void add_native(JSContext *ctx, const char *url) {
     JS_SetPropertyStr(ctx, b, "notify", JS_NewCFunction(ctx, n_notify, "notify", 1));
     JS_SetPropertyStr(ctx, b, "nav", JS_NewCFunction(ctx, n_nav, "nav", 1));
     JS_SetPropertyStr(ctx, b, "fetch", JS_NewCFunction(ctx, n_fetch, "fetch", 5));
+    JS_SetPropertyStr(ctx, b, "cookies", JS_NewCFunction(ctx, n_cookies, "cookies", 0));
+    JS_SetPropertyStr(ctx, b, "setcookie", JS_NewCFunction(ctx, n_setcookie, "setcookie", 1));
+    JS_SetPropertyStr(ctx, b, "lsload", JS_NewCFunction(ctx, n_lsload, "lsload", 1));
+    JS_SetPropertyStr(ctx, b, "lssave", JS_NewCFunction(ctx, n_lssave, "lssave", 2));
     JS_SetPropertyStr(ctx, b, "url", JS_NewString(ctx, url));
     JS_SetPropertyStr(ctx, g, "__bega", b);
     JS_FreeValue(ctx, g);
