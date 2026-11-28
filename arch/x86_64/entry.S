@@ -48,6 +48,27 @@ arch_switch:
     pop     %rbp
     ret                         // "volver" dentro de la otra tarea
 
+// ---------------- FPU / SSE de los programas ----------------
+// void arch_fpu_save(void *area /*rdi*/), arch_fpu_restore(void *area): 512 bytes alineados a 16
+.global arch_fpu_save
+arch_fpu_save:
+    fxsave64 (%rdi)
+    ret
+.global arch_fpu_restore
+arch_fpu_restore:
+    fxrstor64 (%rdi)
+    ret
+// void arch_fpu_init_state(void *area): estado inicial limpio (redondeo al más cercano)
+.global arch_fpu_init_state
+arch_fpu_init_state:
+    fninit
+    sub     $8, %rsp
+    movl    $0x1F80, (%rsp)
+    ldmxcsr (%rsp)
+    add     $8, %rsp
+    fxsave64 (%rdi)
+    ret
+
 // ---------------- Llamadas al sistema ----------------
 // ABI de Bega en x86: rax = número, rdi/rsi/rdx/r10 = argumentos,
 // rax = resultado. rcx y r11 los usa la CPU (dirección y flags de vuelta).

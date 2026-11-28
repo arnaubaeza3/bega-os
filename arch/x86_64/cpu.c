@@ -110,16 +110,17 @@ static void security_enable(void) {
     has_smap = r[1] & (1u << 20);
     has_umip = r[2] & (1u << 2);
     u64 cr4; __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
+    cr4 |= (1ull << 9) | (1ull << 10);   // OSFXSR + OSXMMEXCPT: SSE para los programas
     if (has_smep) cr4 |= 1ull << 20;   // SMEP: el kernel no ejecuta código de usuario
     if (has_smap) cr4 |= 1ull << 21;   // SMAP: el kernel no toca memoria de usuario sin querer
     if (has_umip) cr4 |= 1ull << 11;   // UMIP: los programas no leen tablas del kernel
     __asm__ volatile("mov %0, %%cr4" :: "r"(cr4));
     u64 cr0; __asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
     // WP: respetar "solo lectura" también en el kernel.
-    // TS: cualquier instrucción de FPU/SSE da excepción. El kernel no las
-    // usa, y a los programas no se les permite aún (sus registros no se
-    // guardan entre procesos: un programa podría leer restos de otro).
-    __asm__ volatile("mov %0, %%cr0" :: "r"(cr0 | (1ull << 16) | (1ull << 3)));
+    // FPU/SSE: permitida a los programas (MP=1, EM=0, TS=0). El núcleo no la usa, y en cada
+    // cambio de tarea guarda y repone los registros de cada programa (sin fugas entre ellos).
+    cr0 = (cr0 | (1ull << 16) | (1ull << 1)) & ~((1ull << 2) | (1ull << 3));
+    __asm__ volatile("mov %0, %%cr0" :: "r"(cr0));
 }
 
 const char *arch_security_report(void) {
