@@ -17,6 +17,7 @@ enum { SYS_EXIT = 0, SYS_WRITE, SYS_SLEEP, SYS_YIELD, SYS_TIME,
 #define E_QUOTA     (-3)
 #define E_FAULT     (-4)
 #define E_CLOSED    (-6)
+#define E_AGAIN     (-7)
 #define R_READ  1
 #define R_WRITE 2
 #define R_DUP   4
@@ -60,6 +61,8 @@ static inline i64 bega_handle_dup(i64 h, u64 rights) { return sc(SYS_HANDLE_DUP,
 static inline i64 bega_send(i64 ch, const void *buf, u64 len, u64 xfer) { return sc4(SYS_SEND, ch, (i64)buf, (i64)len, (i64)xfer); }
 // Recibir: devuelve longitud | (handle recibido + 1) << 16
 static inline i64 bega_recv(i64 ch, void *buf, u64 max) { return sc(SYS_RECV, ch, (i64)buf, (i64)max); }
+// Igual, pero sin esperar: si no hay mensajes devuelve E_AGAIN (para animar a 60 fps)
+static inline i64 bega_recv_now(i64 ch, void *buf, u64 max) { return sc4(SYS_RECV, ch, (i64)buf, (i64)max, 1); }
 static inline i64 recv_len(i64 r) { return r & 0xFFFF; }
 static inline i64 recv_handle(i64 r) { return ((r >> 16) & 0xFF) - 1; }   // -1 = ninguno
 // Llamada: envía buf y espera respuesta en el mismo buf (256 bytes)
