@@ -387,6 +387,10 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Hora correcta en VMware/Parallels:** el reloj del firmware UEFI ya da la hora local, así que no se le suma la zona horaria.
 - **Login:** el campo de contraseña se puede clicar y muestra un cursor de texto, la flecha sirve para entrar y, mientras la contraseña sea la de fábrica, el login la recuerda.
 
+### Versión 0.14 — Hubs USB y diagnóstico ✅
+- **Hubs USB:** en VMware el teclado virtual cuelga de un *hub* USB virtual. Bega ahora enciende los puertos del hub, resetea los que tienen algo y enumera cada dispositivo, indicando al controlador xHCI la **ruta** (el puerto de cada hub, 4 bits por nivel) y, para dispositivos USB1 detrás de un hub USB2, su **traductor de transacciones**.
+- **Diagnóstico sin teclado:** el Monitor (se abre con el ratón desde la barra) muestra los controladores y dispositivos USB detectados: fabricante:modelo, clase de cada interfaz y qué ha reconocido Bega (teclado, ratón, tableta, hub).
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
