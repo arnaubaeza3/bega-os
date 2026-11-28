@@ -142,6 +142,7 @@ void arch_cpu_init(struct cpu *c) {
     __asm__ volatile("msr tpidr_el1, %0" :: "r"(c));
     __asm__ volatile("msr vbar_el1, %0; isb" :: "r"(bega_vectors));
     security_enable();
+    { extern void arch_mair_nc(void); arch_mair_nc(); }      // vídeo rápido (write-combining)
     arm_ttbr0_setup();
     // Los programas pueden leer el contador de tiempo (sin syscall)
     __asm__ volatile("msr cntkctl_el1, %0" :: "r"(2ull));

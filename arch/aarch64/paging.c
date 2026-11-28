@@ -37,6 +37,25 @@ const char *arch_paging_check(void) {
     return NULL;
 }
 
+// Memoria de vídeo "write-combining" (Normal sin caché, atributo 0x44): las
+// escrituras se agrupan en ráfagas. Antes la pantalla se mapeaba como memoria de
+// DISPOSITIVO: cada píxel era una escritura suelta que esperaba al bus, y en una
+// máquina virtual (VMware en Mac) eso dejaba la interfaz a muy pocos fps.
+// Si el cargador no dejó ese tipo en MAIR, se usa una ranura libre. Cada núcleo
+// tiene su propio MAIR, así que se llama en todos.
+void arch_mair_nc(void) {
+    u64 mair; __asm__ volatile("mrs %0, mair_el1" : "=r"(mair));
+    int idx = -1, dev = -1;
+    for (int i = 0; i < 8; i++) { u8 a = (mair >> (i * 8)) & 0xFF; if (a == 0x44) { idx = i; break; } if (a == 0x00 && dev < 0) dev = i; }
+    if (idx < 0) {
+        for (int i = 7; i >= 0; i--) if (((mair >> (i * 8)) & 0xFF) == 0x00 && i != dev) { idx = i; break; }
+        if (idx < 0) return;                                    // sin hueco: se queda como estaba
+        mair = (mair & ~(0xFFull << (idx * 8))) | (0x44ull << (idx * 8));
+        __asm__ volatile("msr mair_el1, %0; isb; tlbi vmalle1; dsb ish; isb" :: "r"(mair) : "memory");
+    }
+    attr_nc = 1ull << 63 | (u64)idx << 2;
+}
+
 u64 arch_page_root(void) { return kernel_root; }
 
 u64 arch_pte_table(u64 pa, bool user) {
