@@ -21,6 +21,7 @@
 #include "img.h"
 #include "fetch.h"
 #include "css.h"
+#include "js.h"
 static void urlenc(char *dst, int max, const char *src);
 static void set_cookie(const char *v);
 static void resolve_href(const char *href, char *out);
@@ -67,12 +68,14 @@ static struct web {
     struct item *it; int nit;
     char *hrefs; int hreflen; int link_off[NLINKS]; int nlinks;
     struct outl out[NOUT]; int nout, show_out;
+    struct { int y; char t[360]; } sum[4]; int nsum, show_sum;   // resumen automático de Mei
     int reader, can_read; u32 page_bg; char *raw_body; int raw_bl, raw_plain;                         // modo lectura: solo el contenido principal
     int words;
-    int page_h, scroll, width, vh, hover;
+    int page_h, scroll, width, vh, hover, starget, sanim;
     char form_action[300], form_name[40], field[120]; int fieldlen, has_field, field_focus;
     char hist[24][300]; int nhist, fwd;
-    char notice[160];                             // aviso de Bega sobre la página (p. ej. Google)
+    char notice[160];
+    char jsinfo[40];                              // "JS 3/5": scripts ejecutados / encontrados                             // aviso de Bega sobre la página (p. ej. Google)
     struct win *w;
 } *W;
 
@@ -213,6 +216,20 @@ static const char *clutter[] = { "nav", "menu", "toolbar", "sidebar", "footer", 
 // esconde con JavaScript (Bega no lo ejecuta todavía, así que saldrían abiertas)
 static const char *jsonly[] = { "dropdown", "vector-menu", "portlet", "sidebar", "skip", "toolbar", "cookie", "noprint",
                                  "indicator", "catlinks", "mw-editsection", "vector-pinnable", "modal", "popup", "overlay", 0 };
+// atributo HTML «hidden» (sin valor o con valor): el elemento no se muestra
+static int has_hidden(const char *t, int tl) {
+    char q = 0;
+    for (int i = 1; i + 6 <= tl; i++) {
+        char c = t[i];
+        if (q) { if (c == q) q = 0; continue; }
+        if (c == '"' || c == '\'') { q = c; continue; }
+        if (is_sp(t[i - 1]) && ieq(t + i, "hidden", 6)) {
+            char e = i + 6 < tl ? t[i + 6] : ' ';
+            if (is_sp(e) || e == '=' || e == '/' || e == '>') return 1;
+        }
+    }
+    return 0;
+}
 static int is_jsonly(const char *t, int tl) {
     char v[200], w[200];
     attr(t, tl, "class", v, sizeof v); attr(t, tl, "id", w, sizeof w);
@@ -358,6 +375,7 @@ static void tag(const char *t, int tl) {
     if (IS("title")) { H.in_title = !close; return; }
     if (H.skip) return;
     flush_word();
+    if (!close && !is_void(nm) && (tl == 0 || t[tl - 1] != '/') && has_hidden(t, tl)) { H.hide = 1; ustrcpy(H.hide_tag, nm, 16); return; }
     if (dmode) {
         if (close) css_pop(nm);
         else if (!is_void(nm) && (tl == 0 || t[tl - 1] != '/') && css_push(nm, t, tl)) { H.hide = 1; ustrcpy(H.hide_tag, nm, 16); return; }
@@ -398,7 +416,9 @@ static void tag(const char *t, int tl) {
     }
     if (IS("li")) {
         if (close) return;
-        newline(); L.y += 4;
+        int empty = W->nit && W->it[W->nit - 1].kind == IT_BULLET && L.at_line_start;   // <li> anterior vacío
+        if (empty) W->nit--;
+        newline(); if (!empty) L.y += 4;
         int d = H.li_depth ? H.li_depth : 1;
         set_left(L.col0 + d * 26);
         if (H.ol_d[d]) { char b[12]; itoa_u(b, (u64)++H.ol_n[d]); ustrcat(b, ".", 12); put_text_item(L.left - 8, b, ST_DIM); }
@@ -501,7 +521,7 @@ static int utf8_ok(const char *s, int n) {
 static void reset_page(void) {
     W->nit = 0; W->poollen = 0; W->nlinks = 0; W->hreflen = 0; W->has_field = 0; W->title[0] = 0;
     W->form_action[0] = 0; W->field[0] = 0; W->fieldlen = 0; W->field_focus = 0; W->hover = -1;
-    W->nout = 0; W->show_out = 0; W->words = 0; W->scroll = 0; W->home = 0;
+    W->nout = 0; W->show_out = 0; W->nsum = -1; W->show_sum = 0; W->words = 0; W->scroll = 0; W->home = 0;
 }
 static void put_sentence(const char *s, int st) {
     int s0 = 0;
@@ -700,6 +720,83 @@ static int query_param(const char *path, const char *name, char *out, int max) {
     return 0;
 }
 
+// ---------------- JavaScript de la página ----------------
+static struct js_host jh;
+static void jbuf_add(char *dst, int *n, int cap, const char *s, int l) { if (*n + l > cap) l = cap - *n; if (l > 0) { mcpy(dst + *n, s, l); *n += l; } }
+// Ejecuta los <script> en línea en orden. Lo que escriben con document.write
+// ocupa el lugar del script; los cambios con innerHTML/textContent se aplican
+// después sobre el HTML. Devuelve el HTML nuevo (en la zona de memoria de la página).
+static int run_scripts(char *h, int n, char **out, int *outn) {
+    int cap = n + (512 << 10);
+    char *o = img_arena_alloc((u64)cap + 1);
+    if (!o) return -1;
+    static char wb[JS_WRITEMAX + 1];
+    for (int i = 0; i < (int)sizeof jh; i++) ((char *)&jh)[i] = 0;
+    jh.wbuf = wb; jh.max_steps = 3000000;
+    { u64 t = ui_now_secs(); i64 z = (i64)(t / 86400) + 719468, era = z / 146097, doe = z - era * 146097;
+      i64 yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365, doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
+      jh.day = (int)(doy - (153 * mp + 2) / 5 + 1); jh.month = (int)(mp < 10 ? mp + 3 : mp - 9); jh.year = (int)(yoe + era * 400 + (jh.month <= 2));
+      jh.hour = (int)(t / 3600 % 24); jh.minute = (int)(t / 60 % 60); jh.epoch_ms = (long long)t * 1000; }
+    int on = 0, total = 0, ok = 0, first = 1, a = 0;
+    for (;;) {
+        int s0 = find_ci(h, n, a, "<script");
+        if (s0 < 0) { jbuf_add(o, &on, cap, h + a, n - a); break; }
+        int s1 = find_ci(h, n, s0, ">"); if (s1 < 0) { jbuf_add(o, &on, cap, h + a, n - a); break; }
+        int s2 = find_ci(h, n, s1, "</script"); if (s2 < 0) s2 = n;
+        int s3 = find_ci(h, n, s2, ">"); s3 = s3 < 0 ? n : s3 + 1;
+        jbuf_add(o, &on, cap, h + a, s0 - a);
+        char src[8], type[48];
+        int ext = attr(h + s0 + 1, s1 - s0 - 1, "src", src, sizeof src);
+        int js = !attr(h + s0 + 1, s1 - s0 - 1, "type", type, sizeof type) || !type[0] || has_sub(type, "javascript") || has_sub(type, "ecmascript");
+        if (!ext && js && s2 > s1 + 1) {
+            total++;
+            jh.wlen = 0; wb[0] = 0;
+            if (js_run(h + s1 + 1, s2 - s1 - 1, &jh, !first) == 0) ok++;
+            first = 0;
+            jbuf_add(o, &on, cap, wb, jh.wlen);             // lo escrito con document.write
+        } else if (ext) total++;
+        a = s3;
+    }
+    o[on] = 0;
+    // innerHTML / textContent sobre elementos con id
+    for (int e = 0; e < jh.nedits; e++) {
+        struct js_edit *ed = &jh.edits[e];
+        char pat[80]; ustrcpy(pat, "id=\"", 80); ustrcat(pat, ed->id, 80); ustrcat(pat, "\"", 80);
+        int p = find_ci(o, on, 0, pat);
+        if (p < 0) { ustrcpy(pat, "id=", 80); ustrcat(pat, ed->id, 80); p = find_ci(o, on, 0, pat); }
+        if (p < 0) continue;
+        int st = p; while (st > 0 && o[st] != '<') st--;
+        char tg[16]; int k = 0; for (int i = st + 1; i < on && k < 15 && o[i] != ' ' && o[i] != '>'; i++) tg[k++] = (char)lower(o[i]); tg[k] = 0;
+        int gt = find_ci(o, on, p, ">"); if (gt < 0) continue;
+        char op[20] = "<", cl[20] = "</"; ustrcat(op, tg, 20); ustrcat(cl, tg, 20);
+        int depth = 1, q = gt + 1, end = -1;
+        while (q < on) {                                     // cierre que corresponde (con anidamiento)
+            int no = find_ci(o, on, q, op), nc = find_ci(o, on, q, cl);
+            if (nc < 0) break;
+            if (no >= 0 && no < nc) { depth++; q = no + 1; continue; }
+            if (--depth == 0) { end = nc; break; }
+            q = nc + 1;
+        }
+        if (end < 0) continue;
+        int add = ed->len * (ed->text ? 5 : 1);
+        char *o2 = img_arena_alloc((u64)(on - (end - gt - 1) + add + 1));
+        if (!o2) break;
+        int m = 0; mcpy(o2, o, gt + 1); m = gt + 1;
+        for (int i = 0; i < ed->len; i++) {
+            char c = ed->html[i];
+            if (ed->text && c == '<') { mcpy(o2 + m, "&lt;", 4); m += 4; }
+            else if (ed->text && c == '&') { mcpy(o2 + m, "&amp;", 5); m += 5; }
+            else o2[m++] = c;
+        }
+        mcpy(o2 + m, o + end, on - end); m += on - end; o2[m] = 0;
+        o = o2; on = m;
+    }
+    if (total) { char b[12]; ustrcpy(W->jsinfo, "JS ", 40); ustrcat(W->jsinfo, itoa_u(b, (u64)ok), 40); ustrcat(W->jsinfo, "/", 40); ustrcat(W->jsinfo, itoa_u(b, (u64)total), 40); }
+    if (jh.alert[0] && !W->notice[0]) { ustrcpy(W->notice, "La página dice: ", 160); ustrcat(W->notice, jh.alert, 160); }
+    *out = o; *outn = on;
+    return 0;
+}
+
 // ---------------- Carga ----------------
 static void stop_load(void) {
     if (W->lstate >= L_CONNECT && W->sock >= 0) bega_net_close(H_NET, W->sock);
@@ -832,11 +929,17 @@ static void finish(void) {
         dst[m] = 0; body = (char *)dst; bl = m;
     }
     W->postlen = 0;
+    W->jsinfo[0] = 0;
+    if (html && bl > 0) {                                    // ejecutar los scripts de la página (BegaScript)
+        char *nb; int nl;
+        if (run_scripts(body, bl, &nb, &nl) == 0) { body = nb; bl = nl; }
+    }
     W->secure_page = W->https;
     if (!html && !plain && ctype[0]) {
         char msg[200] = "Bega Web todavía no muestra este tipo de contenido: "; ustrcat(msg, ctype, 200); ustrcat(msg, ".", 200);
         show_error("Archivo no compatible", msg, 0, 0);
     } else { W->raw_body = body; W->raw_bl = bl; W->raw_plain = plain; layout_page(body, bl, plain); }
+    if (jh.title[0] && W->jsinfo[0]) ustrcpy(W->title, jh.title, 120);
     if (!W->title[0]) ustrcpy(W->title, W->host, 120);
     char s[120], b[24]; u64 ms = bega_time() / 1000000 - W->t0;
     if (code >= 400) { ustrcpy(s, "Error ", 120); ustrcat(s, itoa_u(b, (u64)code), 120); }
@@ -845,6 +948,7 @@ static void finish(void) {
         s[0] = 0;
         if (mins >= 1) { ustrcat(s, itoa_u(b, (u64)mins), 120); ustrcat(s, " min de lectura · ", 120); }
         ustrcat(s, itoa_u(b, ms), 120); ustrcat(s, " ms", 120);
+        if (W->jsinfo[0]) { ustrcat(s, " · ", 120); ustrcat(s, W->jsinfo, 120); }
     }
     set_status(s);
     wdamage();
@@ -986,19 +1090,116 @@ static int imgs_poll(void) {
     }
     u64 now = bega_time() / 1000000;
     if (relayout_pending && W->raw_body && (now - last_relayout > 350 || !busy)) {    // recolocar con las imágenes nuevas
-        int sc = W->scroll, so = W->show_out; char t[120]; ustrcpy(t, W->title, 120);
+        int sc = W->scroll, so = W->show_out, ss = W->show_sum; char t[120]; ustrcpy(t, W->title, 120);
         layout_page(W->raw_body, W->raw_bl, W->raw_plain);
         if (!W->title[0]) ustrcpy(W->title, t, 120);
-        W->scroll = sc; W->show_out = so;
+        W->scroll = sc; W->show_out = so; W->show_sum = ss;
         int maxs = W->page_h - W->vh; if (W->scroll > maxs) W->scroll = maxs > 0 ? maxs : 0;
         relayout_pending = 0; last_relayout = now; wdamage();
     }
     return busy || relayout_pending;
 }
 
+
+// ---------------- Resumen automático (Mei) ----------------
+// Resumen extractivo: puntúa cada frase por cuántas palabras importantes de la página
+// contiene (frecuencia, sin palabras vacías) y se queda con las 4 mejores, en su orden.
+static const char *STOPW[] = { "para","como","pero","este","esta","estos","estas","that","this","with","from","have","they","sobre",
+    "entre","cuando","donde","desde","hasta","también","porque","según","otros","otras","todo","todos","puede","pueden","sido","será",
+    "están","tiene","tienen","their","there","which","were","been","more","also","than","into","what","about","your","will","would",
+    "ser","una","unos","unas","del","los","las","que","por","con","sus","más","fue","son","the","and","for","está","hace","cada","muy", 0 };
+static int sw_norm(const char *w, int n, char *o) {         // minúsculas, sin signos al principio/final
+    int a = 0, b = n;
+    while (a < b && !((w[a] >= 'a' && w[a] <= 'z') || (w[a] >= 'A' && w[a] <= 'Z') || (u8)w[a] >= 0x80 || (w[a] >= '0' && w[a] <= '9'))) a++;
+    while (b > a && !((w[b-1] >= 'a' && w[b-1] <= 'z') || (w[b-1] >= 'A' && w[b-1] <= 'Z') || (u8)w[b-1] >= 0x80 || (w[b-1] >= '0' && w[b-1] <= '9'))) b--;
+    int k = 0; for (int i = a; i < b && k < 31; i++) o[k++] = (char)lower(w[i]); o[k] = 0;
+    return k;
+}
+static int sw_stop(const char *w) { for (int i = 0; STOPW[i]; i++) if (!ustrcmp_(w, STOPW[i])) return 1; return 0; }
+static u32 sw_hash(const char *w) { u32 h = 2166136261u; while (*w) h = (h ^ (u8)*w++) * 16777619u; return h; }
+#define SWH 2048
+static u32 swk[SWH]; static u16 swc[SWH];
+static int sw_slot(u32 h) { int i = (int)(h & (SWH - 1)); for (int n = 0; n < SWH; n++, i = (i + 1) & (SWH - 1)) if (!swk[i] || swk[i] == h) return i; return -1; }
+static int sw_ok(const struct item *t) { return t->kind == IT_TEXT && (t->style == ST_NORMAL || t->style == ST_BOLD || t->style == ST_LINK); }
+static void build_summary(void) {
+    W->nsum = 0;
+    for (int i = 0; i < SWH; i++) { swk[i] = 0; swc[i] = 0; }
+    char w[32];
+    for (int i = 0; i < W->nit; i++) {
+        struct item *t = &W->it[i]; if (!sw_ok(t)) continue;
+        if (sw_norm(W->pool + t->off, t->len, w) < 4 || sw_stop(w)) continue;
+        u32 h = sw_hash(w); if (!h) h = 1; int k = sw_slot(h); if (k < 0) continue;
+        swk[k] = h; if (swc[k] < 60000) swc[k]++;
+    }
+    struct { int a, b, sc, y; } best[4]; int nb = 0;
+    int a = -1, nw = 0, sc = 0, prev_y = 0, idx = 0, bad = 0;
+    for (int i = 0; i <= W->nit; i++) {
+        struct item *t = i < W->nit ? &W->it[i] : 0;
+        int ok = t && sw_ok(t);
+        int brk = !ok || (a >= 0 && (t->y - prev_y > 40 || t->y < prev_y));
+        if (brk && a >= 0) {                            // cierra la frase anterior sin punto
+            nw = 0; a = -1; sc = 0; bad = 0;
+        }
+        if (!ok) continue;
+        if (a < 0) { a = i; nw = 0; sc = 0; }
+        prev_y = t->y; nw++;
+        if (sw_norm(W->pool + t->off, t->len, w) >= 4 && !sw_stop(w)) {
+            int k = sw_slot(sw_hash(w) ? sw_hash(w) : 1); if (k >= 0 && swc[k] > 1) sc += swc[k] > 12 ? 12 : swc[k];
+        }
+        if (t->len >= 7 && ieq(W->pool + t->off, "[imagen", 7)) bad = 1;
+        char last = t->len ? W->pool[t->off + t->len - 1] : 0;
+        if (last == '.' || last == '!' || last == '?') {
+            char f = W->pool[W->it[a].off];
+            int cap = (f >= 'A' && f <= 'Z') || (f >= '0' && f <= '9') || (u8)f >= 0xC2 || f == '"';
+            if (nw >= 10 && nw <= 60 && cap && !bad) {
+                int s2 = sc * 100 / (nw + 10); if (idx < 5) s2 = s2 * 3 / 2; idx++;
+                int pos = nb < 4 ? nb++ : -1;
+                if (pos < 0) { int m = 0; for (int j = 1; j < 4; j++) if (best[j].sc < best[m].sc) m = j; if (best[m].sc < s2) pos = m; }
+                if (pos >= 0) { best[pos].a = a; best[pos].b = i; best[pos].sc = s2; best[pos].y = W->it[a].y; }
+            }
+            a = -1; bad = 0;
+        }
+    }
+    for (int i = 0; i < nb; i++) for (int j = i + 1; j < nb; j++) if (best[j].y < best[i].y) { __typeof__(best[0]) x = best[i]; best[i] = best[j]; best[j] = x; }
+    for (int i = 0; i < nb; i++) {
+        char *o = W->sum[i].t; int n = 0;
+        int cite = 0;
+        for (int k = best[i].a; k <= best[i].b; k++) {
+            struct item *t = &W->it[k]; if (t->kind != IT_TEXT) continue;
+            const char *p = W->pool + t->off; char c0 = p[0];
+            if (c0 == '[' ) { cite = !(t->len > 1 && p[t->len - 1] == ']'); continue; }   // referencias [6], [nota 1]
+            if (cite) { if (p[t->len - 1] == ']') cite = 0; continue; }
+            if (n + t->len + 2 >= 356) { o[n++] = '.'; o[n++] = '.'; o[n++] = '.'; break; }
+            int glue = c0 == ',' || c0 == '.' || c0 == ';' || c0 == ':' || c0 == ')' || c0 == '!' || c0 == '?';
+            if (n && !glue && o[n - 1] != '(') o[n++] = ' ';
+            for (int c = 0; c < t->len; c++) o[n++] = p[c];
+        }
+        o[n] = 0; W->sum[i].y = best[i].y;
+    }
+    W->nsum = nb;
+}
+// texto con saltos de línea dentro de un ancho; devuelve la altura usada (o solo la mide si s == 0)
+static int wrap_text(Surf *s, int x, int y, int w, const char *t, u32 col) {
+    char line[200]; int ln = 0, h = 0; const char *p = t; line[0] = 0;
+    while (*p) {
+        while (*p == ' ') p++;
+        const char *q = p; while (*q && *q != ' ') q++;
+        int wl = (int)(q - p); if (!wl) break;
+        char tryl[200]; ustrcpy(tryl, line, 200); tryl[ln < 200 ? ln : 199] = 0;
+        int tl = ln; if (tl && tl < 198) tryl[tl++] = ' ';
+        for (int i = 0; i < wl && tl < 198; i++) tryl[tl++] = p[i]; tryl[tl] = 0;
+        if (ln && text_w(&F16, tryl) > w) { if (s) text(s, &F16, x, y + h, line, col); h += 22; ln = 0; line[0] = 0; continue; }
+        ustrcpy(line, tryl, 200); ln = tl; p = q;
+    }
+    if (ln) { if (s) text(s, &F16, x, y + h, line, col); h += 22; }
+    return h;
+}
+static int scroll_anim(void);
+static void smooth_by(int px);
 int web_poll(void) {
     if (!W) return 0;
-    if (W->lstate == L_IDLE && !W->home) return imgs_poll();
+    int an = scroll_anim();
+    if (W->lstate == L_IDLE && !W->home) return imgs_poll() | an;
     if (W->lstate == L_IDLE) return 0;
     u64 now = bega_time() / 1000000;
     tdamage();                                          // la barra de progreso se mueve
@@ -1131,7 +1332,7 @@ static void draw_home(Surf *s, int x, int y, int ww, int hh) {
         text(s, &B16, tx + 16, ty + 58, tiles[i].name, C_TXT);
         text(s, &F16, tx + 16, ty + 78, tiles[i].sub, C_TXT3);
     }
-    text_c(s, &F16, x + ww / 2, y + hh - 34, "Solo la parte útil de cada página: sin anuncios, sin rastreadores, sin JavaScript.", C_TXT3);
+    text_c(s, &F16, x + ww / 2, y + hh - 34, "Solo la parte útil de cada página: sin anuncios, sin rastreadores.", C_TXT3);
 }
 static int home_hit(int px, int py) {
     int cols, tw, th, gx, gy, sx, sy, sw;
@@ -1246,6 +1447,26 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
                     text(s, &F16, tx, py + 48 + i * 28, t, i == cur ? C_TXT : C_TXT2);
                 }
             }
+            if (W->show_sum && W->nsum < 0) build_summary();          // la página se volvió a maquetar
+            if (W->show_sum && W->nsum > 0) {                        // panel del resumen
+                int pw = 360, px = x + ww - pw - 20, py = vy0 + 12, ph = 52;
+                for (int i = 0; i < W->nsum; i++) ph += wrap_text(0, 0, 0, pw - 48, W->sum[i].t, 0) + 12;
+                if (ph > hh - TOOL_H - 24) ph = hh - TOOL_H - 24;
+                shadow(s, px, py, pw, ph, 12, 16, 90);
+                rrect(s, px, py, pw, ph, 12, C_PANEL, 255);
+                rrect_line(s, px, py, pw, ph, 12, 0xFFFFFF, 22);
+                text(s, &B16, px + 16, py + 14, "Resumen de Mei", C_TXT);
+                int cy = py + 48;
+                for (int i = 0; i < W->nsum && cy < py + ph - 22; i++) {
+                    fill(s, px + 18, cy + 8, 4, 4, C_TXT3);
+                    cy += wrap_text(s, px + 32, cy, pw - 48, W->sum[i].t, C_TXT2) + 12;
+                }
+            } else if (W->show_sum && W->nsum == 0) {
+                int pw = 360, px = x + ww - pw - 20, py = vy0 + 12;
+                rrect(s, px, py, pw, 80, 12, C_PANEL, 255);
+                text(s, &B16, px + 16, py + 14, "Resumen de Mei", C_TXT);
+                text(s, &F16, px + 16, py + 44, "Esta página no tiene frases para resumir.", C_TXT3);
+            }
         }
         s->cx0 = ox0; s->cy0 = oy0; s->cx1 = ox1; s->cy1 = oy1;
     }
@@ -1255,8 +1476,8 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     tb_button(s, x + 10, y + 12, 0, W->nhist > 1);
     tb_button(s, x + 44, y + 12, 1, W->fwd > 0);
     tb_button(s, x + 78, y + 12, 2, 1);
-    int outw = W->nout >= 3 && !W->home ? 78 : 0, rdw = W->can_read && !W->home ? 86 : 0;
-    int bx = x + 118, bw = ww - 118 - 12 - (outw ? outw + 8 : 0) - (rdw ? rdw + 8 : 0);
+    int outw = W->nout >= 3 && !W->home ? 78 : 0, rdw = W->can_read && !W->home ? 86 : 0, smw = W->words >= 120 && !W->home ? 96 : 0;
+    int bx = x + 118, bw = ww - 118 - 12 - (outw ? outw + 8 : 0) - (rdw ? rdw + 8 : 0) - (smw ? smw + 8 : 0);
     rrect(s, bx, y + 10, bw, 36, 18, W->editing && !W->home ? C_PANEL2 : 0x262629, 255);
     if (W->editing && !W->home) rrect_line(s, bx, y + 10, bw, 36, 18, C_TXT2, 255);
     if (W->lstate != L_IDLE) {                                       // progreso: una luz que recorre la barra
@@ -1295,18 +1516,41 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         rrect(s, ox, y + 10, outw, 36, 18, W->show_out ? C_TXT : C_PANEL2, 255);
         text_c(s, &F16, ox + outw / 2, y + 19, "Índice", W->show_out ? C_BG : C_TXT);
     }
+    if (smw) {
+        int sx = bx + bw + 8 + (rdw ? rdw + 8 : 0) + (outw ? outw + 8 : 0);
+        rrect(s, sx, y + 10, smw, 36, 18, W->show_sum ? C_TXT : C_PANEL2, 255);
+        text_c(s, &F16, sx + smw / 2, y + 19, "Resumen", W->show_sum ? C_BG : C_TXT);
+    }
 }
 
 static void clamp_scroll(void) {
+    W->sanim = 0;
     int maxs = W->page_h - W->vh;
     if (W->scroll > maxs) W->scroll = maxs;
     if (W->scroll < 0) W->scroll = 0;
 }
 void web_scroll(struct win *w, int d) {
     if (!W || W->home) return;
-    int o = W->scroll;
-    W->scroll -= d * 72; clamp_scroll();
-    if (o != W->scroll) damage(w->x, w->y + 38 + TOOL_H, w->w, w->h - 38 - TOOL_H);
+    (void)w; smooth_by(-d * 96);
+}
+static void smooth_by(int px) {
+    if (!W->sanim) W->starget = W->scroll;           // desplazamiento suave: fijamos el destino
+    W->starget += px;
+    int maxs = W->page_h - W->vh; if (W->starget > maxs) W->starget = maxs; if (W->starget < 0) W->starget = 0;
+    if (W->starget != W->scroll) W->sanim = 1;
+}
+static int scroll_anim(void) {                        // un paso por fotograma, frenando al llegar
+    if (!W->sanim || !W->w) return 0;
+    static u64 last; u64 now = bega_time() / 1000000;
+    if (now - last < 15) return 1;                    // un paso por fotograma (60 por segundo)
+    last = now;
+    int d = W->starget - W->scroll, st = d / 4;
+    if (st == 0) st = d > 0 ? 1 : -1;
+    if (d > -3 && d < 3) st = d;
+    W->scroll += st;
+    if (W->scroll == W->starget) W->sanim = 0;
+    damage(W->w->x, W->w->y + 38 + TOOL_H, W->w->w, W->w->h - 38 - TOOL_H);
+    return 1;
 }
 static void submit_field(void) {
     char act[300]; resolve_href(W->form_action[0] && W->form_action[0] != '?' ? W->form_action : W->path, act);
@@ -1336,10 +1580,10 @@ void web_key(struct win *w, int cp, int code) {
         damage_win(w); return;
     }
     int vh = W->vh - TOOL_H;
-    if (code == K_DOWN) W->scroll += 72;
-    else if (code == K_UP) W->scroll -= 72;
-    else if (code == 109 || code == 57) W->scroll += vh - 60;
-    else if (code == 104) W->scroll -= vh - 60;
+    if (code == K_DOWN) { smooth_by(96); return; }
+    else if (code == K_UP) { smooth_by(-96); return; }
+    else if (code == 109 || code == 57) { smooth_by(vh - 60); return; }
+    else if (code == 104) { smooth_by(-(vh - 60)); return; }
     else if (code == 102) W->scroll = 0;
     else if (code == 107) W->scroll = 1 << 30;
     else if (code == K_BACKSPACE) { back(); return; }
@@ -1358,8 +1602,9 @@ static int hit_item(int x, int y) {
 void web_click(struct win *w, int x, int y) {
     if (!W) return;
     if (y < TOOL_H) {
-        int outw = W->nout >= 3 && !W->home ? 78 : 0, rdw = W->can_read && !W->home ? 86 : 0;
-        int bw = W->width - 118 - 12 - (outw ? outw + 8 : 0) - (rdw ? rdw + 8 : 0);
+        int outw = W->nout >= 3 && !W->home ? 78 : 0, rdw = W->can_read && !W->home ? 86 : 0, smw = W->words >= 120 && !W->home ? 96 : 0;
+        int bw = W->width - 118 - 12 - (outw ? outw + 8 : 0) - (rdw ? rdw + 8 : 0) - (smw ? smw + 8 : 0);
+        int sx = 118 + bw + 8 + (rdw ? rdw + 8 : 0) + (outw ? outw + 8 : 0);
         if (x >= 10 && x < 42) back();
         else if (x >= 44 && x < 76) forward();
         else if (x >= 78 && x < 110) {
@@ -1370,6 +1615,7 @@ void web_click(struct win *w, int x, int y) {
             W->reader = !W->reader;
             if (W->raw_body) { char t[120]; ustrcpy(t, W->title, 120); layout_page(W->raw_body, W->raw_bl, W->raw_plain); if (!W->title[0]) ustrcpy(W->title, t, 120); }
         }
+        else if (smw && x >= sx) { if (W->nsum < 0) build_summary(); W->show_sum = !W->show_sum; }
         else if (outw && x >= 118 + bw + 8 + (rdw ? rdw + 8 : 0)) W->show_out = !W->show_out;
         else if (x >= 118 && !W->editing) start_edit();
         damage_win(w); return;
