@@ -240,7 +240,7 @@ int text_w(const struct font *f, const char *str) { int i = 0, n = 0; while (utf
 void text_c(Surf *s, const struct font *f, int cx, int y, const char *str, u32 c) { text(s, f, cx - text_w(f, str) / 2, y, str, c); }
 
 // ---------- Iconos (dibujados por código, sin imágenes) ----------
-// 0 Bega, 1 Terminal, 2 Monitor, 3 Brisa, 4 Acerca de
+// 0 Bega, 1 Terminal, 2 Monitor, 3 Mei, 4 Acerca de
 void icon(Surf *s, int kind, int x, int y, int n) {
     static const u32 c0[] = { 0x8B7CF6, 0x334155, 0x0EA5E9, 0xA78BFA, 0x64748B };
     static const u32 c1[] = { 0x22D3EE, 0x0F172A, 0x22C55E, 0xF472B6, 0x334155 };

@@ -173,7 +173,7 @@ static struct win wins[APP_COUNT];
 static int zorder[APP_COUNT], nz;
 static int focus = -1, drag = -1, drag_dx, drag_dy;
 static int launcher, lsel; static char lq[64]; static int lqlen;
-static char toast_t[64], toast_b[96]; static int toast_ttl;
+static char toast_t[64], toast_b[96]; static int toast_ttl, toast_icon;
 
 #define ISLA_H 60
 static int isla_x, isla_y, isla_w;
@@ -183,9 +183,11 @@ static void isla_layout(void) {
 }
 
 static void toast(const char *t, const char *b) {
-    ustrcpy(toast_t, t, 64); ustrcpy(toast_b, b, 96); toast_ttl = 6;
-    damage(screen_w - 360, 10, 360, 100);
+    ustrcpy(toast_t, t, 64); ustrcpy(toast_b, b, 96); toast_ttl = 6; toast_icon = 0;
+    damage(screen_w - 380, 0, 380, 110);
 }
+// Avisos de Mei: con su icono y más tiempo en pantalla
+void notify(const char *t, const char *b) { toast(t, b); toast_icon = 3; toast_ttl = 10; }
 
 void damage_win(struct win *w) { damage(w->x - 30, w->y - 30, w->w + 60, w->h + 60); }
 
@@ -302,7 +304,7 @@ static void draw_isla(Surf *s) {
 // ---------- Buscador (Ctrl+Espacio o botón de Bega) ----------
 static const char *cmd_names[] = { "Bloquear la sesión", "Reiniciar", "Apagar" };
 #define NCMDS 3
-static int lres[8], nres;                     // <APP_COUNT: app; 100+i: comando; 200: Brisa
+static int lres[8], nres;                     // <APP_COUNT: app; 100+i: comando; 200: Mei
 static int lower(int c) { return (c >= 'A' && c <= 'Z') ? c + 32 : c; }
 static int contains(const char *h, const char *n) {
     if (!*n) return 1;
@@ -327,7 +329,7 @@ static void draw_launcher(Surf *s) {
     rrect(s, x + 10, y + 10, w - 20, 44, 16, 0x000000, 70);
     icon(s, 3, x + 20, y + 18, 28);
     if (lqlen) text(s, &B16, x + 60, y + 24, lq, 0xFFFFFF);
-    else text(s, &F16, x + 60, y + 24, "Busca apps, comandos o pregunta a Brisa...", 0x94A3B8);
+    else text(s, &F16, x + 60, y + 24, "Busca apps, comandos o pregunta a Mei...", 0x94A3B8);
     fill(s, x + 60 + text_w(&B16, lq) + 2, y + 22, 2, 20, accent);
     for (int i = 0; i < nres; i++) {
         int ry = y + 64 + i * 48, id = lres[i];
@@ -335,7 +337,7 @@ static void draw_launcher(Surf *s) {
         char lab[120];
         if (id < APP_COUNT) { icon(s, id + 1, x + 20, ry + 8, 28); ustrcpy(lab, apps[id].name, 120); }
         else if (id < 200) { icon(s, 0, x + 20, ry + 8, 28); ustrcpy(lab, cmd_names[id - 100], 120); }
-        else { icon(s, 3, x + 20, ry + 8, 28); ustrcpy(lab, "Preguntar a Brisa: ", 120); ustrcat(lab, lq, 120); }
+        else { icon(s, 3, x + 20, ry + 8, 28); ustrcpy(lab, "Preguntar a Mei: ", 120); ustrcat(lab, lq, 120); }
         text(s, &B16, x + 60, ry + 14, lab, 0xFFFFFF);
         text(s, &F16, x + w - 110, ry + 14, id < APP_COUNT ? "App" : id < 200 ? "Sistema" : "Asistente", 0xA5B4FC);
     }
@@ -345,7 +347,7 @@ static void launcher_toggle(int on) {
     if (on) launcher_search();
     damage((screen_w - lw()) / 2 - 30, screen_h / 6 - 30, lw() + 60, 64 + 8 * 48 + 80);
 }
-extern void brisa_ask_from_launcher(const char *q);
+extern void mei_ask_from_launcher(const char *q);
 static void launcher_activate(void) {
     if (!nres) return;
     int id = lres[lsel];
@@ -354,19 +356,39 @@ static void launcher_activate(void) {
     if (id < APP_COUNT) win_open(id);
     else if (id == 100) { state = ST_LOGIN; damage_all(); }          // bloquear
     else if (id == 101 || id == 102) { if (h_power >= 0) sc(SYS_POWER, h_power, id == 101, 0); }
-    else { win_open(APP_BRISA); brisa_ask_from_launcher(q); }
+    else { win_open(APP_MEI); mei_ask_from_launcher(q); }
 }
 
 static void draw_toast(Surf *s) {
     int w = 340, x = screen_w - w - 16, y = 16;
     glass_panel(s, x, y, w, 72, 18, 34);
-    icon(s, 0, x + 14, y + 14, 44);
+    icon(s, toast_icon, x + 14, y + 14, 44);
     text(s, &B16, x + 70, y + 16, toast_t, 0xFFFFFF);
     text(s, &F16, x + 70, y + 40, toast_b, 0xC7D2FE);
 }
 
+// Widget del escritorio: la hora en grande, la fecha y lo próximo de Mei
+#define WG_X 28
+#define WG_Y 28
+#define WG_W 330
+#define WG_H 132
+static void draw_widget(Surf *s) {
+    glass_panel(s, WG_X, WG_Y, WG_W, WG_H, 22, 26);
+    char t[16], d[64], m[96];
+    clock_str(t, 0); date_str(d);
+    text(s, &B32, WG_X + 20, WG_Y + 16, t, 0xFFFFFF);
+    text(s, &F16, WG_X + 22, WG_Y + 56, d, 0xC7D2FE);
+    fill(s, WG_X + 20, WG_Y + 84, WG_W - 40, 1, 0x3B3F63);
+    icon(s, 3, WG_X + 20, WG_Y + 94, 24);
+    int k = mei_next(m, 96);
+    if (!k) ustrcpy(m, "Ctrl+M: habla con Mei", 96);
+    if (text_w(&F16, m) > WG_W - 74) { int n = 0; while (m[n]) n++; while (n > 3 && text_w(&F16, m) > WG_W - 74) { m[--n] = 0; } ustrcat(m, "...", 96); }
+    text(s, &F16, WG_X + 54, WG_Y + 98, m, k == 2 ? 0xFDE68A : 0xE0E7FF);
+}
+
 static void draw_desktop(Surf *s) {
     blit(s, 0, 0, &wall, 0, 0, screen_w, screen_h);
+    draw_widget(s);
     for (int i = 0; i < nz; i++) if (!wins[zorder[i]].minimized) draw_window(s, &wins[zorder[i]]);
     draw_isla(s);
     if (toast_ttl > 0) draw_toast(s);
@@ -379,8 +401,10 @@ static void desktop_enter(void) {
     char b[96] = "Bega ", n[16];
     ustrcat(b, info.version, 96); ustrcat(b, " lista en ", 96);
     ustrcat(b, itoa_u(n, info.boot_ns / 1000000), 96); ustrcat(b, " ms", 96);
-    char t[64] = "Hola, "; ustrcat(t, info.user, 64);
-    toast(t, b);
+    char t[96]; mei_answer("hola", t, 96);           // Mei saluda según la hora del día
+    for (int i = 0; t[i]; i++) if (t[i] == ',') { t[i] = 0; break; }
+    ustrcat(b, " - Ctrl+Espacio para empezar", 96);
+    notify(t, b);
     damage_all();
 }
 
@@ -488,6 +512,12 @@ static void on_key(int code, int val) {
         return;
     }
     if ((ctrl && code == 57) || code == 125) { launcher_toggle(!launcher); return; }   // Ctrl+Espacio / tecla Super
+    if (ctrl && !launcher) {                                       // atajos de teclado
+        if (code == 50) { win_open(APP_MEI); return; }                     // Ctrl+M: Mei
+        if (code == 20) { win_open(APP_TERMINAL); return; }                // Ctrl+T: Terminal
+        if (code == 17 && focus >= 0) { win_close(focus); return; }        // Ctrl+W: cerrar ventana
+        if (code == 15 && nz > 1) { int a = zorder[0]; if (wins[a].minimized) wins[a].minimized = 0; raise(a); damage_all(); return; }  // Ctrl+Tab
+    }
     if (launcher) {
         if (code == K_ESC) launcher_toggle(0);
         else if (code == K_ENTER) launcher_activate();
@@ -514,6 +544,8 @@ static void on_tick(void) {
     last_up = info.uptime_ns;
     if (state == ST_LOGIN) { damage(0, 0, screen_w, screen_h / 2 - 100); return; }
     damage(isla_x, isla_y, isla_w, ISLA_H);
+    mei_tick();
+    damage(WG_X - 20, WG_Y - 20, WG_W + 40, WG_H + 40);     // el widget: reloj y cuenta atrás
     if (toast_ttl > 0 && --toast_ttl == 0) damage(screen_w - 380, 0, 380, 110);
     for (int a = 0; a < APP_COUNT; a++) if (wins[a].open && !wins[a].minimized && apps[a].tick) apps[a].tick(&wins[a]);
 }

@@ -1,4 +1,4 @@
-// Bega OS — apps del escritorio: Terminal, Monitor, Brisa y Acerca de.
+// Bega OS — apps del escritorio: Terminal, Monitor, Mei y Acerca de.
 // Creado por Arnau.
 #include "ui.h"
 
@@ -9,8 +9,8 @@ const struct app apps[APP_COUNT] = {
                        640, 400, term_open, term_draw, term_key, 0 },
     [APP_MONITOR]  = { "Monitor", "Leer el estado del sistema\n(solo lectura: no puede cambiar nada)",
                        560, 380, mon_open, mon_draw, 0, mon_tick },
-    [APP_BRISA]    = { "Brisa", "Leer el estado del sistema\nAbrir y cerrar apps\nSin red: todo se queda en tu equipo",
-                       480, 480, brisa_open, brisa_draw, brisa_key, 0 },
+    [APP_MEI]    = { "Mei", "Leer el estado del sistema\nAbrir y cerrar apps\nSin red: todo se queda en tu equipo",
+                       480, 480, mei_open, mei_draw, mei_key, 0 },
     [APP_ABOUT]    = { "Acerca de Bega", "Leer la versión y el hardware",
                        420, 400, 0, about_draw, 0, 0 },
 };
@@ -48,16 +48,16 @@ static void run(struct win *w, struct term *t, const char *c) {
     if (!*c) return;
     if (starts(c, "ayuda")) {
         tputs(t, "Comandos: ayuda, info, cpu, memoria, hora, encendido, procesos,");
-        tputs(t, "          permisos, eco <texto>, abrir <app>, brisa <pregunta>,");
+        tputs(t, "          permisos, eco <texto>, abrir <app>, mei <pregunta>,");
         tputs(t, "          limpiar, quien, reiniciar, apagar");
     } else if (starts(c, "limpiar") || starts(c, "clear")) t->n = 0;
     else if (starts(c, "eco ")) tputs(t, c + 4);
     else if (starts(c, "quien")) { ustrcpy(b, "Eres ", 128); ustrcat(b, info.user, 128); ustrcat(b, ". Sesion abierta con el llavero de Bega.", 128); tputs(t, b); }
-    else if (starts(c, "brisa ")) { brisa_answer(c + 6, b, 128); tputs(t, b); }
+    else if (starts(c, "mei ")) { mei_answer(c + 6, b, 128); tputs(t, b); }
     else if (starts(c, "abrir ")) {
         const char *a = c + 6;
-        int id = starts(a, "mon") ? APP_MONITOR : starts(a, "bri") ? APP_BRISA : starts(a, "ace") ? APP_ABOUT : starts(a, "ter") ? APP_TERMINAL : -1;
-        if (id < 0) tputs(t, "No conozco esa app. Prueba: monitor, brisa, acerca, terminal");
+        int id = starts(a, "mon") ? APP_MONITOR : starts(a, "bri") ? APP_MEI : starts(a, "ace") ? APP_ABOUT : starts(a, "ter") ? APP_TERMINAL : -1;
+        if (id < 0) tputs(t, "No conozco esa app. Prueba: monitor, mei, acerca, terminal");
         else win_open(id);
     } else if (starts(c, "permisos")) {
         tputs(t, "La interfaz tiene estos permisos (handles):");
@@ -156,30 +156,36 @@ void mon_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     text(s, &F16, x + 18, yy, b, 0xC7D2FE);
 }
 
-// =================== Brisa (ventana de chat) ===================
+// =================== Mei (ventana de chat) ===================
 #define BM 24
-struct brisa { char msg[BM][200]; u8 who[BM]; int n; char in[120]; int inlen; };
-static void bpush(struct brisa *b, int who, const char *t) {
+struct mei { char msg[BM][200]; u8 who[BM]; int n; char in[120]; int inlen; };
+static void bpush(struct mei *b, int who, const char *t) {
     if (b->n == BM) { for (int i = 1; i < BM; i++) { ustrcpy(b->msg[i - 1], b->msg[i], 200); b->who[i - 1] = b->who[i]; } b->n--; }
     ustrcpy(b->msg[b->n], t, 200); b->who[b->n++] = (u8)who;
 }
-static struct win *brisa_win;
-void brisa_open(struct win *w) {
-    brisa_win = w;
+static struct win *mei_win;
+void mei_open(struct win *w) {
+    mei_win = w;
     if (w->state) return;
-    struct brisa *b = w->state = ui_alloc(sizeof(struct brisa));
+    struct mei *b = w->state = ui_alloc(sizeof(struct mei));
     char hi[200] = "Hola, "; ustrcat(hi, info.user, 200);
-    ustrcat(hi, ". Soy Brisa. Preguntame por la hora, la memoria, la CPU, o pideme que abra apps. Tambien hago cuentas.", 200);
+    ustrcat(hi, ". Soy Mei. Preguntame por la hora, la memoria, la CPU, o pideme que abra apps. Tambien hago cuentas.", 200);
     bpush(b, 0, hi);
 }
-void brisa_ask_from_launcher(const char *q) {
-    struct brisa *b = brisa_win ? brisa_win->state : 0;
+void mei_say(const char *t) {
+    struct mei *b = mei_win ? mei_win->state : 0;
+    if (!b) return;
+    bpush(b, 0, t);
+    damage_win(mei_win);
+}
+void mei_ask_from_launcher(const char *q) {
+    struct mei *b = mei_win ? mei_win->state : 0;
     if (!b) return;
     char out[200];
     bpush(b, 1, q);
-    brisa_answer(q, out, 200);
+    mei_answer(q, out, 200);
     bpush(b, 0, out);
-    damage_win(brisa_win);
+    damage_win(mei_win);
 }
 // Texto con salto de línea automático; devuelve líneas usadas
 static int wrap(Surf *s, int x, int y, int cols, const char *t, u32 c, int draw) {
@@ -203,8 +209,8 @@ static int wrap(Surf *s, int x, int y, int cols, const char *t, u32 c, int draw)
     }
     return lines;
 }
-void brisa_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
-    struct brisa *b = w->state;
+void mei_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
+    struct mei *b = w->state;
     fill(s, x, y, ww, hh, 0x121526);
     int cols = (ww - 120) / 8, by = y + hh - 64;
     for (int i = b->n - 1; i >= 0 && by > y; i--) {
@@ -220,15 +226,15 @@ void brisa_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     rrect(s, x + 12, y + hh - 52, ww - 24, 40, 20, 0x000000, 90);
     rrect_line(s, x + 12, y + hh - 52, ww - 24, 40, 20, 0xA78BFA, 90);
     if (b->inlen) text(s, &F16, x + 28, y + hh - 40, b->in, 0xFFFFFF);
-    else text(s, &F16, x + 28, y + hh - 40, "Pregunta algo a Brisa...", 0x7C83A8);
+    else text(s, &F16, x + 28, y + hh - 40, "Pregunta algo a Mei...", 0x7C83A8);
     fill(s, x + 29 + text_w(&F16, b->in), y + hh - 41, 2, 18, 0xA78BFA);
 }
-void brisa_key(struct win *w, int cp, int code) {
-    struct brisa *b = w->state;
+void mei_key(struct win *w, int cp, int code) {
+    struct mei *b = w->state;
     if (code == K_ENTER && b->inlen) {
         char out[200];
         bpush(b, 1, b->in);
-        brisa_answer(b->in, out, 200);
+        mei_answer(b->in, out, 200);
         bpush(b, 0, out);
         b->inlen = 0; b->in[0] = 0;
     } else if (code == K_BACKSPACE) utf8_backspace(b->in, &b->inlen);

@@ -72,7 +72,7 @@ void clock_str(char *out, int with_seconds);
 void date_str(char *out);
 
 // ---- Ventanas y apps (main.c / apps.c) ----
-enum { APP_TERMINAL, APP_MONITOR, APP_BRISA, APP_ABOUT, APP_COUNT };
+enum { APP_TERMINAL, APP_MONITOR, APP_MEI, APP_ABOUT, APP_COUNT };
 struct win;
 struct app {
     const char *name, *perms;              // nombre y permisos que usa (inspector)
@@ -95,8 +95,12 @@ void damage_win(struct win *w);
 extern int screen_w, screen_h;
 extern u32 accent;
 
-// ---- Brisa (asistente) ----
-void brisa_answer(const char *question, char *out, int max);
+// ---- Mei (asistente) ----
+void mei_answer(const char *question, char *out, int max);
+void mei_tick(void);                       // cada segundo: avisos vencidos
+int  mei_next(char *out, int max);         // 0 nada, 1 nota, 2 aviso pendiente
+void mei_say(const char *text);            // Mei escribe en su chat (si está abierto)
+void notify(const char *title, const char *body);
 
 // ---- Apps ----
 void term_open(struct win *w);
@@ -105,9 +109,9 @@ void term_key(struct win *w, int cp, int keycode);
 void mon_open(struct win *w);
 void mon_draw(struct win *w, Surf *s, int x, int y, int ww, int hh);
 void mon_tick(struct win *w);
-void brisa_open(struct win *w);
-void brisa_draw(struct win *w, Surf *s, int x, int y, int ww, int hh);
-void brisa_key(struct win *w, int cp, int keycode);
+void mei_open(struct win *w);
+void mei_draw(struct win *w, Surf *s, int x, int y, int ww, int hh);
+void mei_key(struct win *w, int cp, int keycode);
 void about_draw(struct win *w, Surf *s, int x, int y, int ww, int hh);
 void *ui_alloc(u64 size);
 
