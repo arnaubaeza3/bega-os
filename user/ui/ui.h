@@ -1,0 +1,123 @@
+// Bega OS — interfaz gráfica (bega-ui). Creado por Arnau.
+#ifndef BEGA_UI_H
+#define BEGA_UI_H
+#define BEGA_NO_START
+#include "bega.h"
+
+typedef unsigned char  u8;
+typedef unsigned short u16;
+typedef unsigned int   u32;
+typedef int            i32;
+
+// ---- Handles que recibe la interfaz al arrancar (ver kernel/kmain.c) ----
+#define H_DISPLAY 0
+#define H_INPUT   1
+#define H_MEM     2
+#define H_KEYRING 3
+#define H_LOG     4
+
+// ---- Superficies y dibujo (gfx.c) ----
+// Toda primitiva respeta el rectángulo de recorte (clip): así redibujar
+// solo la zona que cambió cuesta en proporción a esa zona.
+typedef struct { u32 *px; int w, h, stride; int cx0, cy0, cx1, cy1; } Surf;
+struct font { int w, h, bpr; const u8 *data; };
+extern const struct font F16, B16, B24, B32;
+
+void s_init(Surf *s, u32 *px, int w, int h, int stride);
+void s_clip(Surf *s, int x0, int y0, int x1, int y1);
+void s_noclip(Surf *s);
+void fill(Surf *s, int x, int y, int w, int h, u32 c);
+void blend(Surf *s, int x, int y, int w, int h, u32 c, int a);
+void rrect(Surf *s, int x, int y, int w, int h, int r, u32 c, int a);
+void rrect_line(Surf *s, int x, int y, int w, int h, int r, u32 c, int a);
+void shadow(Surf *s, int x, int y, int w, int h, int r, int size, int a);
+void vgrad(Surf *s, int x, int y, int w, int h, u32 c0, u32 c1);
+void hgrad_rr(Surf *s, int x, int y, int w, int h, int r, u32 c0, u32 c1);
+void blit(Surf *d, int dx, int dy, const Surf *src, int sx, int sy, int w, int h);
+void blit_rr(Surf *d, int dx, int dy, const Surf *src, int sx, int sy, int w, int h, int r);
+void blur(Surf *s, int radius, int passes, u32 *tmp);
+int  text(Surf *s, const struct font *f, int x, int y, const char *utf8, u32 c);
+int  text_w(const struct font *f, const char *utf8);
+void text_c(Surf *s, const struct font *f, int cx, int y, const char *utf8, u32 c);
+int  text_s(Surf *s, const struct font *f, int x, int y, const char *utf8, u32 c, int k);
+u32  mix(u32 a, u32 b, int t);
+void icon(Surf *s, int kind, int x, int y, int size);
+void cursor_draw(Surf *s, int x, int y);
+#define CURSOR_W 12
+#define CURSOR_H 19
+
+// ---- Utilidades ----
+int  ustrlen(const char *s);
+void ustrcpy(char *d, const char *s, int max);
+void ustrcat(char *d, const char *s, int max);
+char *itoa_u(char *buf, u64 v);
+int  utf8_next(const char *s, int *i);       // siguiente código Latin-1
+void utf8_put(char *buf, int *len, int max, int cp);
+void utf8_backspace(char *buf, int *len);
+void logmsg(const char *s);
+
+// ---- Información del sistema ----
+extern struct bega_info {
+    char version[16], arch[24], user[32];
+    u32  ncpu, nproc;
+    u64  uptime_ns, boot_ns, mem_total, mem_free, switches, irqs;
+    u64  idle_ns[16];
+    u32  fb_w, fb_h, fb_pitch, pad;
+    u64  epoch;
+    i32  tz_min;
+} info;
+extern i64 h_sysinfo, h_power;
+void info_refresh(void);
+void clock_str(char *out, int with_seconds);
+void date_str(char *out);
+
+// ---- Ventanas y apps (main.c / apps.c) ----
+enum { APP_TERMINAL, APP_MONITOR, APP_BRISA, APP_ABOUT, APP_COUNT };
+struct win;
+struct app {
+    const char *name, *perms;              // nombre y permisos que usa (inspector)
+    int w, h;
+    void (*open)(struct win *);
+    void (*draw)(struct win *, Surf *s, int x, int y, int w, int h);
+    void (*key)(struct win *, int cp, int keycode);
+    void (*tick)(struct win *);
+};
+struct win {
+    int app, x, y, w, h, open, minimized;
+    int show_perms;
+    void *state;
+};
+extern const struct app apps[APP_COUNT];
+void win_open(int app);
+void win_close(int app);
+void damage(int x, int y, int w, int h);
+void damage_win(struct win *w);
+extern int screen_w, screen_h;
+extern u32 accent;
+
+// ---- Brisa (asistente) ----
+void brisa_answer(const char *question, char *out, int max);
+
+// ---- Apps ----
+void term_open(struct win *w);
+void term_draw(struct win *w, Surf *s, int x, int y, int ww, int hh);
+void term_key(struct win *w, int cp, int keycode);
+void mon_open(struct win *w);
+void mon_draw(struct win *w, Surf *s, int x, int y, int ww, int hh);
+void mon_tick(struct win *w);
+void brisa_open(struct win *w);
+void brisa_draw(struct win *w, Surf *s, int x, int y, int ww, int hh);
+void brisa_key(struct win *w, int cp, int keycode);
+void about_draw(struct win *w, Surf *s, int x, int y, int ww, int hh);
+void *ui_alloc(u64 size);
+
+// Teclas (códigos estándar de Linux)
+#define K_ESC 1
+#define K_BACKSPACE 14
+#define K_TAB 15
+#define K_ENTER 28
+#define K_UP 103
+#define K_DOWN 108
+#define K_LEFT 105
+#define K_RIGHT 106
+#endif
