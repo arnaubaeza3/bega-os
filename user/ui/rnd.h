@@ -21,6 +21,7 @@ struct rnode {
     float sx, sy;                   // posición estática (para position:absolute)
     int link;                       // enlace al que pertenece (-1)
     int jsclick;                    // id de data-bega-click (-1)
+    float scy;                      // desplazamiento propio (cajas con overflow:auto/scroll)
     int val;                        // valor editable de un campo (índice en vals) o -1
     int img;                        // imagen de la página (-1)
     float mn, mx;                   // ancho intrínseco mínimo / máximo (caché, < 0 = sin calcular)
@@ -31,7 +32,7 @@ struct rnode {
 // Trozo de una línea: texto, fondo de un elemento en línea o viñeta
 enum { FR_TEXT, FR_RECT, FR_BULLET };
 struct frag { int owner, next; u8 kind; float x, y, w, h, base; int node, off, len, st, link; };
-enum { NF_PSEUDO = 1024, NF_RAW = 1, NF_ABS = 2, NF_FIXED = 4, NF_FLOATL = 8, NF_FLOATR = 16, NF_LAID = 32, NF_HIDDEN = 64, NF_BLOCKLVL = 128, NF_CLIP = 256, NF_REPLACED = 512 };
+enum { NF_PSEUDO = 1024, NF_RAW = 1, NF_ABS = 2, NF_FIXED = 4, NF_FLOATL = 8, NF_FLOATR = 16, NF_LAID = 32, NF_HIDDEN = 64, NF_BLOCKLVL = 128, NF_CLIP = 256, NF_REPLACED = 512, NF_HOVER = 2048 };
 struct rattr { int name, val; };
 
 // Etiquetas que el motor conoce por su nombre
@@ -85,7 +86,7 @@ struct cstyle {
     float indent, aspect;
     int content, contentl;              // ::before / ::after: texto (-1 = sin contenido)
 };
-enum { O_VISIBLE, O_HIDDEN };
+enum { O_VISIBLE, O_HIDDEN, O_SCROLL };
 
 // ---------- Lista de dibujo ----------
 enum { DI_RECT, DI_BORDER, DI_TEXT, DI_IMG, DI_FIELD, DI_SHADOW, DI_GRAD, DI_CLIP, DI_UNCLIP, DI_BULLET, DI_SVG, DI_CHECK };
@@ -153,3 +154,7 @@ void web_resolve(const char *href, char *out);
 const char *web_field_value(int node);
 const u32 *web_video(int node, int *w, int *h, int *state, int *pos, int *dur, const char **msg, int *kb);
 #endif
+
+extern int rc_has_hover;            // la página tiene reglas :hover
+int web_checked(int node);
+int web_select_opt(int node);        // <option> elegida (-1)

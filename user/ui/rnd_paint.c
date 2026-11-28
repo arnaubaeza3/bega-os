@@ -82,7 +82,7 @@ static void walk(int n, float ox, float oy, int layer, int clip, int fixed, int 
         }
         else if (t == T_INPUT) {
             const char *ty = rh_attr(n, "type");
-            if (ty && (ty[0] == 'c' || ty[0] == 'r')) { struct ditem *d = add(DI_CHECK, cx, cy, cw, ch, lay, clip, fixed); if (d) { d->node = n; d->c = ty[0] == 'r'; d->b = rh_attr(n, "checked") != 0; } }
+            if (ty && (ty[0] == 'c' || ty[0] == 'r')) { struct ditem *d = add(DI_CHECK, cx, cy, cw, ch, lay, clip, fixed); if (d) { d->node = n; d->c = ty[0] == 'r'; d->b = web_checked(n); } }
             else { struct ditem *d = add(DI_FIELD, cx, cy, cw, ch, lay, clip, fixed); if (d) { d->node = n; d->col = fade(s->color, o); d->c = (int)(s->fsize + 0.5f); d->face = (u8)rl_face(s); d->link = r->link; } }
         }
         else if (t == T_SELECT || t == T_TEXTAREA) { struct ditem *d = add(DI_FIELD, cx, cy, cw, ch, lay, clip, fixed); if (d) { d->node = n; d->col = fade(s->color, o); d->c = (int)(s->fsize + 0.5f); d->face = (u8)rl_face(s); } }
@@ -97,6 +97,7 @@ static void walk(int n, float ox, float oy, int layer, int clip, int fixed, int 
     // recorte para los hijos
     int cclip = clip;
     if (r->flags & NF_CLIP) cclip = clip_add(x + bl, y + bt, x + r->w - br, y + r->h - bb, clip, fixed);
+    float y0 = y; if (s->ovf == O_SCROLL) y -= r->scy;                // caja con su propio desplazamiento
     // trozos de línea de este bloque
     if (vis) for (int f = r->ffirst; f >= 0; f = R.fr[f].next) {
         struct frag *fr = &R.fr[f];
@@ -114,6 +115,7 @@ static void walk(int n, float ox, float oy, int layer, int clip, int fixed, int 
         if (d) { d->col = fade(fs->color, o); d->c = (int)(fs->fsize + 0.5f); d->b = fr->len; d->col2 = (u32)fr->off; d->face = (u8)rl_face(fs); d->deco = fs->deco; d->link = fr->link; d->node = fr->node; d->bw = fs->lspace; d->h = fr->h; d->r = fr->base; d->uw = uw; }
     }
     for (int c = r->first; c >= 0; c = R.n[c].next) walk(c, x, y, lay, cclip, fixed, o);
+    (void)y0;
 }
 static struct ditem *tmpd; static int tmpcap;
 void rp_build(void) {
@@ -648,8 +650,8 @@ static void draw_field(Surf *s, struct ditem *d, int x, int y, int focus, int ca
     int ty = y + ((int)d->h - (asc + desc)) / 2 + asc;
     if (t == T_SELECT) {
         const char *txt = ""; int len = 0;
-        for (int c = r->first; c >= 0; c = R.n[c].next) if (R.n[c].type == N_ELEM && R.n[c].tag == T_OPTION) {
-            int tx = R.n[c].first; if (tx >= 0 && R.n[tx].type == N_TEXT) { if (!len || rh_attr(c, "selected")) { txt = R.sp + R.n[tx].text; len = R.n[tx].tlen; while (len && is_sp(*txt)) { txt++; len--; } } } }
+        int oc = web_select_opt(n);
+        if (oc >= 0) { int tx = R.n[oc].first; if (tx >= 0 && R.n[tx].type == N_TEXT) { txt = R.sp + R.n[tx].text; len = R.n[tx].tlen; while (len && is_sp(*txt)) { txt++; len--; } while (len && is_sp(txt[len - 1])) len--; } }
         rp_text(s, face, px, (float)x + 2, ty, txt, len, d->col, 0);
         int ax = x + (int)d->w - 12, ay = y + (int)d->h / 2 - 2;
         for (int k = 0; k < 4; k++) fill(s, ax + k, ay + k, 8 - 2 * k, 1, d->col & 0xFFFFFF);

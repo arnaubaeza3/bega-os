@@ -29,6 +29,7 @@
 void *malloc(unsigned long n); void free(void *p);
 void rp_svg_reset(void);
 static void rm_render(const char *h, int n, int level);
+static int dd_node; static void dd_draw(Surf *s, int ox, int oy); static int dd_click(int px, int py); static void dd_open(int node, int x, int y); static int box_scroll(int d);
 static int RM;                                    // la página se dibuja con Bega Render (diseño original)
 static int rm_focus = -1, rm_hold, rm_parsed; static unsigned long rm_hold_t; static int rm_laid_w;
 static int sheets_pending(void);
@@ -896,6 +897,36 @@ const char *web_field_value(int node) {
     if (R.n[node].tag == T_TEXTAREA) return 0;
     return rh_attr(node, "value");
 }
+// Casillas, botones de opción y desplegables: lo que ha elegido el usuario
+static struct { int node, on; } chk[96]; static int nchk;
+static struct { int node, opt; } selv[48]; static int nselv;
+int web_checked(int node) {
+    for (int i = 0; i < nchk; i++) if (chk[i].node == node) return chk[i].on;
+    return rh_attr(node, "checked") != 0;
+}
+static void set_checked(int node, int on) {
+    for (int i = 0; i < nchk; i++) if (chk[i].node == node) { chk[i].on = on; return; }
+    if (nchk < 96) { chk[nchk].node = node; chk[nchk].on = on; nchk++; }
+}
+static int is_opt(int c) { return R.n[c].type == N_ELEM && R.n[c].tag == T_OPTION; }
+static int select_opts(int node, int *out, int max) {         // también dentro de <optgroup>
+    int k = 0;
+    for (int c = R.n[node].first; c >= 0 && k < max; c = R.n[c].next) {
+        if (is_opt(c)) out[k++] = c;
+        else if (R.n[c].type == N_ELEM) for (int g = R.n[c].first; g >= 0 && k < max; g = R.n[g].next) if (is_opt(g)) out[k++] = g;
+    }
+    return k;
+}
+int web_select_opt(int node) {
+    for (int i = 0; i < nselv; i++) if (selv[i].node == node) return selv[i].opt;
+    int o[64]; int k = select_opts(node, o, 64), sel = k ? o[0] : -1;
+    for (int i = 0; i < k; i++) if (rh_attr(o[i], "selected")) { sel = o[i]; break; }
+    return sel;
+}
+static void set_select(int node, int opt) {
+    for (int i = 0; i < nselv; i++) if (selv[i].node == node) { selv[i].opt = opt; return; }
+    if (nselv < 48) { selv[nselv].node = node; selv[nselv].opt = opt; nselv++; }
+}
 int web_new_link(const char *href) { return new_link(href); }
 void web_resolve(const char *href, char *out) { resolve_href(href, out); }
 static int field_editable(int n) {
@@ -926,7 +957,7 @@ static int pick_src(int n, char *out) {
     return 1;
 }
 static void rm_assign(void) {
-    nfvals = 0; rm_focus = -1;
+    nfvals = 0; rm_focus = -1; nchk = 0; nselv = 0;
     for (int i = 0; i < R.nn; i++) {
         struct rnode *r = &R.n[i];
         int own = -1;
@@ -1069,14 +1100,13 @@ static void rm_submit(int node, int submitter) {
         const char *val = 0; char tmp[256];
         if (r->tag == T_INPUT) {
             const char *t = rh_attr(i, "type"); if (!t) t = "text";
-            if (pfx(t, "checkbox") || pfx(t, "radio")) { if (!rh_attr(i, "checked")) continue; val = rh_attr(i, "value"); if (!val) val = "on"; }
+            if (pfx(t, "checkbox") || pfx(t, "radio")) { if (!web_checked(i)) continue; val = rh_attr(i, "value"); if (!val) val = "on"; }
             else if (pfx(t, "submit") || pfx(t, "image") || pfx(t, "button") || pfx(t, "reset")) { if (i != submitter) continue; val = rh_attr(i, "value"); if (!val) val = ""; }
             else if (pfx(t, "file")) continue;
             else val = web_field_value(i);
         } else if (r->tag == T_TEXTAREA) val = web_field_value(i);
         else if (r->tag == T_SELECT) {
-            int sel = -1;
-            for (int c = r->first; c >= 0; c = R.n[c].next) if (R.n[c].type == N_ELEM && R.n[c].tag == T_OPTION) { if (sel < 0 || rh_attr(c, "selected")) sel = c; }
+            int sel = web_select_opt(i);
             if (sel >= 0) { val = rh_attr(sel, "value"); if (!val) { int t = R.n[sel].first; tmp[0] = 0; if (t >= 0 && R.n[t].type == N_TEXT) { int l = R.n[t].tlen < 255 ? R.n[t].tlen : 255; mcpy(tmp, R.sp + R.n[t].text, l); tmp[l] = 0; } val = tmp; } }
         } else if (r->tag == T_BUTTON) { if (i != submitter) continue; val = rh_attr(i, "value"); if (!val) val = ""; }
         else continue;
@@ -2036,6 +2066,7 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
             if (RM) {
                 if (rm_laid_w && ww != rm_laid_w && !rm_hold) { int sc = W->scroll; rm_render(0, 0, 1); W->scroll = sc; clamp_scroll(); }   // ventana con otro ancho
                 if (!rm_hold) rp_draw(s, x, vy0, W->scroll, hh - TOOL_H, W->hover, rm_focus, (bega_time() / 500000000) & 1 ? 1 : 1);
+                dd_draw(s, x, y);
             } else {
             int off = y - W->scroll;
             int top = s->cy0 - off, bot = s->cy1 - off;
@@ -2188,7 +2219,9 @@ static void clamp_scroll(void) {
 }
 void web_scroll(struct win *w, int d) {
     if (!W || W->home) return;
-    (void)w; smooth_by(-d * 96);
+    (void)w; if (dd_node >= 0) { dd_node = -1; wdamage(); }
+    if (box_scroll(-d * 80)) return;
+    smooth_by(-d * 96);
 }
 static void smooth_by(int px) {
     if (!W->sanim) W->starget = W->scroll;           // desplazamiento suave: fijamos el destino
@@ -2301,7 +2334,22 @@ void web_click(struct win *w, int x, int y) {
         damage_win(w); return;
     }
     if (RM) {
+        if (dd_click(x, y)) return;
         int node = -1; int l = rp_hit(x, y - TOOL_H, W->scroll, &node);
+        if (node >= 0 && R.n[node].tag == T_SELECT && !rh_attr(node, "disabled")) { dd_open(node, x, y); damage_win(w); return; }
+        if (node >= 0 && R.n[node].tag == T_INPUT && !rh_attr(node, "disabled")) {
+            const char *ty = rh_attr(node, "type");
+            if (ty && (ty[0] == 'c' || ty[0] == 'r')) {                    // casilla / opción
+                if (ty[0] == 'c') set_checked(node, !web_checked(node));
+                else {                                                     // las demás del mismo grupo se apagan
+                    const char *nm = rh_attr(node, "name");
+                    if (nm) for (int k = 0; k < R.nn; k++) if (k != node && R.n[k].type == N_ELEM && R.n[k].tag == T_INPUT) { const char *t2 = rh_attr(k, "type"), *n2 = rh_attr(k, "name"); if (t2 && t2[0] == 'r' && n2 && !ustrcmp_(n2, nm) && web_checked(k)) set_checked(k, 0); }
+                    set_checked(node, 1);
+                }
+                if (rc_has_hover) rm_relayout(1); else rp_build();
+                damage_win(w); return;
+            }
+        }
         if (node >= 0 && (R.n[node].tag == T_VIDEO || R.n[node].tag == T_AUDIO)) { vid_click(node); damage_win(w); return; }
         rm_focus = field_editable(node) ? node : -1;
         if (node >= 0 && R.n[node].tag == T_INPUT && rh_attr(node, "type") && (rh_attr(node, "type")[0] == 's' || rh_attr(node, "type")[0] == 'i') && l < 0) rm_submit(node, node);
@@ -2332,8 +2380,105 @@ void web_click(struct win *w, int x, int y) {
     }
     damage_win(w);
 }
+
+// ---- Lo que hay bajo el ratón: cajas que se desplazan, :hover y desplegables ----
+#define S(x_) (&R.cs[R.n[x_].st])
+static int mouse_x = -1, mouse_y = -1, hover_node = -1; static u64 hover_t;
+static void node_abs(int n, float *ax, float *ay) {           // posición en la página
+    float x = 0, y = 0;
+    for (int p = n; p >= 0; p = R.n[p].parent) { x += R.n[p].x; y += R.n[p].y; int q = R.n[p].parent; if (q >= 0 && R.n[q].st >= 0 && S(q)->ovf == O_SCROLL) y -= R.n[q].scy; }
+    *ax = x; *ay = y;
+}
+static int node_at_r(int n, float ox, float oy, float px, float py) {
+    struct rnode *r = &R.n[n];
+    if (r->type != N_ELEM || r->st < 0) return -1;
+    const struct cstyle *s = S(n);
+    if (s->display == D_NONE || (r->flags & NF_FIXED)) return -1;
+    float x = ox + r->x, y = oy + r->y;
+    int inside = px >= x && px < x + r->w && py >= y && py < y + r->h;
+    if (s->ovf && !inside) return -1;
+    float cy = s->ovf == O_SCROLL ? y - r->scy : y;
+    int best = -1;
+    for (int c = r->first; c >= 0; c = R.n[c].next) { int h = node_at_r(c, x, cy, px, py); if (h >= 0) best = h; }
+    if (best >= 0) return best;
+    return inside && s->display != D_INLINE ? n : (inside ? n : -1);
+}
+static int node_at(int px, int py) { if (!RM || R.html < 0) return -1; return node_at_r(R.html, 0, 0, (float)px, (float)py); }
+static float content_bottom(int n) {
+    float m = 0;
+    for (int c = R.n[n].first; c >= 0; c = R.n[c].next) if (R.n[c].type == N_ELEM && R.n[c].st >= 0 && S(c)->display != D_NONE && !(R.n[c].flags & NF_ABS)) { float b = R.n[c].y + R.n[c].h; if (b > m) m = b; }
+    for (int f = R.n[n].ffirst; f >= 0; f = R.fr[f].next) { float b = R.fr[f].y + R.fr[f].h; if (b > m) m = b; }
+    return m;
+}
+static int box_scroll(int d) {                                 // rueda sobre una caja con overflow: auto
+    if (!RM || mouse_y < TOOL_H) return 0;
+    int n = node_at(mouse_x, mouse_y - TOOL_H + W->scroll);
+    for (; n >= 0 && n != R.body && n != R.html; n = R.n[n].parent) {
+        if (R.n[n].st < 0 || S(n)->ovf != O_SCROLL) continue;
+        const struct cstyle *s = S(n);
+        float pb = rc_lenv(&s->p[2], R.n[n].w);
+        float maxs = content_bottom(n) + pb - R.n[n].h; if (maxs < 1) continue;
+        float ns = R.n[n].scy + d; if (ns < 0) ns = 0; if (ns > maxs) ns = maxs;
+        if (ns == R.n[n].scy) continue;                        // ya está al final: que siga la de fuera
+        R.n[n].scy = ns; rp_build(); wdamage(); return 1;
+    }
+    return 0;
+}
+static void hover_update(void) {                               // :hover de verdad (vuelve a calcular estilos)
+    if (!RM || !rc_has_hover || rm_hold || W->home) return;
+    int n = mouse_y >= TOOL_H ? node_at(mouse_x, mouse_y - TOOL_H + W->scroll) : -1;
+    while (n >= 0 && (R.n[n].flags & NF_PSEUDO)) n = R.n[n].parent;
+    if (hover_node >= R.nn) hover_node = -1;
+    if (n == hover_node) return;
+    u64 now = bega_time() / 1000000; if (now - hover_t < 40) return;
+    hover_t = now;
+    for (int p = hover_node; p >= 0; p = R.n[p].parent) R.n[p].flags &= (u16)~NF_HOVER;
+    for (int p = n; p >= 0; p = R.n[p].parent) R.n[p].flags |= NF_HOVER;
+    hover_node = n;
+    // guardar los desplazamientos propios de las cajas (la maquetación los conserva en el nodo)
+    rm_relayout(1);
+}
+// Desplegable abierto de un <select>
+static int dd_node = -1; static int dd_x, dd_y, dd_n, dd_opts[64], dd_hl = -1;
+static void dd_open(int node, int x, int y) { dd_node = node; dd_x = x; dd_y = y; dd_n = select_opts(node, dd_opts, 64); dd_hl = -1; if (!dd_n) dd_node = -1; }
+static int dd_w(void) {
+    int w = 160;
+    for (int i = 0; i < dd_n; i++) { int t = R.n[dd_opts[i]].first; if (t >= 0 && R.n[t].type == N_TEXT) { char b[120]; int l = R.n[t].tlen < 119 ? R.n[t].tlen : 119; mcpy(b, R.sp + R.n[t].text, l); b[l] = 0; int tw = text_w(&F16, b) + 32; if (tw > w) w = tw; } }
+    return w > 460 ? 460 : w;
+}
+static void dd_geom(int *x, int *y, int *w, int *h) {
+    *w = dd_w(); *h = dd_n * 28 + 8; if (*h > 28 * 14 + 8) *h = 28 * 14 + 8;
+    *x = dd_x; *y = dd_y + 6;
+    if (*x + *w > W->width - 8) *x = W->width - 8 - *w; if (*x < 4) *x = 4;
+    if (*y + *h > W->vh - 8) *y = dd_y - *h - 24; if (*y < TOOL_H) *y = TOOL_H;
+}
+static void dd_draw(Surf *s, int ox, int oy) {
+    if (dd_node < 0) return;
+    int x, y, w, h; dd_geom(&x, &y, &w, &h); x += ox; y += oy;
+    shadow(s, x, y, w, h, 10, 18, 90);
+    rrect(s, x, y, w, h, 10, 0xFFFFFF, 255); rrect_line(s, x, y, w, h, 10, 0xC4C7C5, 255);
+    int cur = web_select_opt(dd_node);
+    for (int i = 0; i < dd_n && i < 14; i++) {
+        int iy = y + 4 + i * 28;
+        if (i == dd_hl) rrect(s, x + 4, iy, w - 8, 28, 6, 0xE8F0FE, 255);
+        int t = R.n[dd_opts[i]].first; char b[120]; b[0] = 0;
+        if (t >= 0 && R.n[t].type == N_TEXT) { int l = R.n[t].tlen < 119 ? R.n[t].tlen : 119; mcpy(b, R.sp + R.n[t].text, l); b[l] = 0; }
+        char *bb = b; while (*bb == ' ' || *bb == '\n' || *bb == '\t') bb++;
+        if (dd_opts[i] == cur) rrect(s, x + 10, iy + 11, 6, 6, 3, 0x0B57D0, 255);
+        text(s, &F16, x + 24, iy + 5, bb, dd_opts[i] == cur ? 0x0B57D0 : 0x202124);
+    }
+}
+static int dd_click(int px, int py) {                          // 1 si el clic era del desplegable
+    if (dd_node < 0) return 0;
+    int x, y, w, h; dd_geom(&x, &y, &w, &h);
+    if (px >= x && px < x + w && py >= y && py < y + h) { int i = (py - y - 4) / 28; if (i >= 0 && i < dd_n) { set_select(dd_node, dd_opts[i]); if (rc_has_hover) rm_relayout(1); else rp_build(); } }
+    dd_node = -1; wdamage(); return 1;
+}
 void web_hover(struct win *w, int x, int y) {
     if (!W) return;
+    mouse_x = x; mouse_y = y;
+    if (dd_node >= 0) { int dx, dy, dw, dh; dd_geom(&dx, &dy, &dw, &dh); int hl = x >= dx && x < dx + dw && y >= dy + 4 ? (y - dy - 4) / 28 : -1; if (hl >= dd_n) hl = -1; if (hl != dd_hl) { dd_hl = hl; wdamage(); } return; }
+    if (RM && !W->home) hover_update();
     int l;
     if (W->home) l = y >= TOOL_H ? home_hit(x, y) : -1;
     else if (RM) { int nd; l = y >= TOOL_H && !rm_hold ? rp_hit(x, y - TOOL_H, W->scroll, &nd) : -1; }

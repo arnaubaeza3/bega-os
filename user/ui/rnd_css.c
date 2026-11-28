@@ -24,7 +24,8 @@ static u32 hashs(const char *s, int n) { u32 h = 2166136261u; for (int i = 0; i 
 // ---------------- Almacén de reglas ----------------
 #define MAXCLS 6
 #define MAXATR 4
-enum { PS_FIRST = 1, PS_LAST = 2, PS_ONLY = 4, PS_NTH = 8, PS_ROOT = 16, PS_EMPTY = 32, PS_CHECKED = 64, PS_NEVER = 128,
+int rc_has_hover;
+enum { PS_HOVER = 16384, PS_FIRST = 1, PS_LAST = 2, PS_ONLY = 4, PS_NTH = 8, PS_ROOT = 16, PS_EMPTY = 32, PS_CHECKED = 64, PS_NEVER = 128,
        PS_NOT = 256, PS_LASTNTH = 512, PS_FIRSTTYPE = 1024, PS_LASTTYPE = 2048, PS_DISABLED = 4096, PS_LINK = 8192 };
 struct cattr { u32 name; int val, vl; u8 op; };              // op: 0 existe, '=', '^', '$', '*', '~', '|'
 struct compound {
@@ -223,7 +224,8 @@ static int parse_compound(const char *s, int n, int *spec, struct compound *c) {
                 for (int z = 0; z < tmp.ncls && c->ncls < MAXCLS; z++) c->cls[c->ncls++] = tmp.cls[z];
                 if (p[0] != 'w') *spec += sp2;
             }
-            else if (eqn(p, pl, "hover") || eqn(p, pl, "focus") || eqn(p, pl, "active") || eqn(p, pl, "visited") || eqn(p, pl, "focus-within") ||
+            else if (eqn(p, pl, "hover")) { c->ps |= PS_HOVER; rc_has_hover = 1; }
+            else if (eqn(p, pl, "focus") || eqn(p, pl, "active") || eqn(p, pl, "visited") || eqn(p, pl, "focus-within") ||
                      eqn(p, pl, "focus-visible") || eqn(p, pl, "target") || eqn(p, pl, "invalid") || eqn(p, pl, "indeterminate") || eqn(p, pl, "has") ||
                      eqn(p, pl, "placeholder-shown") || eqn(p, pl, "autofill") || eqn(p, pl, "fullscreen") || eqn(p, pl, "modal") || eqn(p, pl, "open") ||
                      eqn(p, pl, "popover-open")) c->ps |= PS_NEVER;
@@ -406,6 +408,7 @@ static int match_compound(const struct compound *c, int node) {
     for (int i = 0; i < c->nattr; i++) if (!attr_match(node, &c->at[i])) return 0;
     if (c->ps) {
         if (c->ps & PS_NEVER) return 0;
+        if ((c->ps & PS_HOVER) && !(R.n[node].flags & NF_HOVER)) return 0;
         if ((c->ps & PS_ROOT) && node != R.html) return 0;
         if ((c->ps & (PS_FIRST | PS_ONLY)) && elem_prev(node) >= 0) return 0;
         if ((c->ps & (PS_LAST | PS_ONLY)) && elem_next(node) >= 0) return 0;
@@ -417,7 +420,7 @@ static int match_compound(const struct compound *c, int node) {
             else { int d = idx - b; if (d % a != 0 || d / a < 0) return 0; }
         }
         if (c->ps & PS_EMPTY) { for (int k = R.n[node].first; k >= 0; k = R.n[k].next) if (R.n[k].type == N_ELEM || R.n[k].tlen) return 0; }
-        if (c->ps & PS_CHECKED && !rh_attr(node, "checked") && !rh_attr(node, "selected")) return 0;
+        if (c->ps & PS_CHECKED && !(R.n[node].tag == T_INPUT ? web_checked(node) : rh_attr(node, "selected") != 0)) return 0;
         if (c->ps & PS_DISABLED && !rh_attr(node, "disabled")) return 0;
         if (c->ps & PS_LINK && !(R.n[node].tag == T_A && rh_attr(node, "href"))) return 0;
         if (c->ps & PS_NOT && c->notc >= 0 && match_compound(&CP[c->notc], node)) return 0;
@@ -859,7 +862,8 @@ static void apply(struct cstyle *s, const struct cstyle *ps, int p, const char *
     case PR_BOXSIZING: s->boxsz = eqn(v, n, "border-box"); return;
     case PR_OVERFLOW: case PR_OVERFLOWX: case PR_OVERFLOWY:
         if (eqn(v, n, "visible")) { if (p == PR_OVERFLOW) s->ovf = O_VISIBLE; }
-        else if (p != PR_OVERFLOWY || 1) s->ovf = O_HIDDEN;
+        else if ((eqn(v, n, "auto") || eqn(v, n, "scroll") || eqn(v, n, "overlay")) && p != PR_OVERFLOWX) s->ovf = O_SCROLL;
+        else if (p != PR_OVERFLOWX || s->ovf != O_SCROLL) s->ovf = O_HIDDEN;
         return;
     case PR_VISIBILITY: s->vis = inherit ? ps->vis : (eqn(v, n, "hidden") || eqn(v, n, "collapse")); return;
     case PR_WHITESPACE: s->wsp = inherit ? ps->wsp : eqn(v, n, "nowrap") ? 1 : eqn(v, n, "pre") ? 2 : (eqn(v, n, "pre-wrap") || eqn(v, n, "break-spaces")) ? 3 : eqn(v, n, "pre-line") ? 4 : 0; return;
