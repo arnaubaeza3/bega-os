@@ -12,7 +12,7 @@ const struct app apps[APP_COUNT] = {
     [APP_MEI]    = { "Mei", "Leer el estado del sistema\nAbrir y cerrar apps\nSin red: todo se queda en tu equipo",
                        480, 480, mei_open, mei_draw, mei_key, 0 },
     [APP_ABOUT]    = { "Acerca de Bega", "Leer la versión y el hardware",
-                       420, 400, 0, about_draw, 0, 0 },
+                       420, 340, 0, about_draw, 0, 0 },
 };
 
 // =================== Terminal ===================
@@ -32,14 +32,14 @@ void term_open(struct win *w) {
 }
 void term_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     struct term *t = w->state;
-    fill(s, x, y, ww, hh, 0x0D1020);
-    int rows = (hh - 16) / 18, first = t->n + 1 > rows ? t->n + 1 - rows : 0, yy = y + 8;
-    for (int i = first; i < t->n; i++, yy += 18) text(s, &F16, x + 12, yy, t->lines[i], 0xD7DCF5);
-    char pr[64] = ""; ustrcat(pr, info.user, 64); ustrcat(pr, "@bega", 64);
-    int px = x + 12 + text(s, &B16, x + 12, yy, pr, 0x8B7CF6);
-    px += text(s, &B16, px, yy, " > ", 0x22D3EE);
-    px += text(s, &F16, px, yy, t->in, 0xFFFFFF);
-    fill(s, px + 1, yy + 1, 8, 15, 0x22D3EE);
+    fill(s, x, y, ww, hh, C_PANEL);
+    int rows = (hh - 20) / 18, first = t->n + 1 > rows ? t->n + 1 - rows : 0, yy = y + 10;
+    for (int i = first; i < t->n; i++, yy += 18) text(s, &MONO, x + 14, yy, t->lines[i], C_TXT2);
+    char pr[64] = ""; ustrcat(pr, info.user, 64); ustrcat(pr, " >", 64);
+    int px = x + 14 + text(s, &MONO, x + 14, yy, pr, C_TXT3);
+    px += 8;
+    px += text(s, &MONO, px, yy, t->in, C_TXT);
+    fill(s, px + 1, yy + 2, 7, 15, C_TXT2);
 }
 static int starts(const char *s, const char *p) { while (*p) if (*s++ != *p++) return 0; return 1; }
 static void run(struct win *w, struct term *t, const char *c) {
@@ -72,7 +72,7 @@ static void run(struct win *w, struct term *t, const char *c) {
         info_refresh();
         if (starts(c, "info")) {
             ustrcpy(b, "Bega OS ", 128); ustrcat(b, info.version, 128); ustrcat(b, " - ", 128); ustrcat(b, info.arch, 128);
-            ustrcat(b, " - ", 128); ustrcat(b, itoa_u(n, info.ncpu), 128); ustrcat(b, " nucleos - creado por Arnau", 128);
+            ustrcat(b, " · ", 128); ustrcat(b, itoa_u(n, info.ncpu), 128); ustrcat(b, " núcleos · creado por Arnau", 128);
             tputs(t, b);
         } else if (starts(c, "cpu")) {
             for (u32 i = 0; i < info.ncpu && i < 16; i++) {
@@ -91,7 +91,7 @@ static void run(struct win *w, struct term *t, const char *c) {
 void term_key(struct win *w, int cp, int code) {
     struct term *t = w->state;
     if (code == K_ENTER) {
-        char line[TC + 64] = ""; ustrcat(line, info.user, 64); ustrcat(line, "@bega > ", 64); ustrcat(line, t->in, TC + 64);
+        char line[TC + 64] = ""; ustrcat(line, info.user, 64); ustrcat(line, " > ", 64); ustrcat(line, t->in, TC + 64);
         tputs(t, line);
         run(w, t, t->in);
         t->inlen = 0; t->in[0] = 0;
@@ -116,44 +116,45 @@ void mon_tick(struct win *w) {
 void mon_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     struct mon *m = w->state;
     char b[96], n[24];
-    fill(s, x, y, ww, hh, 0x141827);
-    int yy = y + 14;
-    text(s, &B16, x + 18, yy, "Procesador", 0xFFFFFF);
+    fill(s, x, y, ww, hh, C_PANEL);
+    int yy = y + 16;
+    text(s, &B16, x + 18, yy, "Procesador", C_TXT);
     ustrcpy(b, itoa_u(n, info.ncpu), 96); ustrcat(b, " núcleos", 96);
-    text(s, &F16, x + ww - 18 - text_w(&F16, b), yy, b, 0x94A3B8);
-    yy += 28;
+    text(s, &F16, x + ww - 18 - text_w(&F16, b), yy, b, C_TXT3);
+    yy += 30;
     for (u32 i = 0; i < info.ncpu && i < 8; i++, yy += 24) {
         ustrcpy(b, "Núcleo ", 96); ustrcat(b, itoa_u(n, i), 96);
-        text(s, &F16, x + 18, yy, b, 0xC7D2FE);
+        text(s, &F16, x + 18, yy, b, C_TXT2);
         int bw = ww - 190;
-        rrect(s, x + 110, yy + 3, bw, 10, 5, 0xFFFFFF, 25);
+        rrect(s, x + 110, yy + 6, bw, 6, 3, C_PANEL2, 255);
         int f = bw * cpu_pct[i] / 100;
-        if (f > 0) hgrad_rr(s, x + 110, yy + 3, f < 10 ? 10 : f, 10, 5, 0x22D3EE, mix(0x22D3EE, 0xF472B6, cpu_pct[i] * 255 / 100));
+        if (f > 0) rrect(s, x + 110, yy + 6, f < 6 ? 6 : f, 6, 3, C_TXT2, 255);
         ustrcpy(b, itoa_u(n, (u64)cpu_pct[i]), 96); ustrcat(b, "%", 96);
-        text(s, &F16, x + ww - 18 - text_w(&F16, b), yy, b, 0xFFFFFF);
+        text(s, &F16, x + ww - 18 - text_w(&F16, b), yy, b, C_TXT);
     }
     yy += 8;
     int gh = 90, gw = ww - 36;                                 // historia (últimos 60 s)
-    rrect(s, x + 18, yy, gw, gh, 10, 0x000000, 70);
+    rrect(s, x + 18, yy, gw, gh, 10, 0x19191B, 255);
+    rrect_line(s, x + 18, yy, gw, gh, 10, 0xFFFFFF, 12);
     for (int i = 0; i < m->nh; i++) {
         int bx = x + 18 + 4 + i * (gw - 8) / HIST, bh = 2 + (gh - 30) * m->hist[i] / 100;
-        if (bh > 0) fill(s, bx, yy + gh - 4 - bh, (gw - 8) / HIST - 1, bh, mix(0x8B7CF6, 0x22D3EE, i * 255 / HIST));
+        if (bh > 0) fill(s, bx, yy + gh - 4 - bh, (gw - 8) / HIST - 1, bh, mix(C_HOVER, C_TXT2, i * 255 / HIST));
     }
-    text(s, &F16, x + 26, yy + 6, "Uso medio - últimos 60 s", 0x94A3B8);
+    text(s, &F16, x + 28, yy + 8, "Uso medio · últimos 60 s", C_TXT3);
     yy += gh + 16;
-    text(s, &B16, x + 18, yy, "Memoria", 0xFFFFFF);
+    text(s, &B16, x + 18, yy, "Memoria", C_TXT);
     u64 used = info.mem_total - info.mem_free;
     ustrcpy(b, itoa_u(n, used >> 20), 96); ustrcat(b, " / ", 96); ustrcat(b, itoa_u(n, info.mem_total >> 20), 96); ustrcat(b, " MiB", 96);
-    text(s, &F16, x + ww - 18 - text_w(&F16, b), yy, b, 0x94A3B8);
-    yy += 24;
-    rrect(s, x + 18, yy, ww - 36, 12, 6, 0xFFFFFF, 25);
-    if (info.mem_total) hgrad_rr(s, x + 18, yy, (int)((u64)(ww - 36) * used / info.mem_total) + 12, 12, 6, 0x8B7CF6, 0xF472B6);
+    text(s, &F16, x + ww - 18 - text_w(&F16, b), yy, b, C_TXT3);
+    yy += 26;
+    rrect(s, x + 18, yy, ww - 36, 6, 3, C_PANEL2, 255);
+    if (info.mem_total) rrect(s, x + 18, yy, (int)((u64)(ww - 36) * used / info.mem_total) + 6, 6, 3, C_TXT2, 255);
     yy += 28;
     u64 up = info.uptime_ns / 1000000000ull;
     ustrcpy(b, "Procesos: ", 96); ustrcat(b, itoa_u(n, info.nproc), 96);
     ustrcat(b, "     Encendido: ", 96); ustrcat(b, itoa_u(n, up / 3600), 96); ustrcat(b, "h ", 96);
     ustrcat(b, itoa_u(n, up / 60 % 60), 96); ustrcat(b, "m ", 96); ustrcat(b, itoa_u(n, up % 60), 96); ustrcat(b, "s", 96);
-    text(s, &F16, x + 18, yy, b, 0xC7D2FE);
+    text(s, &F16, x + 18, yy, b, C_TXT2);
 }
 
 // =================== Mei (ventana de chat) ===================
@@ -169,7 +170,7 @@ void mei_open(struct win *w) {
     if (w->state) return;
     struct mei *b = w->state = ui_alloc(sizeof(struct mei));
     char hi[200] = "Hola, "; ustrcat(hi, info.user, 200);
-    ustrcat(hi, ". Soy Mei. Preguntame por la hora, la memoria, la CPU, o pideme que abra apps. Tambien hago cuentas.", 200);
+    ustrcat(hi, ". Soy Mei. Pregúntame la hora o cuánta memoria queda, pídeme que abra apps, que te avise o que apunte algo.", 200);
     bpush(b, 0, hi);
 }
 void mei_say(const char *t) {
@@ -211,23 +212,23 @@ static int wrap(Surf *s, int x, int y, int cols, const char *t, u32 c, int draw)
 }
 void mei_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     struct mei *b = w->state;
-    fill(s, x, y, ww, hh, 0x121526);
-    int cols = (ww - 120) / 8, by = y + hh - 64;
+    fill(s, x, y, ww, hh, C_PANEL);
+    int cols = (ww - 120) / 7, by = y + hh - 64;
     for (int i = b->n - 1; i >= 0 && by > y; i--) {
         int lines = wrap(s, 0, 0, cols, b->msg[i], 0, 0);
         int bh = lines * 18 + 16, bw = 0;
-        if (lines == 1) bw = text_w(&F16, b->msg[i]) + 24; else bw = cols * 8 + 24;
+        if (lines == 1) bw = text_w(&F16, b->msg[i]) + 28; else bw = cols * 7 + 28;
         by -= bh + 10;
         int bx = b->who[i] ? x + ww - 16 - bw : x + 16;
-        if (b->who[i]) hgrad_rr(s, bx, by, bw, bh, 14, 0x7C6CF6, 0x6366F1);
-        else { rrect(s, bx, by, bw, bh, 14, 0xFFFFFF, 22); rrect_line(s, bx, by, bw, bh, 14, 0xFFFFFF, 30); }
-        wrap(s, bx + 12, by + 8, cols, b->msg[i], 0xFFFFFF, 1);
+        if (b->who[i]) rrect(s, bx, by, bw, bh, 12, C_TXT, 255);
+        else rrect(s, bx, by, bw, bh, 12, C_PANEL2, 255);
+        wrap(s, bx + 14, by + 8, cols, b->msg[i], b->who[i] ? C_BG : C_TXT, 1);
     }
-    rrect(s, x + 12, y + hh - 52, ww - 24, 40, 20, 0x000000, 90);
-    rrect_line(s, x + 12, y + hh - 52, ww - 24, 40, 20, 0xA78BFA, 90);
-    if (b->inlen) text(s, &F16, x + 28, y + hh - 40, b->in, 0xFFFFFF);
-    else text(s, &F16, x + 28, y + hh - 40, "Pregunta algo a Mei...", 0x7C83A8);
-    fill(s, x + 29 + text_w(&F16, b->in), y + hh - 41, 2, 18, 0xA78BFA);
+    rrect(s, x + 12, y + hh - 52, ww - 24, 40, 12, 0x19191B, 255);
+    rrect_line(s, x + 12, y + hh - 52, ww - 24, 40, 12, 0xFFFFFF, 20);
+    if (b->inlen) text(s, &F16, x + 28, y + hh - 41, b->in, C_TXT);
+    else text(s, &F16, x + 28, y + hh - 41, "Escribe a Mei", C_TXT3);
+    fill(s, x + 28 + text_w(&F16, b->in), y + hh - 41, 1, 18, C_TXT);
 }
 void mei_key(struct win *w, int cp, int code) {
     struct mei *b = w->state;
@@ -244,20 +245,23 @@ void mei_key(struct win *w, int cp, int code) {
 
 // =================== Acerca de ===================
 void about_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
-    (void)w; (void)hh;
+    (void)w;
     char b[96], n[24];
-    vgrad(s, x, y, ww, hh, 0x1A1F38, 0x111427);
-    icon(s, 0, x + ww / 2 - 40, y + 24, 80);
-    text_c(s, &B32, x + ww / 2, y + 116, "Bega OS", 0xFFFFFF);
+    fill(s, x, y, ww, hh, C_PANEL);
+    icon_ex(s, 0, x + ww / 2 - 36, y + 28, 72, 1);
+    text_c(s, &B32, x + ww / 2, y + 116, "Bega", C_TXT);
     ustrcpy(b, "Versión ", 96); ustrcat(b, info.version, 96);
-    text_c(s, &F16, x + ww / 2, y + 152, b, 0xA5B4FC);
-    text_c(s, &B16, x + ww / 2, y + 178, "Creado por Arnau", 0xF5F3FF);
-    int yy = y + 214;
-    ustrcpy(b, "Arquitectura: ", 96); ustrcat(b, info.arch, 96); text_c(s, &F16, x + ww / 2, yy, b, 0xC7D2FE); yy += 22;
-    ustrcpy(b, itoa_u(n, info.ncpu), 96); ustrcat(b, " núcleos  -  ", 96); ustrcat(b, itoa_u(n, info.mem_total >> 20), 96); ustrcat(b, " MiB", 96);
-    text_c(s, &F16, x + ww / 2, yy, b, 0xC7D2FE); yy += 22;
-    ustrcpy(b, "Arranque hasta la interfaz: ", 96); ustrcat(b, itoa_u(n, info.boot_ns / 1000000), 96); ustrcat(b, " ms", 96);
-    text_c(s, &F16, x + ww / 2, yy, b, 0xC7D2FE); yy += 30;
-    text_c(s, &F16, x + ww / 2, yy, "Micronúcleo con objetos y permisos", 0x94A3B8); yy += 20;
-    text_c(s, &F16, x + ww / 2, yy, "Multinúcleo, sin tick, escrito desde cero", 0x94A3B8);
+    text_c(s, &F16, x + ww / 2, y + 152, b, C_TXT2);
+    text_c(s, &F16, x + ww / 2, y + 174, "Creado por Arnau", C_TXT);
+    int yy = y + 214, lx = x + 40, rx = x + ww - 40;
+    const char *lab[3] = { "Procesador", "Memoria", "Arranque" };
+    for (int i = 0; i < 3; i++, yy += 30) {
+        fill(s, lx, yy - 8, rx - lx, 1, C_LINE);
+        text(s, &F16, lx, yy, lab[i], C_TXT3);
+        if (i == 0) { ustrcpy(b, info.arch, 96); ustrcat(b, " · ", 96); ustrcat(b, itoa_u(n, info.ncpu), 96); ustrcat(b, " núcleos", 96); }
+        else if (i == 1) { ustrcpy(b, itoa_u(n, info.mem_total >> 20), 96); ustrcat(b, " MiB", 96); }
+        else { ustrcpy(b, itoa_u(n, info.boot_ns / 1000000), 96); ustrcat(b, " ms hasta la interfaz", 96); }
+        text(s, &F16, rx - text_w(&F16, b), yy, b, C_TXT);
+    }
+    (void)hh;
 }

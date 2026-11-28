@@ -91,6 +91,7 @@ static void fmt_dur(char *out, int max, u64 s) {
     if (s >= 3600) { ustrcat(out, itoa_u(n, s / 3600), max); ustrcat(out, " h ", max); s %= 3600; }
     if (s >= 60) { ustrcat(out, itoa_u(n, s / 60), max); ustrcat(out, " min ", max); s %= 60; }
     if (s || !out[0]) { ustrcat(out, itoa_u(n, s), max); ustrcat(out, " s", max); }
+    int l = ustrlen(out); while (l && out[l - 1] == ' ') out[--l] = 0;
 }
 // El escritorio pregunta cada segundo: ¿ha vencido algún aviso?
 void mei_tick(void) {
@@ -140,19 +141,19 @@ static int timers_and_notes(const char *q, char *out, int max) {
     }
     if ((has(q, "cancela") || has(q, "quita") || has(q, "borra")) && (has(q, "aviso") || has(q, "temporizador") || has(q, "alarma"))) {
         int n = 0; for (int i = 0; i < NT; i++) if (timers[i].due) { timers[i].due = 0; n++; }
-        ustrcpy(out, n ? "Avisos cancelados." : "No habia ningun aviso en marcha.", max); return 1;
+        ustrcpy(out, n ? "Avisos cancelados." : "No había ningún aviso en marcha.", max); return 1;
     }
     if (has(q, "que avisos") || has(q, "mis avisos") || has(q, "cuanto falta")) {
         char b[96];
-        if (mei_next(b, 96) == 2) { ustrcpy(out, "El proximo: ", max); ustrcat(out, b, max); ustrcat(out, ".", max); }
-        else ustrcpy(out, "No tienes avisos en marcha. Prueba: 'avisame en 10 minutos de sacar la pizza'.", max);
+        if (mei_next(b, 96) == 2) { ustrcpy(out, "El próximo: ", max); ustrcat(out, b, max); ustrcat(out, ".", max); }
+        else ustrcpy(out, "No tienes avisos en marcha. Prueba: «avísame en 10 minutos de sacar la pizza».", max);
         return 1;
     }
     if ((has(q, "borra") || has(q, "olvida")) && (has(q, "notas") || has(q, "nota"))) {
         nnotes = 0; ustrcpy(out, "Notas borradas.", max); return 1;
     }
     if (has(q, "mis notas") || has(q, "que te pedi") || has(q, "que tengo apuntado") || has(q, "lee las notas") || has(q, "que recuerdas")) {
-        if (!nnotes) { ustrcpy(out, "No tengo ninguna nota. Dime 'apunta comprar pan'.", max); return 1; }
+        if (!nnotes) { ustrcpy(out, "No tengo ninguna nota. Dime «apunta comprar pan».", max); return 1; }
         ustrcpy(out, "Tus notas: ", max);
         for (int i = 0; i < nnotes; i++) { if (i) ustrcat(out, "; ", max); ustrcat(out, notes[i], max); }
         ustrcat(out, ".", max); return 1;
@@ -164,7 +165,7 @@ static int timers_and_notes(const char *q, char *out, int max) {
     if (n && *n) {
         if (nnotes == NN) { for (int i = 1; i < NN; i++) ustrcpy(notes[i - 1], notes[i], 96); nnotes--; }
         ustrcpy(notes[nnotes++], n, 96);
-        ustrcpy(out, "Apuntado: ", max); ustrcat(out, n, max); ustrcat(out, ". Preguntame 'mis notas' cuando quieras.", max);
+        ustrcpy(out, "Apuntado: ", max); ustrcat(out, n, max); ustrcat(out, ". Pregúntame «mis notas» cuando quieras.", max);
         return 1;
     }
     return 0;
@@ -244,27 +245,27 @@ static void answer(const char *question, char *out, int max) {
     if (pending_power >= 0) {
         int p = pending_power; pending_power = -1;
         if (has(q, "si") || has(q, "vale") || has(q, "claro")) {
-            ustrcpy(out, p ? "Reiniciando..." : "Apagando. Hasta pronto!", max);
+            ustrcpy(out, p ? "Reiniciando..." : "Apagando. ¡Hasta pronto!", max);
             if (h_power >= 0) sc(SYS_POWER, h_power, p, 0);
             return;
         }
         ustrcpy(out, "Vale, no hago nada.", max); return;
     }
     if (has(q, "repite") || has(q, "otra vez") || has(q, "que has dicho")) {
-        ustrcpy(out, last_answer[0] ? last_answer : "Aun no te he dicho nada.", max); return;
+        ustrcpy(out, last_answer[0] ? last_answer : "Aún no te he dicho nada.", max); return;
     }
     if (timers_and_notes(q, out, max)) return;
     if (calc(q, out, max)) return;
     if (has(q, "hola") || has(q, "buenas") || has(q, "hey") || has(q, "buenos")) {
         char t[16]; clock_str(t, 0);
         int h = (t[0] - '0') * 10 + (t[1] - '0');
-        ustrcpy(out, t[0] == '-' ? "Hola, " : h < 13 ? "Buenos dias, " : h < 20 ? "Buenas tardes, " : "Buenas noches, ", max);
-        ustrcat(out, info.user, max); ustrcat(out, ". En que te ayudo?", max); return;
+        ustrcpy(out, t[0] == '-' ? "Hola, " : h < 13 ? "Buenos días, " : h < 20 ? "Buenas tardes, " : "Buenas noches, ", max);
+        ustrcat(out, info.user, max); ustrcat(out, ". ¿En qué te ayudo?", max); return;
     }
-    if (has(q, "gracias")) { ustrcpy(out, "De nada! Aqui estoy para lo que necesites.", max); return; }
+    if (has(q, "gracias")) { ustrcpy(out, "De nada. Aquí estoy para lo que necesites.", max); return; }
     if (has(q, "apaga") || has(q, "apagar") || has(q, "reinicia") || has(q, "reiniciar")) {
         pending_power = (has(q, "reinicia") || has(q, "reiniciar")) ? 1 : 0;
-        ustrcpy(out, pending_power ? "Seguro que quieres reiniciar? Responde 'si'." : "Seguro que quieres apagar? Responde 'si'.", max);
+        ustrcpy(out, pending_power ? "¿Seguro que quieres reiniciar? Responde «sí»." : "¿Seguro que quieres apagar? Responde «sí».", max);
         return;
     }
     if (has(q, "abre") || has(q, "abrir") || has(q, "lanza") || has(q, "ejecuta") || has(q, "muestra") || has(q, "ensena")) {
@@ -279,51 +280,51 @@ static void answer(const char *question, char *out, int max) {
     if (has(q, "fecha") || has(q, "dia") || has(q, "hoy")) { char d[64]; date_str(d); ustrcpy(out, "Hoy es ", max); ustrcat(out, d, max); ustrcat(out, ".", max); return; }
     if (has(q, "memoria") || has(q, "ram")) {
         u64 used = (info.mem_total - info.mem_free) >> 20, tot = info.mem_total >> 20;
-        ustrcpy(out, "Estas usando ", max); ustrcat(out, itoa_u(n, used), max); ustrcat(out, " MiB de ", max);
+        ustrcpy(out, "Estás usando ", max); ustrcat(out, itoa_u(n, used), max); ustrcat(out, " MiB de ", max);
         ustrcat(out, itoa_u(n, tot), max); ustrcat(out, " MiB (", max); ustrcat(out, itoa_u(n, tot ? used * 100 / tot : 0), max);
         ustrcat(out, "%).", max); return;
     }
     if (has(q, "cpu") || has(q, "procesador") || has(q, "nucleos") || has(q, "nucleo") || has(q, "cores")) {
         int avg = 0; for (u32 i = 0; i < info.ncpu && i < 16; i++) avg += cpu_pct[i];
         avg /= info.ncpu ? (int)info.ncpu : 1;
-        ustrcpy(out, "Tienes ", max); ustrcat(out, itoa_u(n, info.ncpu), max); ustrcat(out, " nucleos (", max);
+        ustrcpy(out, "Tienes ", max); ustrcat(out, itoa_u(n, info.ncpu), max); ustrcat(out, " núcleos (", max);
         ustrcat(out, info.arch, max); ustrcat(out, ") y ahora mismo van al ", max); ustrcat(out, itoa_u(n, (u64)avg), max);
         ustrcat(out, "% de media.", max); return;
     }
     if (has(q, "encendido") || has(q, "uptime") || has(q, "cuanto tiempo") || has(q, "arranque")) {
         u64 s = info.uptime_ns / 1000000000ull;
         ustrcpy(out, "El sistema lleva encendido ", max); ustrcat(out, itoa_u(n, s / 60), max); ustrcat(out, " min y ", max);
-        ustrcat(out, itoa_u(n, s % 60), max); ustrcat(out, " s. Llego a la pantalla de inicio en ", max);
+        ustrcat(out, itoa_u(n, s % 60), max); ustrcat(out, " s. Llegó a la pantalla de inicio en ", max);
         ustrcat(out, itoa_u(n, info.boot_ns / 1000000), max); ustrcat(out, " ms.", max); return;
     }
     if (has(q, "procesos") || has(q, "programas")) {
         ustrcpy(out, "Hay ", max); ustrcat(out, itoa_u(n, info.nproc), max); ustrcat(out, " procesos en marcha.", max); return;
     }
     if (has(q, "quien te") || has(q, "creador") || has(q, "creo") || has(q, "hizo") || has(q, "autor")) {
-        ustrcpy(out, "Bega, y yo con el, lo creo Arnau: escrito desde cero, del arranque al escritorio.", max); return;
+        ustrcpy(out, "Bega, y yo con él, lo creó Arnau: escrito desde cero, del arranque al escritorio.", max); return;
     }
     if (has(q, "quien eres") || has(q, "que eres") || has(q, "como te llamas") || has(q, "tu nombre")) {
-        ustrcpy(out, "Soy Mei, el asistente de Bega. Funciono en tu equipo, sin internet: lo que me preguntas no sale de aqui.", max); return;
+        ustrcpy(out, "Soy Mei, el asistente de Bega. Funciono en tu equipo, sin internet: lo que me preguntas no sale de aquí.", max); return;
     }
     if (has(q, "permisos") || has(q, "seguridad") || has(q, "seguro") || has(q, "capabilities")) {
-        ustrcpy(out, "En Bega cada programa solo puede usar los objetos de los que tiene un permiso (handle). Pulsa 'llaves' en una ventana para verlos.", max); return;
+        ustrcpy(out, "En Bega cada programa solo puede usar los objetos de los que tiene un permiso (handle). Pulsa «permisos» en una ventana para verlos.", max); return;
     }
     if (has(q, "bega") || has(q, "sistema operativo")) {
-        ustrcpy(out, "Bega es un sistema operativo propio: micronucleo con objetos y permisos, multinucleo, sin tick, para PC y ARM.", max); return;
+        ustrcpy(out, "Bega es un sistema operativo propio: micronúcleo con objetos y permisos, multinúcleo y sin tick, para PC y ARM.", max); return;
     }
     if (has(q, "chiste")) {
         static int k;
         static const char *j[] = {
             "Hay 10 tipos de personas: las que entienden binario y las que no.",
-            "Por que los programadores confunden Halloween y Navidad? Porque OCT 31 = DEC 25.",
-            "Un kernel entra en un bar... y el bar entra en panico.",
+            "¿Por qué los programadores confunden Halloween y Navidad? Porque OCT 31 = DEC 25.",
+            "Un kernel entra en un bar... y el bar entra en pánico.",
         };
         ustrcpy(out, j[k++ % 3], max); return;
     }
     if (has(q, "ayuda") || has(q, "que puedes") || has(q, "que sabes")) {
-        ustrcpy(out, "Puedo: decirte la hora, la fecha, la memoria y la CPU; abrir o cerrar apps; hacer cuentas (12 por 7); avisarte ('avisame en 5 minutos de...'); apuntar notas ('apunta...'); apagar o reiniciar.", max); return;
+        ustrcpy(out, "Puedo decirte la hora, la fecha, la memoria y la CPU; abrir o cerrar apps; hacer cuentas (12 por 7); avisarte («avísame en 5 minutos de...»); apuntar notas («apunta...»); y apagar o reiniciar.", max); return;
     }
-    ustrcpy(out, "Aun no se responder a eso. Prueba: 'cuanta memoria queda?', 'avisame en 5 minutos', 'apunta comprar pan' o 'que sabes hacer?'.", max);
+    ustrcpy(out, "Aún no sé responder a eso. Prueba: «¿cuánta memoria queda?», «avísame en 5 minutos», «apunta comprar pan» o «¿qué sabes hacer?».", max);
 }
 
 void mei_answer(const char *question, char *out, int max) {

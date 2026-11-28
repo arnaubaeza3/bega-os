@@ -20,8 +20,22 @@ typedef int            i32;
 // Toda primitiva respeta el rectángulo de recorte (clip): así redibujar
 // solo la zona que cambió cuesta en proporción a esa zona.
 typedef struct { u32 *px; int w, h, stride; int cx0, cy0, cx1, cy1; } Surf;
-struct font { int w, h, bpr; const u8 *data; };
-extern const struct font F16, B16, B24, B32;
+// Letras con antialiasing (Inter): cada glifo es un mapa de opacidad
+struct glyph { short adv, bx, by, w, h; unsigned int off; };
+struct font { int h; const struct glyph *g; const u8 *a; };
+extern const struct font F16, B16, B24, B32, L40, L64, MONO;
+
+// ---- Estilo "Grafito": gris carbón, un solo tono claro, sin colores chillones ----
+#define C_BG     0x161618      // fondo
+#define C_PANEL  0x202023      // paneles y ventanas
+#define C_PANEL2 0x29292D      // superficies elevadas, iconos
+#define C_HOVER  0x323237      // selección
+#define C_LINE   0x2F2F34      // filos de 1 px
+#define C_TXT    0xF4F4F5      // texto principal
+#define C_TXT2   0xA1A1AA      // texto secundario
+#define C_TXT3   0x71717A      // pistas
+#define C_ERR    0xF28B82      // errores (apagado)
+void icon_ex(Surf *s, int kind, int x, int y, int n, int active);
 
 void s_init(Surf *s, u32 *px, int w, int h, int stride);
 void s_clip(Surf *s, int x0, int y0, int x1, int y1);

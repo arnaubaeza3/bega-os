@@ -12,7 +12,7 @@
 struct bega_info info;
 i64 h_sysinfo = -1, h_power = -1;
 int screen_w, screen_h;
-u32 accent = 0x8B7CF6;
+u32 accent = C_TXT;
 
 static Surf fb, back, wall, glass, login_bg;
 static enum { ST_LOGIN, ST_DESKTOP } state = ST_LOGIN;
@@ -63,42 +63,26 @@ void damage(int x, int y, int w, int h) {
 }
 static void damage_all(void) { damage(0, 0, screen_w, screen_h); }
 
-// ---------- Fondo: degradado nocturno con auroras (generado por código) ----------
-static void aurora(Surf *s, int cx, int cy, int r, u32 c, int amax) {
-    int r2 = r * r;
-    for (int y = cy - r; y < cy + r; y++) {
-        if (y < 0 || y >= s->h) continue;
-        for (int x = cx - r; x < cx + r; x++) {
-            if (x < 0 || x >= s->w) continue;
-            int dx = x - cx, dy = (y - cy) * 3 / 2, d2 = dx * dx + dy * dy;
-            if (d2 >= r2) continue;
-            int t = 255 - d2 * 255 / r2;           // caída suave (cuadrática)
-            int a = amax * t / 255 * t / 255;
-            u32 *p = s->px + (long)y * s->stride + x;
-            *p = mix(*p, c, a);
+// ---------- Fondo Grafito: carbón casi liso, con una luz muy suave arriba ----------
+static void make_wallpaper(void) {
+    int W = screen_w, H = screen_h, cx = W / 2, cy = -H / 3, R = W;
+    for (int y = 0; y < H; y++) {
+        u32 *row = wall.px + (long)y * wall.stride;
+        for (int x = 0; x < W; x++) {
+            long dx = x - cx, dy = (y - cy) * 2, d = (dx * dx + dy * dy) / (R > 0 ? R : 1);
+            int t = d >= R ? 0 : (int)(28 - 28 * d / R);          // 0..28: apenas perceptible
+            row[x] = mix(C_BG, 0x2A2A2F, t * 255 / 28 / 3);
         }
     }
-}
-static void make_wallpaper(void) {
-    int W = screen_w, H = screen_h;
-    vgrad(&wall, 0, 0, W, H, 0x090C1F, 0x10223F);
-    aurora(&wall, W * 22 / 100, H * 30 / 100, W * 45 / 100, 0x6D28D9, 150);
-    aurora(&wall, W * 78 / 100, H * 22 / 100, W * 40 / 100, 0x0891B2, 120);
-    aurora(&wall, W * 62 / 100, H * 88 / 100, W * 36 / 100, 0xBE185D, 80);
-    aurora(&wall, W * 40 / 100, H * 60 / 100, W * 25 / 100, 0x4F46E5, 70);
-    u32 *tmp = ui_alloc((u64)(W > H ? W : H) * 4);
-    blit(&glass, 0, 0, &wall, 0, 0, W, H);          // cristal = fondo muy desenfocado
-    blur(&glass, W / 60 + 6, 3, tmp);
-    blit(&login_bg, 0, 0, &glass, 0, 0, W, H);      // login: cristal oscurecido
-    blend(&login_bg, 0, 0, W, H, 0x05060F, 90);
+    blit(&login_bg, 0, 0, &wall, 0, 0, W, H);
 }
 
-// Panel de cristal: el fondo desenfocado de esa zona + un velo + filo
+// Panel: superficie lisa con filo de 1 px y una sombra suave (sin cristal)
 static void glass_panel(Surf *s, int x, int y, int w, int h, int r, int veil) {
-    shadow(s, x, y, w, h, r, 14, 90);
-    blit_rr(s, x, y, &glass, x, y, w, h, r);
-    rrect(s, x, y, w, h, r, 0xFFFFFF, veil);
-    rrect_line(s, x, y, w, h, r, 0xFFFFFF, 50);
+    (void)veil;
+    shadow(s, x, y, w, h, r, 18, 70);
+    rrect(s, x, y, w, h, r, C_PANEL, 255);
+    rrect_line(s, x, y, w, h, r, 0xFFFFFF, 16);
 }
 
 // ================= LOGIN =================
@@ -112,32 +96,31 @@ static void draw_login(Surf *s) {
     blit(s, 0, 0, &login_bg, 0, 0, screen_w, screen_h);
     char t[16], d[64];
     clock_str(t, 0); date_str(d);
-    int k = screen_h >= 700 ? 3 : 2;
-    text_s(s, &B32, (screen_w - text_w(&B32, t) * k) / 2, screen_h / 2 - 260 + (k == 2 ? 60 : 0), t, 0xF5F3FF, k);
-    text_c(s, &B24, screen_w / 2, screen_h / 2 - 150 + (k == 2 ? 30 : 0), d, 0xC7D2FE);
+    int top = screen_h / 2 - 230;
+    text_c(s, &L64, screen_w / 2, top, t, C_TXT);
+    text_c(s, &F16, screen_w / 2, top + 88, d, C_TXT2);
     int x, y, w, h;
     login_layout(&x, &y, &w, &h);
-    y += 40;
-    rrect(s, x, y, w, h - 40, 22, 0xFFFFFF, 26);
-    rrect_line(s, x, y, w, h - 40, 22, 0xFFFFFF, 60);
-    int ax = x + w / 2 - 36, ay = y - 36;                   // avatar
-    hgrad_rr(s, ax, ay, 72, 72, 36, accent, 0x22D3EE);
-    rrect_line(s, ax, ay, 72, 72, 36, 0xFFFFFF, 120);
+    int cx = x + w / 2, ay = y + 20;
+    rrect(s, cx - 34, ay, 68, 68, 34, C_PANEL2, 255);                    // avatar
+    rrect_line(s, cx - 34, ay, 68, 68, 34, 0xFFFFFF, 22);
     char ini[2] = { info.user[0] ? info.user[0] : 'A', 0 };
-    text_c(s, &B32, ax + 36, ay + 20, ini, 0xFFFFFF);
-    text_c(s, &B24, x + w / 2, y + 50, info.user[0] ? info.user : "Arnau", 0xFFFFFF);
-    rrect(s, x + 40, y + 96, w - 80, 42, 21, 0x000000, 90);
-    rrect_line(s, x + 40, y + 96, w - 80, 42, 21, 0xFFFFFF, 50);
+    text_c(s, &B32, cx, ay + 17, ini, C_TXT);
+    text_c(s, &B16, cx, ay + 82, info.user[0] ? info.user : "Arnau", C_TXT);
+    int fx = cx - 130, fy = ay + 116, fw = 260, fh = 40;
+    rrect(s, fx, fy, fw, fh, 12, C_PANEL, 255);                          // campo de contraseña
+    rrect_line(s, fx, fy, fw, fh, 12, 0xFFFFFF, pwlen ? 40 : 20);
     if (pwlen) {
-        for (int i = 0; i < pwlen && i < 22; i++) rrect(s, x + 60 + i * 12, y + 113, 8, 8, 4, 0xFFFFFF, 230);
-    } else text(s, &F16, x + 60, y + 109, "Contraseña", 0x94A3B8);
-    rrect(s, x + w - 82, y + 102, 30, 30, 15, accent, 255);           // botón "entrar"
-    text_c(s, &B16, x + w - 67, y + 109, ">", 0xFFFFFF);
-    if (login_msg[0]) text_c(s, &F16, x + w / 2, y + 158, login_msg, login_msg_color);
-    else text_c(s, &F16, x + w / 2, y + 158, "Escribe tu contraseña y pulsa Intro", 0x94A3B8);
-    char foot[80] = "Bega OS ";
+        for (int i = 0; i < pwlen && i < 18; i++) rrect(s, fx + 16 + i * 11, fy + 17, 6, 6, 3, C_TXT, 255);
+    } else text(s, &F16, fx + 16, fy + 11, "Contraseña", C_TXT3);
+    rrect(s, fx + fw - 34, fy + 6, 28, 28, 14, pwlen ? C_TXT : C_PANEL2, 255);   // entrar
+    u32 ac = pwlen ? C_BG : C_TXT3;
+    for (int i = 0; i < 5; i++) { fill(s, fx + fw - 22 + i, fy + 15 + i, 2, 1, ac); fill(s, fx + fw - 22 + i, fy + 24 - i, 2, 1, ac); }
+    fill(s, fx + fw - 26, fy + 19, 9, 2, ac);
+    text_c(s, &F16, cx, fy + 56, login_msg[0] ? login_msg : "Pulsa Intro para entrar", login_msg[0] ? login_msg_color : C_TXT3);
+    char foot[80] = "Bega ";
     ustrcat(foot, info.version, 80); ustrcat(foot, "  ·  ", 80); ustrcat(foot, info.arch, 80);
-    text_c(s, &F16, screen_w / 2, screen_h - 40, foot, 0x7C83A8);
+    text_c(s, &F16, screen_w / 2, screen_h - 40, foot, C_TXT3);
 }
 
 static void desktop_enter(void);
@@ -148,7 +131,7 @@ static void try_login(void) {
     if (!info.user[0]) { const char *u = "Arnau"; for (int i = 0; u[i]; i++) req[n++] = u[i]; }
     req[n++] = 0;
     for (int i = 0; i < pwlen; i++) req[n++] = pw[i];
-    ustrcpy(login_msg, "Comprobando...", 64); login_msg_color = 0xC7D2FE;
+    ustrcpy(login_msg, "Comprobando...", 64); login_msg_color = C_TXT2;
     damage_all();
     extern void present(void); present();
     i64 r = bega_call(H_KEYRING, req, (u64)n);
@@ -163,7 +146,7 @@ static void try_login(void) {
         desktop_enter();
         return;
     }
-    ustrcpy(login_msg, "Contraseña incorrecta", 64); login_msg_color = 0xFCA5A5;
+    ustrcpy(login_msg, "Contraseña incorrecta", 64); login_msg_color = C_ERR;
     static const int off[] = { -14, 12, -10, 8, -5, 3, 0 };    // "sacudida"
     for (int i = 0; i < 7; i++) { shake = off[i]; damage(screen_w / 2 - 240, screen_h / 2 - 140, 480, 340); present(); bega_sleep(25); }
 }
@@ -228,24 +211,20 @@ void win_close(int a) {
 #define TITLE_H 38
 static void draw_window(Surf *s, struct win *w) {
     int x = w->x, y = w->y, W = w->w, H = w->h, act = (focus == w->app);
-    shadow(s, x, y, W, H, 14, act ? 22 : 14, act ? 150 : 90);
-    rrect(s, x, y, W, H, 14, 0x141827, 255);
-    rrect(s, x, y, W, TITLE_H + 14, 14, act ? 0x1E2338 : 0x191D2E, 255);
-    fill(s, x, y + TITLE_H, W, 14, 0x141827);
-    fill(s, x, y + TITLE_H, W, 1, act ? 0x2A3050 : 0x22263A);
-    rrect_line(s, x, y, W, H, 14, 0xFFFFFF, act ? 34 : 18);
-    icon(s, w->app + 1, x + 12, y + 9, 20);
-    text(s, &B16, x + 42, y + 11, apps[w->app].name, act ? 0xFFFFFF : 0x9AA3C7);
-    // Inspector de permisos: la llave muestra qué puede tocar esta app
-    int kx = x + W - 150;
-    rrect(s, kx, y + 9, 76, 20, 10, w->show_perms ? accent : 0xFFFFFF, w->show_perms ? 230 : 22);
-    rrect(s, kx + 8, y + 14, 9, 9, 5, 0xFBBF24, 255);
-    fill(s, kx + 15, y + 17, 9, 3, 0xFBBF24);
-    text(s, &F16, kx + 28, y + 11, "llaves", 0xE5E7EB);
-    rrect(s, x + W - 64, y + 8, 22, 22, 11, 0xFFFFFF, 20);  // minimizar
-    fill(s, x + W - 58, y + 19, 10, 2, 0xD1D5DB);
-    rrect(s, x + W - 36, y + 8, 22, 22, 11, 0xFFFFFF, 20);  // cerrar
-    for (int i = 0; i < 9; i++) { fill(s, x + W - 30 + i, y + 15 + i, 2, 1, 0xD1D5DB); fill(s, x + W - 30 + i, y + 23 - i, 2, 1, 0xD1D5DB); }
+    shadow(s, x, y, W, H, 12, act ? 26 : 16, act ? 130 : 70);
+    rrect(s, x, y, W, H, 12, C_PANEL, 255);
+    fill(s, x + 1, y + TITLE_H, W - 2, 1, C_LINE);
+    rrect_line(s, x, y, W, H, 12, 0xFFFFFF, act ? 26 : 14);
+    text(s, &B16, x + 16, y + 10, apps[w->app].name, act ? C_TXT : C_TXT3);
+    // Permisos: la app solo puede tocar lo que dice esta lista
+    int kx = x + W - 168;
+    rrect(s, kx, y + 9, 86, 20, 10, w->show_perms ? C_TXT : C_PANEL2, 255);
+    rrect(s, kx + 9, y + 15, 7, 7, 4, w->show_perms ? C_BG : C_TXT2, 255);
+    fill(s, kx + 14, y + 18, 7, 2, w->show_perms ? C_BG : C_TXT2);
+    text(s, &F16, kx + 27, y + 10, "permisos", w->show_perms ? C_BG : C_TXT2);
+    u32 bc = act ? C_TXT2 : C_TXT3;
+    fill(s, x + W - 58, y + 19, 10, 1, bc);                           // minimizar
+    for (int i = 0; i < 9; i++) { fill(s, x + W - 30 + i, y + 15 + i, 1, 1, bc); fill(s, x + W - 30 + i, y + 23 - i, 1, 1, bc); }  // cerrar
     // contenido (la app dibuja dentro de su rectángulo, recortado)
     int ox0 = s->cx0, oy0 = s->cy0, ox1 = s->cx1, oy1 = s->cy1;
     int cx0 = x + 1, cy0 = y + TITLE_H + 1, cx1 = x + W - 1, cy1 = y + H - 6;
@@ -257,12 +236,13 @@ static void draw_window(Surf *s, struct win *w) {
         const char *p = apps[w->app].perms;
         for (int i = 0; p[i]; i++) if (p[i] == '\n') ph += 20;
         ph += 20;
-        rrect(s, px, py, pw2, ph, 12, 0x0B0E1A, 245);
-        rrect_line(s, px, py, pw2, ph, 12, accent, 160);
-        text(s, &B16, px + 12, py + 8, "Esta app puede:", 0xFFFFFF);
+        shadow(s, px, py, pw2, ph, 12, 16, 90);
+        rrect(s, px, py, pw2, ph, 12, C_PANEL2, 255);
+        rrect_line(s, px, py, pw2, ph, 12, 0xFFFFFF, 22);
+        text(s, &B16, px + 14, py + 8, "Esta app puede", C_TXT);
         char line[64]; int li = 0, ly = py + 30;
         for (int i = 0;; i++) {
-            if (p[i] == '\n' || !p[i]) { line[li] = 0; text(s, &F16, px + 16, ly, line, 0xC7D2FE); ly += 20; li = 0; if (!p[i]) break; }
+            if (p[i] == '\n' || !p[i]) { line[li] = 0; text(s, &F16, px + 14, ly, line, C_TXT2); ly += 20; li = 0; if (!p[i]) break; }
             else if (li < 62) line[li++] = p[i];
         }
     }
@@ -270,35 +250,34 @@ static void draw_window(Surf *s, struct win *w) {
 
 static void draw_isla(Surf *s) {
     int x = isla_x, y = isla_y;
-    glass_panel(s, x, y, isla_w, ISLA_H, ISLA_H / 2, 34);
-    int ix = x + 16;
-    icon(s, 0, ix, y + 8, 44);                                  // botón de Bega
-    ix += 44 + 12;
-    fill(s, ix - 6, y + 14, 1, ISLA_H - 28, 0x6B7280);
-    for (int a = 0; a < APP_COUNT; a++, ix += 52) {
-        icon(s, a + 1, ix + 4, y + 8, 40);
-        if (wins[a].open) rrect(s, ix + 20, y + ISLA_H - 8, 8, 4, 2, wins[a].minimized ? 0x9CA3AF : 0xFFFFFF, 230);
+    glass_panel(s, x, y, isla_w, ISLA_H, 16, 0);
+    int ix = x + 12;
+    icon_ex(s, 0, ix, y + 10, 40, 1);                            // Bega (invertido)
+    ix += 40 + 14;
+    fill(s, ix - 7, y + 18, 1, ISLA_H - 36, C_LINE);
+    for (int a = 0; a < APP_COUNT; a++, ix += 50) {
+        icon(s, a + 1, ix + 4, y + 10, 40);
+        if (wins[a].open) rrect(s, ix + 22, y + ISLA_H - 6, 4, 4, 2, wins[a].minimized ? C_TXT3 : C_TXT, 255);
     }
-    fill(s, ix + 2, y + 14, 1, ISLA_H - 28, 0x6B7280);
-    int sx = ix + 16;
-    // uso de CPU por núcleo (mini barras)
+    fill(s, ix + 4, y + 18, 1, ISLA_H - 36, C_LINE);
+    int sx = ix + 18;
     extern int cpu_pct[16];
     u32 n = info.ncpu ? info.ncpu : 1;
     if (n > 8) n = 8;
-    for (u32 c = 0; c < n; c++) {
-        int hh = 28 * cpu_pct[c] / 100;
-        rrect(s, sx + c * 8, y + 16, 5, 28, 2, 0xFFFFFF, 40);
-        if (hh > 0) rrect(s, sx + c * 8, y + 44 - hh, 5, hh, 2, mix(0x22D3EE, 0xF472B6, cpu_pct[c] * 255 / 100), 255);
+    for (u32 c = 0; c < n; c++) {                                 // uso de cada núcleo
+        int hh = 24 * cpu_pct[c] / 100;
+        rrect(s, sx + c * 7, y + 18, 4, 24, 2, C_PANEL2, 255);
+        if (hh > 0) rrect(s, sx + c * 7, y + 42 - hh, 4, hh < 4 ? 4 : hh, 2, C_TXT2, 255);
     }
-    sx += n * 8 + 12;
+    sx += n * 7 + 14;
     char buf[32], num[16];
     if (info.mem_total) {
         u64 used = (info.mem_total - info.mem_free) * 100 / info.mem_total;
-        ustrcpy(buf, "RAM ", 32); ustrcat(buf, itoa_u(num, used), 32); ustrcat(buf, "%", 32);
-        text(s, &F16, sx, y + 22, buf, 0xD1D5DB);
+        ustrcpy(buf, itoa_u(num, used), 32); ustrcat(buf, "% RAM", 32);
+        text(s, &F16, sx, y + 21, buf, C_TXT3);
     }
     clock_str(buf, 0);
-    text(s, &B24, x + isla_w - 18 - text_w(&B24, buf), y + 18, buf, 0xFFFFFF);
+    text(s, &B16, x + isla_w - 18 - text_w(&B16, buf), y + 21, buf, C_TXT);
 }
 
 // ---------- Buscador (Ctrl+Espacio o botón de Bega) ----------
@@ -326,20 +305,21 @@ static int lw(void) { return screen_w < 700 ? screen_w - 40 : 600; }
 static void draw_launcher(Surf *s) {
     int w = lw(), x = (screen_w - w) / 2, y = screen_h / 6, h = 64 + nres * 48 + (nres ? 12 : 0);
     glass_panel(s, x, y, w, h, 22, 30);
-    rrect(s, x + 10, y + 10, w - 20, 44, 16, 0x000000, 70);
-    icon(s, 3, x + 20, y + 18, 28);
-    if (lqlen) text(s, &B16, x + 60, y + 24, lq, 0xFFFFFF);
-    else text(s, &F16, x + 60, y + 24, "Busca apps, comandos o pregunta a Mei...", 0x94A3B8);
-    fill(s, x + 60 + text_w(&B16, lq) + 2, y + 22, 2, 20, accent);
+    icon(s, 3, x + 18, y + 16, 30);
+    if (lqlen) text(s, &B24, x + 60, y + 19, lq, C_TXT);
+    else text(s, &B24, x + 60, y + 19, "Busca o pregunta a Mei", C_TXT3);
+    fill(s, x + 60 + (lqlen ? text_w(&B24, lq) : 0) + 1, y + 19, 2, 24, C_TXT);
+    if (nres) fill(s, x + 1, y + 61, w - 2, 1, C_LINE);
     for (int i = 0; i < nres; i++) {
         int ry = y + 64 + i * 48, id = lres[i];
-        if (i == lsel) rrect(s, x + 10, ry, w - 20, 44, 14, accent, 120);
+        if (i == lsel) rrect(s, x + 8, ry, w - 16, 44, 10, C_HOVER, 255);
         char lab[120];
         if (id < APP_COUNT) { icon(s, id + 1, x + 20, ry + 8, 28); ustrcpy(lab, apps[id].name, 120); }
         else if (id < 200) { icon(s, 0, x + 20, ry + 8, 28); ustrcpy(lab, cmd_names[id - 100], 120); }
         else { icon(s, 3, x + 20, ry + 8, 28); ustrcpy(lab, "Preguntar a Mei: ", 120); ustrcat(lab, lq, 120); }
-        text(s, &B16, x + 60, ry + 14, lab, 0xFFFFFF);
-        text(s, &F16, x + w - 110, ry + 14, id < APP_COUNT ? "App" : id < 200 ? "Sistema" : "Asistente", 0xA5B4FC);
+        text(s, &F16, x + 60, ry + 13, lab, C_TXT);
+        const char *kind = id < APP_COUNT ? "App" : id < 200 ? "Sistema" : "Mei";
+        text(s, &F16, x + w - 24 - text_w(&F16, kind), ry + 13, kind, C_TXT3);
     }
 }
 static void launcher_toggle(int on) {
@@ -361,10 +341,13 @@ static void launcher_activate(void) {
 
 static void draw_toast(Surf *s) {
     int w = 340, x = screen_w - w - 16, y = 16;
-    glass_panel(s, x, y, w, 72, 18, 34);
-    icon(s, toast_icon, x + 14, y + 14, 44);
-    text(s, &B16, x + 70, y + 16, toast_t, 0xFFFFFF);
-    text(s, &F16, x + 70, y + 40, toast_b, 0xC7D2FE);
+    glass_panel(s, x, y, w, 68, 14, 0);
+    icon(s, toast_icon, x + 14, y + 14, 40);
+    text(s, &B16, x + 68, y + 15, toast_t, C_TXT);
+    char b[96]; ustrcpy(b, toast_b, 96);                      // recortar si no cabe
+    int l = ustrlen(b);
+    if (text_w(&F16, b) > w - 84) { while (l > 3 && text_w(&F16, b) > w - 96) b[--l] = 0; ustrcat(b, "...", 96); }
+    text(s, &F16, x + 68, y + 36, b, C_TXT2);
 }
 
 // Widget del escritorio: la hora en grande, la fecha y lo próximo de Mei
@@ -373,17 +356,15 @@ static void draw_toast(Surf *s) {
 #define WG_W 330
 #define WG_H 132
 static void draw_widget(Surf *s) {
-    glass_panel(s, WG_X, WG_Y, WG_W, WG_H, 22, 26);
-    char t[16], d[64], m[96];
+    char t[16], d[64], m[96];                                    // sin caja: directamente sobre el fondo
     clock_str(t, 0); date_str(d);
-    text(s, &B32, WG_X + 20, WG_Y + 16, t, 0xFFFFFF);
-    text(s, &F16, WG_X + 22, WG_Y + 56, d, 0xC7D2FE);
-    fill(s, WG_X + 20, WG_Y + 84, WG_W - 40, 1, 0x3B3F63);
-    icon(s, 3, WG_X + 20, WG_Y + 94, 24);
+    text(s, &L40, WG_X, WG_Y, t, C_TXT);
+    text(s, &F16, WG_X + 2, WG_Y + 52, d, C_TXT2);
+    icon(s, 3, WG_X, WG_Y + 90, 22);
     int k = mei_next(m, 96);
     if (!k) ustrcpy(m, "Ctrl+M: habla con Mei", 96);
     if (text_w(&F16, m) > WG_W - 74) { int n = 0; while (m[n]) n++; while (n > 3 && text_w(&F16, m) > WG_W - 74) { m[--n] = 0; } ustrcat(m, "...", 96); }
-    text(s, &F16, WG_X + 54, WG_Y + 98, m, k == 2 ? 0xFDE68A : 0xE0E7FF);
+    text(s, &F16, WG_X + 32, WG_Y + 92, m, k == 2 ? C_TXT : C_TXT2);
 }
 
 static void draw_desktop(Surf *s) {
@@ -398,12 +379,11 @@ static void draw_desktop(Surf *s) {
 static void desktop_enter(void) {
     state = ST_DESKTOP;
     info_refresh();
-    char b[96] = "Bega ", n[16];
-    ustrcat(b, info.version, 96); ustrcat(b, " lista en ", 96);
+    char b[96] = "Bega lista en ", n[16];
     ustrcat(b, itoa_u(n, info.boot_ns / 1000000), 96); ustrcat(b, " ms", 96);
     char t[96]; mei_answer("hola", t, 96);           // Mei saluda según la hora del día
     for (int i = 0; t[i]; i++) if (t[i] == ',') { t[i] = 0; break; }
-    ustrcat(b, " - Ctrl+Espacio para empezar", 96);
+    ustrcat(b, " · Ctrl+Espacio para buscar", 96);
     notify(t, b);
     damage_all();
 }
@@ -489,7 +469,7 @@ static void on_click(int x, int y) {
         if (y < w->y + TITLE_H) {
             if (x >= w->x + w->w - 36) { win_close(w->app); return; }
             if (x >= w->x + w->w - 64) { w->minimized = 1; damage_win(w); focus = -1; damage(isla_x, isla_y, isla_w, ISLA_H); return; }
-            if (x >= w->x + w->w - 150 && x < w->x + w->w - 74) { w->show_perms = !w->show_perms; damage(w->x - 140, w->y, w->w + 160, w->h + 200); return; }
+            if (x >= w->x + w->w - 168 && x < w->x + w->w - 82) { w->show_perms = !w->show_perms; damage(w->x - 140, w->y, w->w + 160, w->h + 200); return; }
             drag = w->app; drag_dx = x - w->x; drag_dy = y - w->y;
         }
         return;
@@ -507,7 +487,7 @@ static void on_key(int code, int val) {
         if (code == K_ENTER) { try_login(); return; }
         if (code == K_BACKSPACE) { if (pwlen) pw[--pwlen] = 0; }
         else if (cp >= 32 && cp < 127 && pwlen < 62) { pw[pwlen++] = (char)cp; pw[pwlen] = 0; }
-        if (login_msg_color == 0xFCA5A5) login_msg[0] = 0;
+        if (login_msg_color == C_ERR) login_msg[0] = 0;
         damage(screen_w / 2 - 240, screen_h / 2 - 140, 480, 340);
         return;
     }

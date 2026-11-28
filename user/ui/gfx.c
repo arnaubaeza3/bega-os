@@ -9,11 +9,7 @@
 //    píxel, da igual el radio. 3 pasadas ≈ desenfoque gaussiano.
 #include "ui.h"
 
-extern const u8 f16_data[224][16], b16_data[224][16], b24_data[224][48], b32_data[224][64];
-const struct font F16 = { 8, 16, 1, &f16_data[0][0] };
-const struct font B16 = { 8, 16, 1, &b16_data[0][0] };
-const struct font B24 = { 12, 24, 2, &b24_data[0][0] };
-const struct font B32 = { 16, 32, 2, &b32_data[0][0] };
+// Las fuentes (Inter con antialiasing) están en fonts.c, generadas con tools/ttf2aa.py
 
 void s_init(Surf *s, u32 *px, int w, int h, int stride) {
     s->px = px; s->w = w; s->h = h; s->stride = stride;
@@ -211,66 +207,76 @@ int utf8_next(const char *s, int *i) {
     return '?';
 }
 
+// Texto suave: cada píxel del glifo dice cuánto tapa (0..255) y se mezcla
+// con lo que hay debajo. Fuera del recorte solo se mide.
+static const struct glyph *gl(const struct font *f, int cp) {
+    if (cp < 32 || cp > 255) cp = '?';
+    return &f->g[cp - 32];
+}
 int text(Surf *s, const struct font *f, int x, int y, const char *str, u32 c) {
     int i = 0, cp, x0 = x;
-    if (y >= s->cy1 || y + f->h <= s->cy0) {          // fuera del recorte: solo medir
-        while ((cp = utf8_next(str, &i))) x += f->w;
-        return x - x0;
-    }
-    int gsize = f->bpr * f->h;
+    int vis = !(y >= s->cy1 || y + f->h <= s->cy0);
     while ((cp = utf8_next(str, &i))) {
-        if (cp < 32 || cp > 255) cp = '?';
-        if (cp != ' ' && x + f->w > s->cx0 && x < s->cx1) {
-            const u8 *g = f->data + (cp - 32) * gsize;
-            for (int yy = 0; yy < f->h; yy++) {
-                int py = y + yy;
+        const struct glyph *g = gl(f, cp);
+        if (vis && g->w && x + g->bx + g->w > s->cx0 && x + g->bx < s->cx1) {
+            const u8 *a = f->a + g->off;
+            for (int yy = 0; yy < g->h; yy++) {
+                int py = y + g->by + yy;
                 if (py < s->cy0 || py >= s->cy1) continue;
-                for (int xx = 0; xx < f->w; xx++)
-                    if (g[yy * f->bpr + xx / 8] & (0x80 >> (xx % 8))) {
-                        int px = x + xx;
-                        if (px >= s->cx0 && px < s->cx1) *P(s, px, py) = c;
-                    }
+                u32 *row = s->px + (long)py * s->stride;
+                for (int xx = 0; xx < g->w; xx++) {
+                    int px = x + g->bx + xx, al = a[yy * g->w + xx];
+                    if (!al || px < s->cx0 || px >= s->cx1) continue;
+                    row[px] = al == 255 ? c : mix(row[px], c, al);
+                }
             }
         }
-        x += f->w;
+        x += g->adv;
     }
     return x - x0;
 }
-int text_w(const struct font *f, const char *str) { int i = 0, n = 0; while (utf8_next(str, &i)) n++; return n * f->w; }
+int text_w(const struct font *f, const char *str) {
+    int i = 0, cp, w = 0;
+    while ((cp = utf8_next(str, &i))) w += gl(f, cp)->adv;
+    return w;
+}
 void text_c(Surf *s, const struct font *f, int cx, int y, const char *str, u32 c) { text(s, f, cx - text_w(f, str) / 2, y, str, c); }
 
 // ---------- Iconos (dibujados por código, sin imágenes) ----------
 // 0 Bega, 1 Terminal, 2 Monitor, 3 Mei, 4 Acerca de
-void icon(Surf *s, int kind, int x, int y, int n) {
-    static const u32 c0[] = { 0x8B7CF6, 0x334155, 0x0EA5E9, 0xA78BFA, 0x64748B };
-    static const u32 c1[] = { 0x22D3EE, 0x0F172A, 0x22C55E, 0xF472B6, 0x334155 };
-    int r = n / 4;
-    for (int yy = 0; yy < n; yy += 2) {                   // degradado diagonal suave
-        int ox0 = s->cy0, ox1 = s->cy1;
-        if (s->cy0 < y + yy) s->cy0 = y + yy;
-        if (s->cy1 > y + yy + 2) s->cy1 = y + yy + 2;
-        if (s->cy0 < s->cy1) rrect(s, x, y, n, n, r, mix(c0[kind], c1[kind], yy * 255 / n), 255);
-        s->cy0 = ox0; s->cy1 = ox1;
-    }
-    rrect_line(s, x, y, n, n, r, 0xFFFFFF, 40);
-    int m = n / 2, u = n / 8 > 1 ? n / 8 : 1;
-    u32 w = 0xFFFFFF;
+static int isqrt(int v) { int r = 0; while ((r + 1) * (r + 1) <= v) r++; return r; }
+// Iconos monocromos: cuadrado gris con un trazo claro (o invertido si está activo)
+void icon_ex(Surf *s, int kind, int x, int y, int n, int active) {
+    u32 bg = active ? C_TXT : C_PANEL2, w = active ? C_BG : C_TXT;
+    int r = n * 28 / 100;
+    rrect(s, x, y, n, n, r, bg, 255);
+    if (!active) rrect_line(s, x, y, n, n, r, 0xFFFFFF, 18);
+    int m = n / 2, u = n / 14 > 1 ? n / 14 : 1;
     switch (kind) {
-    case 0: text_c(s, n >= 64 ? &B32 : n >= 40 ? &B24 : &B16, x + m, y + m - (n >= 64 ? 16 : n >= 40 ? 12 : 8), "B", w); break;
+    case 0: {                                             // la "B" de Bega
+        const struct font *f = n >= 56 ? &B32 : n >= 34 ? &B24 : &B16;
+        text_c(s, f, x + m, y + (n - f->h) / 2, "B", w); } break;
     case 1: {                                             // ">_"
-        int L = n / 6, x0 = x + n / 4, yc = y + m, h = u / 2;
-        for (int i = 0; i <= L; i++) { fill(s, x0 + i, yc - L + i - h, u, u, w); fill(s, x0 + i, yc + L - i - h, u, u, w); }
-        fill(s, x + n / 2 + u / 2, yc + L - h, n / 4, u, w); } break;
-    case 2:                                               // barras
-        for (int i = 0; i < 3; i++) { int hh = n / 6 + i * n / 7; fill(s, x + n / 4 + i * (n / 5), y + 3 * n / 4 - hh, n / 8 + 1, hh, w); } break;
-    case 3:                                               // destello de 4 puntas
-        for (int i = -n / 4; i <= n / 4; i++) {
-            int t = (n / 4 - (i < 0 ? -i : i)) / 3 + 1;
-            fill(s, x + m + i, y + m - t / 2, 1, t, w); fill(s, x + m - t / 2, y + m + i, t, 1, w);
+        int L = n / 7, x0 = x + n * 30 / 100, yc = y + m;
+        for (int i = 0; i <= L; i++) { fill(s, x0 + i, yc - L + i, u + 1, u, w); fill(s, x0 + i, yc + L - i, u + 1, u, w); }
+        fill(s, x + n * 52 / 100, yc + L, n / 5, u, w); } break;
+    case 2:                                               // tres barras
+        for (int i = 0; i < 3; i++) {
+            int hh = n / 7 + i * n / 8, bw = u * 2 + 1;
+            rrect(s, x + n * 30 / 100 + i * (n * 16 / 100), y + n * 70 / 100 - hh, bw, hh, bw / 2, w, 255);
         } break;
-    case 4: rrect(s, x + m - u, y + n / 4, 2 * u, 2 * u, u, w, 255); fill(s, x + m - u, y + n / 4 + 3 * u, 2 * u, n / 3, w); break;
+    case 3: {                                             // destello de 4 puntas (Mei)
+        int L = n * 30 / 100, sL = isqrt(L * 256);
+        for (int dy = -L; dy <= L; dy++) {
+            int sy = isqrt((dy < 0 ? -dy : dy) * 256), hx = (sL - sy) * (sL - sy) / 256;
+            fill(s, x + m - hx, y + m + dy, 2 * hx + 1, 1, w);
+        } } break;
+    case 4:                                               // "i"
+        rrect(s, x + m - u, y + n * 27 / 100, 2 * u + 1, 2 * u + 1, u, w, 255);
+        rrect(s, x + m - u, y + n * 27 / 100 + 3 * u + 1, 2 * u + 1, n * 34 / 100, u, w, 255); break;
     }
 }
+void icon(Surf *s, int kind, int x, int y, int n) { icon_ex(s, kind, x, y, n, 0); }
 
 // ---------- Cursor ----------
 static const char *cursor_shape[CURSOR_H] = {
@@ -284,7 +290,7 @@ void cursor_draw(Surf *s, int x, int y) {
             char c = cursor_shape[j][i];
             if (c == ' ') continue;
             int px = x + i, py = y + j;
-            if (px >= 0 && py >= 0 && px < s->w && py < s->h) *P(s, px, py) = c == 'X' ? 0x111827 : 0xFFFFFF;
+            if (px >= 0 && py >= 0 && px < s->w && py < s->h) *P(s, px, py) = c == 'X' ? 0x0B0B0C : 0xF4F4F5;
         }
 }
 
@@ -311,18 +317,7 @@ void utf8_backspace(char *buf, int *len) {
 }
 
 // Texto ampliado (cada píxel de la fuente se pinta como un cuadrado)
-int text_s(Surf *s, const struct font *f, int x, int y, const char *str, u32 c, int k) {
-    int i = 0, cp, x0 = x, gsize = f->bpr * f->h;
-    while ((cp = utf8_next(str, &i))) {
-        if (cp < 32 || cp > 255) cp = '?';
-        const u8 *g = f->data + (cp - 32) * gsize;
-        for (int yy = 0; yy < f->h; yy++)
-            for (int xx = 0; xx < f->w; xx++)
-                if (g[yy * f->bpr + xx / 8] & (0x80 >> (xx % 8))) fill(s, x + xx * k, y + yy * k, k, k, c);
-        x += f->w * k;
-    }
-    return x - x0;
-}
+int text_s(Surf *s, const struct font *f, int x, int y, const char *str, u32 c, int k) { (void)k; return text(s, f, x, y, str, c); }
 
 // El compilador puede emitir llamadas a memset/memcpy (p. ej. al inicializar arrays)
 void *memset(void *d, int c, unsigned long n) { u8 *p = d; while (n--) *p++ = (u8)c; return d; }
