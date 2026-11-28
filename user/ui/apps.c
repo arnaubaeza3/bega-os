@@ -1,6 +1,8 @@
 // Bega OS — apps del escritorio: Terminal, Monitor, Mei, Acerca de (y Bega Web en web.c).
 // Creado por Arnau.
 #include "ui.h"
+#include "js.h"
+#include "fs.h"
 
 extern int cpu_pct[16];
 
@@ -15,20 +17,27 @@ const struct app apps[APP_COUNT] = {
                        420, 340, 0, about_draw, 0, 0 },
     [APP_WEB]      = { "Bega Web", "Usar la red: conectarse a webs (HTTP y HTTPS)\nNo puede leer tus archivos ni tus contraseñas",
                        1100, 760, web_open, web_draw, web_key, 0, web_click, web_scroll },
+    [APP_FILES]    = { "Archivos", "Leer y escribir tus archivos\nSin red", 860, 560, files_open, files_draw, 0, 0, files_click, files_scroll },
+    [APP_SETTINGS] = { "Ajustes", "Cambiar el fondo y el escritorio\nLeer el estado del sistema\nBloquear, reiniciar o apagar (si se lo pides)", 760, 520, settings_open, settings_draw, 0, 0, settings_click, 0 },
+    [APP_CALC]     = { "Calculadora", "Nada: solo hace cuentas", 340, 520, calc_open, calc_draw, calc_key, 0, calc_click, 0 },
+    [APP_CLOCK]    = { "Reloj", "Leer la hora\nPoner avisos con Mei", 520, 470, clock_open, clock_draw, 0, clock_tick, clock_click, 0 },
 };
 
 // =================== Terminal ===================
 #define TL 120
 #define TC 100
-struct term { char lines[TL][TC]; int n; char in[TC]; int inlen; };
+struct term { char lines[TL][TC]; int n; char in[TC]; int inlen; int cwd; char hist[16][TC]; int nh, hpos; };
 
 static void tputs(struct term *t, const char *s) {
     if (t->n == TL) { for (int i = 1; i < TL; i++) ustrcpy(t->lines[i - 1], t->lines[i], TC); t->n--; }
     ustrcpy(t->lines[t->n++], s, TC);
 }
+static void term_prompt(struct term *t, char *out, int max);
+static void term_complete(struct term *t);
 void term_open(struct win *w) {
     struct term *t = w->state ? w->state : (w->state = ui_alloc(sizeof(struct term)));
-    t->n = 0; t->inlen = 0; t->in[0] = 0;
+    t->n = 0; t->inlen = 0; t->in[0] = 0; t->nh = 0; t->hpos = 0;
+    fs_init(info.user); t->cwd = fs_home();
     tputs(t, "Terminal de Bega. Escribe 'ayuda' para ver los comandos.");
     tputs(t, "");
 }
@@ -37,29 +46,79 @@ void term_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     fill(s, x, y, ww, hh, C_PANEL);
     int rows = (hh - 20) / 18, first = t->n + 1 > rows ? t->n + 1 - rows : 0, yy = y + 10;
     for (int i = first; i < t->n; i++, yy += 18) text(s, &MONO, x + 14, yy, t->lines[i], C_TXT2);
-    char pr[64] = ""; ustrcat(pr, info.user, 64); ustrcat(pr, " >", 64);
+    char pr[160]; term_prompt(t, pr, 160);
     int px = x + 14 + text(s, &MONO, x + 14, yy, pr, C_TXT3);
     px += 8;
     px += text(s, &MONO, px, yy, t->in, C_TXT);
     fill(s, px + 1, yy + 2, 7, 15, C_TXT2);
 }
 static int starts(const char *s, const char *p) { while (*p) if (*s++ != *p++) return 0; return 1; }
+
+static void term_prompt(struct term *t, char *out, int max) {
+    char p[160]; fs_path(t->cwd, p, 160);
+    char hp[160]; fs_path(fs_home(), hp, 160);
+    int hl = ustrlen(hp), same = 1;
+    for (int i = 0; i < hl; i++) if (p[i] != hp[i]) { same = 0; break; }
+    ustrcpy(out, info.user[0] ? info.user : "arnau", max); ustrcat(out, ":", max);
+    if (same && (p[hl] == 0 || p[hl] == '/')) { ustrcat(out, "~", max); ustrcat(out, p + hl, max); } else ustrcat(out, p, max);
+    ustrcat(out, " >", max);
+}
+static void term_complete(struct term *t) {                    // Tab: completa nombres de la carpeta
+    int s = t->inlen; while (s > 0 && t->in[s - 1] != ' ') s--;
+    char word[TC]; ustrcpy(word, t->in + s, TC);
+    int sl = ustrlen(word); while (sl > 0 && word[sl - 1] != '/') sl--;
+    char dirp[TC]; ustrcpy(dirp, word, TC); dirp[sl] = 0;
+    int dir = sl ? fs_lookup(t->cwd, dirp) : t->cwd; if (dir < 0) return;
+    int kids[128], n = fs_children(dir, kids, 128), hit = -1, cnt = 0;
+    const char *pre = word + sl; int pl = ustrlen(pre);
+    for (int i = 0; i < n; i++) { const char *nm = fs_node(kids[i])->name; int ok = 1; for (int j = 0; j < pl; j++) if (nm[j] != pre[j]) { ok = 0; break; } if (ok) { hit = kids[i]; cnt++; } }
+    if (cnt != 1) return;
+    t->in[s + sl] = 0; ustrcat(t->in, fs_node(hit)->name, TC - 4); if (fs_node(hit)->dir) ustrcat(t->in, "/", TC - 4);
+    t->inlen = ustrlen(t->in);
+}
+static void tputs_long(struct term *t, const char *s) {        // texto largo: parte en líneas
+    char line[TC]; int k = 0;
+    for (int i = 0; ; i++) {
+        char c = s[i];
+        if (!c || c == '\n' || k >= 88) { line[k] = 0; tputs(t, line); k = 0; if (!c) break; if (c != '\n') line[k++] = c; continue; }
+        line[k++] = c == '\t' ? ' ' : c;
+    }
+}
+static const char *fs_err(int e) {
+    return e == 1 ? "Ruta no válida." : e == 2 ? "Ya existe algo con ese nombre de otro tipo." : e == 3 ? "La carpeta /sistema es de solo lectura." : "No queda sitio para más archivos.";
+}
+static int fs_cmd(struct win *w, struct term *t, const char *c);
 static void run(struct win *w, struct term *t, const char *c) {
     char b[128], n[24];
     while (*c == ' ') c++;
     if (!*c) return;
-    if (starts(c, "ayuda")) {
-        tputs(t, "Comandos: ayuda, info, cpu, memoria, hora, encendido, procesos,");
-        tputs(t, "          permisos, eco <texto>, abrir <app>, mei <pregunta>,");
-        tputs(t, "          limpiar, quien, reiniciar, apagar");
+    if (fs_cmd(w, t, c)) return;
+    if (starts(c, "ayuda") || starts(c, "help")) {
+        tputs(t, "Archivos:  ls [-l] [ruta]  cd <ruta>  pwd  arbol  mkdir <carpeta>  touch <archivo>");
+        tputs(t, "           cat <archivo>  rm [-r] <ruta>  mv <de> <a>  cp <de> <a>  espacio");
+        tputs(t, "           eco <texto> > archivo   (>> para añadir al final)");
+        tputs(t, "Sistema:   info  cpu  memoria  hora  fecha  encendido  procesos  permisos  quien");
+        tputs(t, "Utilidades: calc <cuenta>  temporizador <5 min> [motivo]  alarma <07:30> [motivo]");
+        tputs(t, "           historial  limpiar  abrir <app>  mei <pregunta>  js <código>");
+        tputs(t, "Energía:   reiniciar  apagar        Trucos: ↑↓ historial, Tab completa nombres");
     } else if (starts(c, "limpiar") || starts(c, "clear")) t->n = 0;
-    else if (starts(c, "eco ")) tputs(t, c + 4);
+    else if (starts(c, "eco ") || starts(c, "echo ")) tputs(t, c + (c[1] == 'c' ? 4 : 5));
     else if (starts(c, "quien")) { ustrcpy(b, "Eres ", 128); ustrcat(b, info.user, 128); ustrcat(b, ". Sesion abierta con el llavero de Bega.", 128); tputs(t, b); }
     else if (starts(c, "mei ")) { mei_answer(c + 6, b, 128); tputs(t, b); }
+    else if (starts(c, "js ") || !ustrcmp_(c, "js")) {          // BegaScript: el intérprete de JavaScript propio
+        static struct js_host h; static char out[600];
+        for (int i = 0; i < (int)sizeof h; i++) ((char *)&h)[i] = 0;
+        if (!c[2]) { tputs(t, "BegaScript (JavaScript propio). Ej: js var a=[3,1,2]; a.reverse()"); return; }
+        js_eval(c + 3, out, sizeof out, &h);
+        if (h.outlen) { char line[TC]; int k = 0; for (int i = 0; i < h.outlen; i++) { if (h.out[i] == '\n' || k >= TC - 2) { line[k] = 0; tputs(t, line); k = 0; } else line[k++] = h.out[i]; } }
+        char line[TC]; int k = 0; line[k++] = '='; line[k++] = ' ';
+        for (int i = 0; out[i]; i++) { if (k >= TC - 2) { line[k] = 0; tputs(t, line); k = 0; } line[k++] = out[i]; }
+        line[k] = 0; tputs(t, line);
+    }
     else if (starts(c, "abrir ")) {
         const char *a = c + 6;
-        int id = starts(a, "mon") ? APP_MONITOR : starts(a, "bri") ? APP_MEI : starts(a, "ace") ? APP_ABOUT : starts(a, "ter") ? APP_TERMINAL : -1;
-        if (id < 0) tputs(t, "No conozco esa app. Prueba: monitor, mei, acerca, terminal");
+        int id = starts(a, "arch") || starts(a, "fich") ? APP_FILES : starts(a, "aju") || starts(a, "conf") ? APP_SETTINGS : starts(a, "calc") ? APP_CALC : starts(a, "rel") || starts(a, "alar") ? APP_CLOCK : starts(a, "mon") ? APP_MONITOR : starts(a, "mei") ? APP_MEI : starts(a, "ace") ? APP_ABOUT : starts(a, "ter") ? APP_TERMINAL : starts(a, "web") || starts(a, "nav") ? APP_WEB : -1;
+        if (id < 0) tputs(t, "No conozco esa app. Prueba: archivos, ajustes, calculadora, reloj, monitor, mei, web, terminal");
         else win_open(id);
     } else if (starts(c, "permisos")) {
         tputs(t, "La interfaz tiene estos permisos (handles):");
@@ -90,14 +149,186 @@ static void run(struct win *w, struct term *t, const char *c) {
     } else { ustrcpy(b, "No conozco '", 128); ustrcat(b, c, 100); ustrcat(b, "'. Escribe 'ayuda'.", 128); tputs(t, b); }
     (void)w;
 }
+
+// ---- Comandos de archivos y utilidades ----
+static void arg2(const char *a, char *x, char *y) {             // "uno dos" → x, y
+    int k = 0; while (*a == ' ') a++;
+    while (*a && *a != ' ' && k < TC - 1) x[k++] = *a++; x[k] = 0;
+    while (*a == ' ') a++; k = 0;
+    while (*a && k < TC - 1) y[k++] = *a++; while (k && y[k - 1] == ' ') k--; y[k] = 0;
+}
+static void fmt_size(char *b, int n) {
+    char x[24]; if (n < 1024) { ustrcpy(b, itoa_u(x, (u64)n), 24); ustrcat(b, " B", 24); }
+    else { ustrcpy(b, itoa_u(x, (u64)(n / 1024)), 24); ustrcat(b, " KB", 24); }
+}
+static void tree(struct term *t, int dir, int depth) {
+    int kids[64], n = fs_children(dir, kids, 64);
+    for (int i = 0; i < n && t->n < TL - 1; i++) {
+        char line[TC] = ""; for (int d = 0; d < depth && d < 10; d++) ustrcat(line, "   ", TC);
+        ustrcat(line, i == n - 1 ? "`-- " : "|-- ", TC); ustrcat(line, fs_node(kids[i])->name, TC); if (fs_node(kids[i])->dir) ustrcat(line, "/", TC);
+        tputs(t, line);
+        if (fs_node(kids[i])->dir && depth < 6) tree(t, kids[i], depth + 1);
+    }
+}
+static int target_for(struct term *t, const char *src, const char *dst, int *np, char *name) {   // mv/cp: destino
+    int d = fs_lookup(t->cwd, dst);
+    if (d >= 0 && fs_node(d)->dir) {                             // a una carpeta: mismo nombre
+        int s = ustrlen(src); while (s > 0 && src[s - 1] == '/') s--; int b = s; while (b > 0 && src[b - 1] != '/') b--;
+        int k = 0; for (int i = b; i < s && k < FS_NAME - 1; i++) name[k++] = src[i]; name[k] = 0;
+        *np = d; return 1;
+    }
+    return fs_split(t->cwd, dst, np, name);
+}
+static int has_redirect(const char *c) { for (; *c; c++) if (*c == '>') return 1; return 0; }
+static int has_op(const char *c) { for (; *c; c++) if (*c == '+' || *c == '-' || *c == '*' || *c == '/' || *c == '%' || *c == 'x') return 1; return 0; }
+static int fs_cmd(struct win *w, struct term *t, const char *c) {
+    char a[TC], b[TC], line[TC + 64], n[24];
+    (void)w;
+    if (!ustrcmp_(c, "pwd")) { fs_path(t->cwd, line, TC); tputs(t, line); return 1; }
+    if (!ustrcmp_(c, "whoami")) { tputs(t, info.user[0] ? info.user : "arnau"); return 1; }
+    if (starts(c, "cd") && (c[2] == 0 || c[2] == ' ')) {
+        arg2(c + 2, a, b);
+        int d = a[0] ? fs_lookup(t->cwd, a) : fs_home();
+        if (d < 0) { ustrcpy(line, "No existe: ", TC); ustrcat(line, a, TC); tputs(t, line); }
+        else if (!fs_node(d)->dir) { ustrcpy(line, a, TC); ustrcat(line, " es un archivo, no una carpeta.", TC); tputs(t, line); }
+        else t->cwd = d;
+        return 1;
+    }
+    if ((starts(c, "ls") && (c[2] == 0 || c[2] == ' ')) || (starts(c, "dir") && (c[3] == 0 || c[3] == ' '))) {
+        const char *r = c + (c[0] == 'l' ? 2 : 3); int lng = 0;
+        while (*r == ' ') r++; if (r[0] == '-' && r[1] == 'l') { lng = 1; r += 2; }
+        arg2(r, a, b);
+        int d = a[0] ? fs_lookup(t->cwd, a) : t->cwd;
+        if (d < 0) { ustrcpy(line, "No existe: ", TC); ustrcat(line, a, TC); tputs(t, line); return 1; }
+        if (!fs_node(d)->dir) { tputs(t, fs_node(d)->name); return 1; }
+        int kids[128], k = fs_children(d, kids, 128);
+        if (!k) { tputs(t, "(carpeta vacía)"); return 1; }
+        if (lng) {
+            for (int i = 0; i < k; i++) {
+                struct fnode *f = fs_node(kids[i]); char sz[24];
+                if (f->dir) ustrcpy(sz, "carpeta", 24); else fmt_size(sz, f->size);
+                ustrcpy(line, "  ", TC); ustrcat(line, sz, TC); while (ustrlen(line) < 14) ustrcat(line, " ", TC);
+                ustrcat(line, f->name, TC); if (f->dir) ustrcat(line, "/", TC); tputs(t, line);
+            }
+        } else {                                                 // en columnas
+            line[0] = 0;
+            for (int i = 0; i < k; i++) {
+                char nm[64]; ustrcpy(nm, fs_node(kids[i])->name, 60); if (fs_node(kids[i])->dir) ustrcat(nm, "/", 64);
+                if (ustrlen(line) + ustrlen(nm) > 84) { tputs(t, line); line[0] = 0; }
+                ustrcat(line, nm, TC); int pad = 20 - (ustrlen(nm) % 20); for (int q = 0; q < pad && pad < 20; q++) ustrcat(line, " ", TC); if (pad == 20) ustrcat(line, "  ", TC);
+            }
+            if (line[0]) tputs(t, line);
+        }
+        return 1;
+    }
+    if (starts(c, "arbol") || starts(c, "tree")) { fs_path(t->cwd, line, TC); tputs(t, line); tree(t, t->cwd, 0); return 1; }
+    if (starts(c, "mkdir ") || starts(c, "touch ")) {
+        int dir = c[0] == 'm'; arg2(c + 6, a, b);
+        if (!a[0]) { tputs(t, dir ? "Uso: mkdir <carpeta>" : "Uso: touch <archivo>"); return 1; }
+        int e; fs_create(t->cwd, a, dir, &e); if (e) tputs(t, fs_err(e));
+        return 1;
+    }
+    if (starts(c, "cat ")) {
+        arg2(c + 4, a, b); int f = fs_lookup(t->cwd, a);
+        if (f < 0) { ustrcpy(line, "No existe: ", TC); ustrcat(line, a, TC); tputs(t, line); }
+        else if (fs_node(f)->dir) tputs(t, "Es una carpeta. Usa ls para ver qué hay dentro.");
+        else if (!fs_node(f)->size) tputs(t, "(archivo vacío)");
+        else tputs_long(t, fs_node(f)->data);
+        return 1;
+    }
+    if (starts(c, "rm ") || starts(c, "rmdir ")) {
+        const char *r = c + (c[2] == ' ' ? 3 : 6); int rec = 0; while (*r == ' ') r++;
+        if (r[0] == '-' && r[1] == 'r') { rec = 1; r += 2; }
+        arg2(r, a, b); int f = fs_lookup(t->cwd, a);
+        if (f < 0) { ustrcpy(line, "No existe: ", TC); ustrcat(line, a, TC); tputs(t, line); return 1; }
+        int e = fs_remove(f, rec);
+        if (e == -1) tputs(t, "La carpeta no está vacía. Usa rm -r para borrarla con todo lo que tiene.");
+        else if (e) tputs(t, "Eso no se puede borrar (carpeta del sistema o tu carpeta personal).");
+        return 1;
+    }
+    if (starts(c, "mv ") || starts(c, "cp ")) {
+        int mv = c[0] == 'm'; arg2(c + 3, a, b);
+        if (!a[0] || !b[0]) { tputs(t, mv ? "Uso: mv <origen> <destino>" : "Uso: cp <origen> <destino>"); return 1; }
+        int f = fs_lookup(t->cwd, a), np; char nm[FS_NAME];
+        if (f < 0) { ustrcpy(line, "No existe: ", TC); ustrcat(line, a, TC); tputs(t, line); return 1; }
+        if (!target_for(t, a, b, &np, nm)) { tputs(t, "Destino no válido."); return 1; }
+        int e = mv ? fs_move(f, np, nm) : fs_copy(f, np, nm);
+        if (e == -1) tputs(t, "Ya existe algo con ese nombre en el destino.");
+        else if (e == -3) tputs(t, "No puedes mover una carpeta dentro de sí misma.");
+        else if (e) tputs(t, "No se puede (solo lectura o sin sitio).");
+        return 1;
+    }
+    if ((starts(c, "eco ") || starts(c, "echo ")) && (has_redirect(c))) {
+        const char *txt = c + (c[1] == 'c' ? 4 : 5);
+        int gt = 0; while (txt[gt] && txt[gt] != '>') gt++;
+        int app = txt[gt + 1] == '>';
+        char body[TC]; int k = 0; for (int i = 0; i < gt && k < TC - 2; i++) body[k++] = txt[i];
+        while (k && body[k - 1] == ' ') k--;
+        if (k >= 2 && (body[0] == '"' || body[0] == '\'') && body[k - 1] == body[0]) { for (int i = 1; i < k - 1; i++) body[i - 1] = body[i]; k -= 2; }
+        body[k++] = '\n'; body[k] = 0;
+        arg2(txt + gt + 1 + app, a, b);
+        if (!a[0]) { tputs(t, "Falta el nombre del archivo después de >"); return 1; }
+        int e, f = fs_create(t->cwd, a, 0, &e);
+        if (f < 0 || e) { tputs(t, e ? fs_err(e) : "No se pudo crear."); return 1; }
+        if (fs_write(f, body, k, app)) tputs(t, "No queda memoria para archivos.");
+        return 1;
+    }
+    if (starts(c, "espacio") || starts(c, "df")) {
+        int fi, di, by; int used = fs_count(&fi, &di, &by);
+        ustrcpy(line, itoa_u(n, (u64)fi), TC); ustrcat(line, " archivos, ", TC); ustrcat(line, itoa_u(n, (u64)di), TC);
+        ustrcat(line, " carpetas, ", TC); ustrcat(line, itoa_u(n, (u64)by), TC); ustrcat(line, " bytes de texto (", TC);
+        ustrcat(line, itoa_u(n, (u64)(used / 1024)), TC); ustrcat(line, " KB de 4096 KB usados). En memoria: se borra al apagar.", TC);
+        tputs_long(t, line); return 1;
+    }
+    if (starts(c, "fecha") || starts(c, "date")) { char h[16], d[64]; clock_str(h, 1); date_str(d); ustrcpy(line, d, TC); ustrcat(line, ", ", TC); ustrcat(line, h, TC); tputs(t, line); return 1; }
+    if (starts(c, "historial") || starts(c, "history")) {
+        int lo = t->nh > 16 ? t->nh - 16 : 0;
+        for (int i = lo; i < t->nh; i++) { ustrcpy(line, "  ", TC); ustrcat(line, itoa_u(n, (u64)(i + 1)), TC); ustrcat(line, "  ", TC); ustrcat(line, t->hist[i % 16], TC); tputs(t, line); }
+        return 1;
+    }
+    if (starts(c, "calc ") || (c[0] >= '0' && c[0] <= '9' && has_op(c))) {   // calc 12,5*7 (o escribir la cuenta directamente)
+        char out[80]; calc_eval(c[0] == 'c' ? c + 5 : c, out, 80);
+        ustrcpy(line, "= ", TC); ustrcat(line, out, TC); tputs(t, line); return 1;
+    }
+    if (starts(c, "temporizador") || starts(c, "timer")) {
+        char q[TC + 16] = "temporizador "; ustrcat(q, c + (c[1] == 'e' ? 12 : 5), TC + 16);
+        char out[160]; mei_answer(q, out, 160);
+        if (starts(out, "Hecho")) tputs(t, out); else tputs(t, "Uso: temporizador 5 min [motivo]   (también 30 s, 2 horas)");
+        return 1;
+    }
+    if (starts(c, "alarma")) {                                 // alarma 07:30 [motivo]
+        arg2(c + 6, a, b);
+        int hh = 0, mm = 0, i = 0, ok = 0;
+        while (a[i] >= '0' && a[i] <= '9') { hh = hh * 10 + a[i++] - '0'; ok = 1; }
+        if (a[i] == ':' || a[i] == '.' || a[i] == 'h') { i++; while (a[i] >= '0' && a[i] <= '9') mm = mm * 10 + a[i++] - '0'; }
+        if (!ok || hh > 23 || mm > 59) { tputs(t, "Uso: alarma 07:30 [motivo]"); return 1; }
+        char now[16]; clock_str(now, 1);
+        int ns = ((now[0] - '0') * 10 + now[1] - '0') * 3600 + ((now[3] - '0') * 10 + now[4] - '0') * 60 + (now[6] - '0') * 10 + now[7] - '0';
+        int target = hh * 3600 + mm * 60, d = target - ns; if (d <= 0) d += 86400;
+        char q[TC + 40] = "alarma en "; ustrcat(q, itoa_u(n, (u64)d), TC + 40); ustrcat(q, " segundos ", TC + 40); ustrcat(q, b[0] ? b : "Alarma", TC + 40);
+        char out[160]; mei_answer(q, out, 160);
+        ustrcpy(line, "Alarma puesta para las ", TC); ustrcat(line, a, TC); ustrcat(line, " (", TC); ustrcat(line, out + (starts(out, "Hecho. ") ? 7 : 0), TC); ustrcat(line, ")", TC);
+        tputs(t, line); return 1;
+    }
+    return 0;
+}
 void term_key(struct win *w, int cp, int code) {
     struct term *t = w->state;
     if (code == K_ENTER) {
-        char line[TC + 64] = ""; ustrcat(line, info.user, 64); ustrcat(line, " > ", 64); ustrcat(line, t->in, TC + 64);
+        char line[TC + 160]; term_prompt(t, line, 160); ustrcat(line, " ", TC + 160); ustrcat(line, t->in, TC + 160);
         tputs(t, line);
+        if (t->in[0] && (!t->nh || ustrcmp_(t->hist[(t->nh - 1) % 16], t->in))) { ustrcpy(t->hist[t->nh % 16], t->in, TC); t->nh++; }
+        t->hpos = t->nh;
         run(w, t, t->in);
         t->inlen = 0; t->in[0] = 0;
-    } else if (code == K_BACKSPACE) utf8_backspace(t->in, &t->inlen);
+    } else if (code == K_UP || code == K_DOWN) {                  // historial con las flechas
+        int lo = t->nh > 16 ? t->nh - 16 : 0;
+        if (code == K_UP && t->hpos > lo) t->hpos--;
+        else if (code == K_DOWN && t->hpos < t->nh) t->hpos++;
+        if (t->hpos < t->nh) ustrcpy(t->in, t->hist[t->hpos % 16], TC); else t->in[0] = 0;
+        t->inlen = ustrlen(t->in);
+    } else if (code == K_TAB) term_complete(t);
+    else if (code == K_BACKSPACE) utf8_backspace(t->in, &t->inlen);
     else if (cp >= 32) utf8_put(t->in, &t->inlen, TC - 4, cp);
     damage_win(w);
 }

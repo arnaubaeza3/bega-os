@@ -63,6 +63,7 @@ void cursor_draw(Surf *s, int x, int y);
 
 // ---- Utilidades ----
 int  ustrlen(const char *s);
+int  ustrcmp_(const char *a, const char *b);
 void ustrcpy(char *d, const char *s, int max);
 void ustrcat(char *d, const char *s, int max);
 char *itoa_u(char *buf, u64 v);
@@ -86,9 +87,10 @@ extern i64 h_sysinfo, h_power;
 void info_refresh(void);
 void clock_str(char *out, int with_seconds);
 void date_str(char *out);
+u64  ui_now_secs(void);
 
 // ---- Ventanas y apps (main.c / apps.c) ----
-enum { APP_TERMINAL, APP_MONITOR, APP_MEI, APP_ABOUT, APP_WEB, APP_COUNT };
+enum { APP_TERMINAL, APP_MONITOR, APP_MEI, APP_ABOUT, APP_WEB, APP_FILES, APP_SETTINGS, APP_CALC, APP_CLOCK, APP_COUNT };
 struct win;
 struct app {
     const char *name, *perms;              // nombre y permisos que usa (inspector)
@@ -121,6 +123,13 @@ void mei_tick(void);                       // cada segundo: avisos vencidos
 int  mei_next(char *out, int max);         // 0 nada, 1 nota, 2 aviso pendiente
 void mei_say(const char *text);            // Mei escribe en su chat (si está abierto)
 void notify(const char *title, const char *body);
+int  mei_item(int i, char *out, int max, u64 *left);
+// ---- Ajustes del escritorio (main.c) ----
+extern int ui_wallpaper, ui_widgets_on;
+void ui_set_wallpaper(int k);
+void ui_set_widgets(int on);
+void ui_system(int action);
+int  calc_eval(const char *expr, char *out, int max);   // cuentas con decimales (apps2.c)                // 0 bloquear, 1 reposo, 2 reiniciar, 3 apagar
 
 // ---- Apps ----
 void term_open(struct win *w);
@@ -134,6 +143,10 @@ void mei_draw(struct win *w, Surf *s, int x, int y, int ww, int hh);
 void mei_key(struct win *w, int cp, int keycode);
 void about_draw(struct win *w, Surf *s, int x, int y, int ww, int hh);
 void *ui_alloc(u64 size);
+void files_open(struct win *w); void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void files_click(struct win *w, int x, int y); void files_scroll(struct win *w, int d);
+void settings_open(struct win *w); void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void settings_click(struct win *w, int x, int y);
+void calc_open(struct win *w); void calc_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void calc_click(struct win *w, int x, int y); void calc_key(struct win *w, int cp, int code);
+void clock_open(struct win *w); void clock_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void clock_click(struct win *w, int x, int y); void clock_tick(struct win *w);
 void web_open(struct win *w);
 void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh);
 void web_key(struct win *w, int cp, int keycode);

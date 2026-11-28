@@ -330,6 +330,28 @@ void icon_ex(Surf *s, int kind, int x, int y, int n, int active) {
         for (int k = 0; k <= u / 2; k++) rrect_line(s, x + m - R / 2 + k, y + m - R + k, R - 2 * k, 2 * (R - k), R / 2 - k, w, 255);
         fill(s, x + m - R, y + m - u / 2, 2 * R, u, w);
         fill(s, x + m - u / 2, y + m - R, u, 2 * R, w); } break;
+    case 6: {                                             // carpeta (Archivos)
+        int fw = n * 50 / 100, fh = n * 34 / 100, fx = x + m - fw / 2, fy = y + m - fh / 2 + n / 20;
+        rrect(s, fx, fy - n / 12, fw * 45 / 100, n / 8, n / 20 + 1, w, 255);
+        rrect(s, fx, fy, fw, fh, n / 16 + 1, w, 255); } break;
+    case 7: {                                             // engranaje (Ajustes)
+        int R = n * 24 / 100, r = n * 10 / 100;
+        rrect(s, x + m - R, y + m - R, 2 * R, 2 * R, R, w, 255);
+        for (int k = 0; k < 4; k++) {
+            int dx = k == 0 ? 0 : k == 1 ? R : k == 2 ? 0 : -R, dy = k == 0 ? -R : k == 1 ? 0 : k == 2 ? R : 0;
+            rrect(s, x + m + dx - u * 2, y + m + dy - u * 2, u * 4 + 1, u * 4 + 1, u, w, 255);
+        }
+        rrect(s, x + m - r, y + m - r, 2 * r + 1, 2 * r + 1, r, bg, 255); } break;
+    case 8: {                                             // calculadora
+        int cw = n * 40 / 100, ch = n * 54 / 100, cx = x + m - cw / 2, cy = y + m - ch / 2;
+        rrect_line(s, cx, cy, cw, ch, n / 14 + 1, w, 255); rrect_line(s, cx + 1, cy + 1, cw - 2, ch - 2, n / 14, w, 255);
+        fill(s, cx + cw / 5, cy + ch / 5, cw * 3 / 5, u + 1, w);
+        for (int r2 = 0; r2 < 2; r2++) for (int k = 0; k < 2; k++) fill(s, cx + cw / 4 + k * cw / 3, cy + ch / 2 + r2 * ch / 5, u + 1, u + 1, w); } break;
+    case 9: {                                             // reloj
+        int R = n * 28 / 100;
+        for (int k = 0; k <= u / 2; k++) rrect_line(s, x + m - R + k, y + m - R + k, 2 * (R - k), 2 * (R - k), R - k, w, 255);
+        fill(s, x + m - u / 2, y + m - R * 6 / 10, u + 1, R * 6 / 10 + 1, w);
+        fill(s, x + m, y + m - u / 2, R / 2, u + 1, w); } break;
     }
 }
 void icon(Surf *s, int kind, int x, int y, int n) { icon_ex(s, kind, x, y, n, 0); }

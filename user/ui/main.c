@@ -87,14 +87,17 @@ void damage(int x, int y, int w, int h) {
 static void damage_all(void) { damage(0, 0, screen_w, screen_h); }
 
 // ---------- Fondo Grafito: carbón casi liso, con una luz muy suave arriba ----------
+int ui_wallpaper = 0, ui_widgets_on = 1;
+static const u32 wall_glow[] = { 0x2A2A2F, 0x1E2A4A, 0x1F3D3A, 0x4A2A2A, 0x22351F };
 static void make_wallpaper(void) {
     int W = screen_w, H = screen_h, cx = W / 2, cy = -H / 3, R = W;
+    u32 glow = wall_glow[ui_wallpaper % 5]; int strength = ui_wallpaper ? 1 : 3;   // los de color, bien visibles
     for (int y = 0; y < H; y++) {
         u32 *row = wall.px + (long)y * wall.stride;
         for (int x = 0; x < W; x++) {
             long dx = x - cx, dy = (y - cy) * 2, d = (dx * dx + dy * dy) / (R > 0 ? R : 1);
             int t = d >= R ? 0 : (int)(28 - 28 * d / R);          // 0..28: apenas perceptible
-            row[x] = mix(C_BG, 0x2A2A2F, t * 255 / 28 / 3);
+            row[x] = mix(C_BG, glow, t * 255 / 28 / strength);
         }
     }
     blit(&login_bg, 0, 0, &wall, 0, 0, W, H);
@@ -399,7 +402,7 @@ static void draw_isla(Surf *s) {
 static const char *cmd_names[] = { "Bloquear la sesión", "Reposo", "Reiniciar", "Apagar" };
 #define NCMDS 4
 static void sys_action(int i);
-static int lres[8], nres;                     // <APP_COUNT: app; 100+i: comando; 200: Mei
+static int lres[24], nres;                     // <APP_COUNT: app; 100+i: comando; 200: Mei
 static int lower(int c) { return (c >= 'A' && c <= 'Z') ? c + 32 : c; }
 static int contains(const char *h, const char *n) {
     if (!*n) return 1;
@@ -415,6 +418,7 @@ static void launcher_search(void) {
     for (int a = 0; a < APP_COUNT; a++) if (contains(apps[a].name, lq)) lres[nres++] = a;
     if (lqlen) for (int c = 0; c < NCMDS; c++) if (contains(cmd_names[c], lq)) lres[nres++] = 100 + c;
     if (lqlen) lres[nres++] = 200;
+    if (nres > 8) { if (lqlen) lres[7] = 200; nres = 8; }       // como mucho 8 filas
     if (lsel >= nres) lsel = nres ? nres - 1 : 0;
 }
 static int lw(void) { return screen_w < 700 ? screen_w - 40 : 600; }
@@ -520,6 +524,9 @@ static void smenu_toggle(int on) {
     smenu_damage();
 }
 static void power_now(int reboot);
+void ui_set_wallpaper(int k) { ui_wallpaper = k; make_wallpaper(); damage_all(); }
+void ui_set_widgets(int on) { ui_widgets_on = on; damage_all(); }
+void ui_system(int a) { sys_action(a); }
 static void sys_action(int i) {                      // 0 bloquear, 1 reposo, 2 reiniciar, 3 apagar
     smenu_toggle(0); launcher_toggle(0);
     if (i == 0) { state = ST_LOGIN; damage_all(); }
@@ -559,7 +566,7 @@ static void draw_launcher_anim(Surf *s) {
 static void draw_desktop(Surf *s) {
     blit(s, 0, 0, &wall, 0, 0, screen_w, screen_h);
     int v = anim_vis(&ian);                                    // entrada: el escritorio aparece suave
-    if (fade_begin(s, 0, 0, 420, screen_h - ISLA_H - 40)) { draw_widget(s); widgets_draw(s); fade_end(s, v * 255 / 256); }
+    if (fade_begin(s, 0, 0, 420, screen_h - ISLA_H - 40)) { draw_widget(s); if (ui_widgets_on) widgets_draw(s); fade_end(s, v * 255 / 256); }
     for (int i = 0; i < nz; i++) if (!wins[zorder[i]].minimized) draw_window(s, &wins[zorder[i]]);
     if (v >= 256) draw_isla(s);
     else if (fade_begin(s, isla_x - 30, isla_y - 30, isla_w + 60, ISLA_H + 120)) {
@@ -711,7 +718,7 @@ static void on_click(int x, int y) {
         return;
     }
     if (hi != -2) return;
-    if (!win_at(x, y) && widgets_click(x, y)) return;      // tarjetas del escritorio
+    if (!win_at(x, y) && ui_widgets_on && widgets_click(x, y)) return;      // tarjetas del escritorio
     for (int i = nz - 1; i >= 0; i--) {                     // de arriba a abajo
         struct win *w = &wins[zorder[i]];
         if (w->minimized || w->closing || x < w->x || x >= w->x + w->w || y < w->y || y >= w->y + w->h) continue;

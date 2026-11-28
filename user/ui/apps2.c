@@ -1,0 +1,341 @@
+// Bega OS — más apps: Archivos, Ajustes, Calculadora y Reloj. Creado por Arnau.
+#include "ui.h"
+#include "fs.h"
+#define H_NET H_NET_
+
+static int inr(int x, int y, int rx, int ry, int rw, int rh) { return x >= rx && x < rx + rw && y >= ry && y < ry + rh; }
+static void button(Surf *s, int x, int y, int w, int h, const char *t, int on) {
+    rrect(s, x, y, w, h, h / 2 < 12 ? h / 2 : 12, on ? C_TXT : C_PANEL2, 255);
+    text_c(s, &F16, x + w / 2, y + (h - 18) / 2, t, on ? C_BG : C_TXT);
+}
+
+// =================== Archivos ===================
+struct files { int dir, sel, scroll, kids[160], nk; };
+void files_open(struct win *w) {
+    struct files *f = w->state ? w->state : (w->state = ui_alloc(sizeof(struct files)));
+    fs_init(info.user);
+    if (!fs_node(f->dir) || !fs_node(f->dir)->dir) f->dir = fs_home();
+    f->sel = -1; f->scroll = 0;
+}
+static void folder_icon(Surf *s, int x, int y, int dir) {
+    if (dir) { rrect(s, x, y + 3, 10, 5, 2, 0x8AB4F8, 255); rrect(s, x, y + 6, 22, 15, 3, 0x8AB4F8, 255); }
+    else { rrect(s, x + 3, y, 16, 21, 3, C_TXT2, 255); fill(s, x + 6, y + 6, 10, 1, C_PANEL); fill(s, x + 6, y + 10, 10, 1, C_PANEL); fill(s, x + 6, y + 14, 7, 1, C_PANEL); }
+}
+#define FROW 34
+#define FLIST_W 300
+void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
+    struct files *f = w->state;
+    if (!fs_node(f->dir)) f->dir = fs_home();
+    fill(s, x, y, ww, hh, C_PANEL);
+    // barra: subir + ruta
+    fill(s, x, y, ww, 52, C_PANEL2); fill(s, x, y + 52, ww, 1, C_LINE);
+    button(s, x + 12, y + 10, 82, 32, "Subir", 0);
+    button(s, x + 100, y + 10, 92, 32, "Inicio", 0);
+    char p[200]; fs_path(f->dir, p, 200);
+    text(s, &F16, x + 206, y + 17, p, C_TXT2);
+    // lista
+    f->nk = fs_children(f->dir, f->kids, 160);
+    int ly = y + 60, lh = hh - 60, rows = lh / FROW;
+    if (f->scroll > f->nk - rows) f->scroll = f->nk - rows; if (f->scroll < 0) f->scroll = 0;
+    if (!f->nk) text(s, &F16, x + 20, ly + 10, "Carpeta vacía", C_TXT3);
+    for (int i = f->scroll; i < f->nk && (i - f->scroll) < rows; i++) {
+        struct fnode *n = fs_node(f->kids[i]); int ry = ly + (i - f->scroll) * FROW;
+        if (f->kids[i] == f->sel) rrect(s, x + 8, ry, FLIST_W - 8, FROW - 2, 8, C_HOVER, 255);
+        folder_icon(s, x + 18, ry + 5, n->dir);
+        char nm[60]; ustrcpy(nm, n->name, 40); if (ustrlen(n->name) > 30) { nm[28] = 0; ustrcat(nm, "...", 60); }
+        text(s, &F16, x + 52, ry + 7, nm, C_TXT);
+        if (!n->dir) { char b[24], z[24]; ustrcpy(b, itoa_u(z, (u64)n->size), 24); ustrcat(b, " B", 24); text(s, &F16, x + FLIST_W - 12 - text_w(&F16, b), ry + 7, b, C_TXT3); }
+    }
+    // vista previa
+    int px = x + FLIST_W + 12, pw = ww - FLIST_W - 24;
+    fill(s, x + FLIST_W + 4, ly, 1, lh - 8, C_LINE);
+    struct fnode *sn = fs_node(f->sel);
+    if (!sn) {
+        int fi, di, by; fs_count(&fi, &di, &by);
+        text(s, &B16, px, ly + 8, "Archivos de Bega", C_TXT);
+        text(s, &F16, px, ly + 36, "Pulsa una carpeta para entrar y un archivo", C_TXT2);
+        text(s, &F16, px, ly + 58, "para ver lo que tiene.", C_TXT2);
+        char b[96], z[24]; ustrcpy(b, itoa_u(z, (u64)fi), 96); ustrcat(b, " archivos · ", 96); ustrcat(b, itoa_u(z, (u64)di), 96); ustrcat(b, " carpetas", 96);
+        text(s, &F16, px, ly + 96, b, C_TXT3);
+        text(s, &F16, px, ly + 118, "Se guardan en memoria: se borran al apagar.", C_TXT3);
+        text(s, &F16, px, ly + 140, "En la Terminal: ls, cd, mkdir, eco hola > a.txt", C_TXT3);
+        return;
+    }
+    text(s, &B16, px, ly + 8, sn->name, C_TXT);
+    if (sn->dir) { text(s, &F16, px, ly + 36, "Carpeta.", C_TXT3); return; }
+    int yy = ly + 40, maxy = y + hh - 22, cw = 0, k = 0; char line[160];
+    const char *d = sn->data ? sn->data : "";
+    for (int i = 0; ; i++) {
+        char c = d[i];
+        if (!c || c == '\n' || (k > 10 && (cw = text_w(&MONO, line)) > pw - 20)) {
+            line[k] = 0; if (yy < maxy) text(s, &MONO, px, yy, line, C_TXT2); yy += 18; k = 0;
+            if (!c) break; if (c != '\n') line[k++] = c; line[k] = 0; continue;
+        }
+        if (k < 158) { line[k++] = c; line[k] = 0; }
+    }
+    if (!sn->size) text(s, &F16, px, ly + 40, "(archivo vacío)", C_TXT3);
+}
+void files_click(struct win *w, int x, int y) {
+    struct files *f = w->state;
+    if (y < 52) {
+        if (inr(x, y, 12, 10, 82, 32)) { struct fnode *n = fs_node(f->dir); if (n && n->parent >= 0) { f->sel = f->dir; f->dir = n->parent; f->scroll = 0; } }
+        else if (inr(x, y, 100, 10, 92, 32)) { f->dir = fs_home(); f->sel = -1; f->scroll = 0; }
+        damage_win(w); return;
+    }
+    if (x < FLIST_W) {
+        int i = f->scroll + (y - 60) / FROW;
+        if (y >= 60 && i >= 0 && i < f->nk) {
+            int id = f->kids[i];
+            if (fs_node(id)->dir) { f->dir = id; f->sel = -1; f->scroll = 0; } else f->sel = id;
+        }
+    }
+    damage_win(w);
+}
+void files_scroll(struct win *w, int d) { struct files *f = w->state; f->scroll -= d; damage_win(w); }
+
+// =================== Calculadora ===================
+// Números en coma fija (6 decimales) con enteros de 64 bits: los programas de Bega aún no usan la coma flotante.
+#define FX 1000000LL
+struct calc { long long acc, cur; int op, fresh, dec, err; char disp[40]; };
+static void fx_str(long long v, char *o) {
+    char t[40]; int k = 0, neg = v < 0; unsigned long long a = (unsigned long long)(neg ? -v : v);
+    unsigned long long ip = a / FX, fp = a % FX;
+    char ib[24]; int n = 0; do { ib[n++] = (char)('0' + ip % 10); ip /= 10; } while (ip);
+    if (neg) t[k++] = '-';
+    for (int i = n - 1; i >= 0; i--) { t[k++] = ib[i]; if (i && i % 3 == 0) t[k++] = '.'; }
+    if (fp) { t[k++] = ','; char fb[7]; for (int i = 5; i >= 0; i--) { fb[i] = (char)('0' + fp % 10); fp /= 10; } int e = 6; while (e && fb[e - 1] == '0') e--; for (int i = 0; i < e; i++) t[k++] = fb[i]; }
+    t[k] = 0; ustrcpy(o, t, 40);
+}
+static void calc_show(struct calc *c) { if (c->err) ustrcpy(c->disp, "Error", 40); else fx_str(c->cur, c->disp); }
+void calc_open(struct win *w) {
+    struct calc *c = w->state ? w->state : (w->state = ui_alloc(sizeof(struct calc)));
+    c->acc = 0; c->cur = 0; c->op = 0; c->fresh = 1; c->dec = 0; c->err = 0; calc_show(c);
+}
+static long long fx_apply(long long a, long long b, int op, int *err) {
+    if (op == '+') return a + b;
+    if (op == '-') return a - b;
+    int neg = (a < 0) != (b < 0); long long x = a < 0 ? -a : a, y = b < 0 ? -b : b, r;
+    if (op == '*') {                                               // (xi + xf)·y sin desbordar
+        long long xi = x / FX, xf = x % FX, yi = y / FX, yf = y % FX;
+        r = xi * y + xf * yi + xf * yf / FX;
+    } else if (op == '/') {
+        if (!y) { *err = 1; return 0; }
+        r = x / y; long long rem = x % y;
+        for (int i = 0; i < 6; i++) { rem *= 10; r = r * 10 + rem / y; rem %= y; }
+    } else return b;
+    return neg ? -r : r;
+}
+// Cuentas escritas (Terminal: calc 12,5 * 3 + (4 / 3)) con la misma coma fija
+static const char *ep; static int eerr;
+static void esp(void) { while (*ep == ' ') ep++; }
+static long long e_add(void);
+static long long e_atom(void) {
+    esp();
+    if (*ep == '(') { ep++; long long v = e_add(); esp(); if (*ep == ')') ep++; else eerr = 1; return v; }
+    if (*ep == '-') { ep++; return -e_atom(); }
+    if (*ep == '+') { ep++; return e_atom(); }
+    if (!((*ep >= '0' && *ep <= '9') || *ep == '.' || *ep == ',')) { eerr = 1; return 0; }
+    long long ip = 0, fp = 0, p = FX;
+    while (*ep >= '0' && *ep <= '9') { if (ip < 100000000000LL) ip = ip * 10 + (*ep - '0'); ep++; }
+    if (*ep == '.' || *ep == ',') { ep++; while (*ep >= '0' && *ep <= '9') { if (p > 1) { p /= 10; fp += (*ep - '0') * p; } ep++; } }
+    return ip * FX + fp;
+}
+static long long e_mul(void) {
+    long long v = e_atom();
+    for (;;) { esp(); char o = *ep;
+        if (o == '*' || o == 'x' || o == '/' || o == ':' || o == '%') { ep++; long long r = e_atom();
+            if (o == '%') { if (!r) { eerr = 2; return 0; } v = v % r; } else v = fx_apply(v, r, o == '*' || o == 'x' ? '*' : '/', &eerr); }
+        else return v; }
+}
+static long long e_add(void) {
+    long long v = e_mul();
+    for (;;) { esp(); char o = *ep; if (o == '+' || o == '-') { ep++; long long r = e_mul(); v = o == '+' ? v + r : v - r; } else return v; }
+}
+int calc_eval(const char *expr, char *out, int max) {
+    ep = expr; eerr = 0; long long v = e_add(); esp();
+    if (eerr == 2 || (eerr == 1 && !*ep && v == 0 && 0)) { ustrcpy(out, "No se puede dividir entre cero", max); return 0; }
+    if (eerr || *ep) { ustrcpy(out, "No entiendo la cuenta. Ejemplo: calc (12,5 + 3) * 2", max); return 0; }
+    char b[40]; fx_str(v, b); ustrcpy(out, b, max); return 1;
+}
+static void calc_press(struct calc *c, int k) {                // k: '0'..'9', ',', + - * / = C % ±
+    if (c->err && k != 'C') return;
+    if (k >= '0' && k <= '9') {
+        if (c->fresh) { c->cur = 0; c->dec = 0; c->fresh = 0; }
+        long long d = k - '0';
+        if (!c->dec) { if (c->cur < 100000000000LL * FX && c->cur > -100000000000LL * FX) c->cur = c->cur * 10 + (c->cur < 0 ? -d : d) * FX; }
+        else if (c->dec < 7) { long long p = FX; for (int i = 0; i < c->dec; i++) p /= 10; c->cur += (c->cur < 0 ? -d : d) * p; c->dec++; }
+    } else if (k == ',') { if (c->fresh) { c->cur = 0; c->fresh = 0; } if (!c->dec) c->dec = 1; }
+    else if (k == 'C') { c->acc = c->cur = 0; c->op = 0; c->fresh = 1; c->dec = 0; c->err = 0; }
+    else if (k == 'n') c->cur = -c->cur;
+    else if (k == '%') c->cur = c->op ? fx_apply(c->acc, c->cur, '*', &c->err) / 100 : c->cur / 100;
+    else if (k == '=' ) { if (c->op) { c->cur = fx_apply(c->acc, c->cur, c->op, &c->err); c->op = 0; } c->fresh = 1; c->dec = 0; }
+    else { if (c->op && !c->fresh) c->cur = fx_apply(c->acc, c->cur, c->op, &c->err); c->acc = c->cur; c->op = k; c->fresh = 1; c->dec = 0; }
+    calc_show(c);
+}
+static const char *CK[5][4] = { { "C", "±", "%", "÷" }, { "7", "8", "9", "×" }, { "4", "5", "6", "-" }, { "1", "2", "3", "+" }, { "0", "", ",", "=" } };
+static const char CV[5][4] = { { 'C', 'n', '%', '/' }, { '7', '8', '9', '*' }, { '4', '5', '6', '-' }, { '1', '2', '3', '+' }, { '0', '0', ',', '=' } };
+#define CB_Y 120
+void calc_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
+    struct calc *c = w->state;
+    fill(s, x, y, ww, hh, C_PANEL);
+    if (c->op) { char o[2] = { (char)c->op, 0 }; char a[40]; fx_str(c->acc, a); ustrcat(a, " ", 40); ustrcat(a, o, 40); text(s, &F16, x + ww - 20 - text_w(&F16, a), y + 18, a, C_TXT3); }
+    const struct font *f = text_w(&L64, c->disp) < ww - 40 ? &L64 : text_w(&L40, c->disp) < ww - 40 ? &L40 : &B24;
+    text(s, f, x + ww - 20 - text_w(f, c->disp), y + 40 + (64 - f->h) / 2, c->disp, C_TXT);
+    int bw = (ww - 20 - 30) / 4, bh = (hh - CB_Y - 20 - 40) / 5;
+    for (int r = 0; r < 5; r++) for (int k = 0; k < 4; k++) {
+        if (r == 4 && k == 1) continue;
+        int bx = x + 10 + k * (bw + 10), by = y + CB_Y + r * (bh + 10), w2 = (r == 4 && k == 0) ? bw * 2 + 10 : bw;
+        int opk = k == 3, on = opk && c->op == CV[r][k] && c->fresh;
+        u32 bg = on ? C_TXT : opk ? 0x3A3A40 : r == 0 ? 0x2F2F34 : C_PANEL2;
+        rrect(s, bx, by, w2, bh, 14, bg, 255);
+        text_c(s, &B24, bx + w2 / 2, by + (bh - 30) / 2, CK[r][k], on ? C_BG : C_TXT);
+    }
+}
+void calc_click(struct win *w, int x, int y) {
+    struct calc *c = w->state; int ww = apps[APP_CALC].w, hh = apps[APP_CALC].h;
+    int bw = (ww - 20 - 30) / 4, bh = (hh - CB_Y - 20 - 40) / 5;
+    for (int r = 0; r < 5; r++) for (int k = 0; k < 4; k++) {
+        if (r == 4 && k == 1) continue;
+        int bx = 10 + k * (bw + 10), by = CB_Y + r * (bh + 10), w2 = (r == 4 && k == 0) ? bw * 2 + 10 : bw;
+        if (inr(x, y, bx, by, w2, bh)) { calc_press(c, CV[r][k]); damage_win(w); return; }
+    }
+}
+void calc_key(struct win *w, int cp, int code) {
+    struct calc *c = w->state;
+    if (code == K_ENTER) calc_press(c, '=');
+    else if (code == K_BACKSPACE || code == K_ESC) calc_press(c, 'C');
+    else if (cp >= '0' && cp <= '9') calc_press(c, cp);
+    else if (cp == '.' || cp == ',') calc_press(c, ',');
+    else if (cp == '+' || cp == '-' || cp == '*' || cp == '/' || cp == '%' || cp == '=') calc_press(c, cp == 'x' ? '*' : cp);
+    else if (cp == 'x') calc_press(c, '*');
+    else return;
+    damage_win(w);
+}
+
+// =================== Reloj ===================
+struct clockapp { int running; u64 t0, acc; };
+void clock_open(struct win *w) { if (!w->state) w->state = ui_alloc(sizeof(struct clockapp)); }
+static u64 now_ms_(void) { return bega_time() / 1000000; }
+static const int QT[4] = { 1, 5, 10, 25 };
+void clock_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
+    struct clockapp *c = w->state;
+    fill(s, x, y, ww, hh, C_PANEL);
+    char t[16], d[64]; clock_str(t, 1); date_str(d);
+    text_c(s, &L64, x + ww / 2, y + 22, t, C_TXT);
+    text_c(s, &F16, x + ww / 2, y + 100, d, C_TXT2);
+    // cronómetro
+    int cy = y + 146;
+    fill(s, x + 20, cy - 12, ww - 40, 1, C_LINE);
+    text(s, &B16, x + 24, cy, "Cronómetro", C_TXT);
+    u64 ms = c->acc + (c->running ? now_ms_() - c->t0 : 0);
+    char sw[32], n[24]; u64 m = ms / 60000, sec = ms / 1000 % 60, cs = ms / 10 % 100;
+    ustrcpy(sw, itoa_u(n, m), 32); ustrcat(sw, ":", 32); if (sec < 10) ustrcat(sw, "0", 32); ustrcat(sw, itoa_u(n, sec), 32);
+    ustrcat(sw, ",", 32); if (cs < 10) ustrcat(sw, "0", 32); ustrcat(sw, itoa_u(n, cs), 32);
+    text(s, &L40, x + 24, cy + 28, sw, C_TXT);
+    button(s, x + ww - 230, cy + 34, 100, 36, c->running ? "Parar" : "Empezar", c->running);
+    button(s, x + ww - 120, cy + 34, 96, 36, "Reiniciar", 0);
+    // temporizadores
+    int ty = cy + 104;
+    fill(s, x + 20, ty - 12, ww - 40, 1, C_LINE);
+    text(s, &B16, x + 24, ty, "Temporizador rápido", C_TXT);
+    for (int i = 0; i < 4; i++) { char b[16]; ustrcpy(b, itoa_u(n, (u64)QT[i]), 16); ustrcat(b, " min", 16); button(s, x + 24 + i * 104, ty + 30, 94, 34, b, 0); }
+    text(s, &F16, x + 24, ty + 76, "Alarmas: en la Terminal, «alarma 07:30 motivo», o díselo a Mei.", C_TXT3);
+    int ly = ty + 106; char it[96]; u64 left; int shown = 0;
+    for (int i = 0; i < 8; i++) {
+        int k = mei_item(i, it, 96, &left); if (k != 1) break;
+        char b[140]; ustrcpy(b, it, 140); ustrcat(b, " — ", 140);
+        u64 mm = left / 60, ss = left % 60; ustrcat(b, itoa_u(n, mm), 140); ustrcat(b, " min ", 140); ustrcat(b, itoa_u(n, ss), 140); ustrcat(b, " s", 140);
+        if (ly + i * 24 < y + hh - 20) text(s, &F16, x + 24, ly + i * 24, b, C_TXT2);
+        shown++;
+    }
+    if (!shown) text(s, &F16, x + 24, ly, "Sin avisos en marcha.", C_TXT3);
+    if (c->running) damage(x, cy + 20, ww / 2, 60);               // el cronómetro corre a 60 fps
+}
+void clock_tick(struct win *w) { damage_win(w); }
+void clock_click(struct win *w, int x, int y) {
+    struct clockapp *c = w->state; int ww = apps[APP_CLOCK].w;
+    int cy = 146, ty = cy + 104;
+    if (inr(x, y, ww - 230, cy + 34, 100, 36)) { if (c->running) { c->acc += now_ms_() - c->t0; c->running = 0; } else { c->t0 = now_ms_(); c->running = 1; } }
+    else if (inr(x, y, ww - 120, cy + 34, 96, 36)) { c->running = 0; c->acc = 0; }
+    else for (int i = 0; i < 4; i++) if (inr(x, y, 24 + i * 104, ty + 30, 94, 34)) {
+        char q[64] = "temporizador ", n[24], out[120]; ustrcat(q, itoa_u(n, (u64)QT[i]), 64); ustrcat(q, " min", 64);
+        mei_answer(q, out, 120); notify("Temporizador", out);
+    }
+    damage_win(w);
+}
+
+// =================== Ajustes ===================
+struct settings { int tab; };
+void settings_open(struct win *w) { if (!w->state) w->state = ui_alloc(sizeof(struct settings)); }
+static const char *TABS[] = { "Apariencia", "Escritorio", "Sistema", "Red", "Privacidad" };
+#define NTABS 5
+static const char *WALLS[] = { "Grafito", "Noche", "Aurora", "Atardecer", "Bosque" };
+static const u32 WALLC[] = { 0x2A2A2F, 0x1E2A4A, 0x1F3D3A, 0x4A2A2A, 0x22351F };
+void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
+    struct settings *st = w->state;
+    fill(s, x, y, ww, hh, C_PANEL);
+    fill(s, x, y, 180, hh, C_PANEL2); fill(s, x + 180, y, 1, hh, C_LINE);
+    for (int i = 0; i < NTABS; i++) {
+        if (i == st->tab) rrect(s, x + 8, y + 12 + i * 40, 164, 34, 9, C_HOVER, 255);
+        text(s, &F16, x + 22, y + 20 + i * 40, TABS[i], i == st->tab ? C_TXT : C_TXT2);
+    }
+    int px = x + 204, py = y + 20; char b[128], n[24];
+    text(s, &B24, px, py, TABS[st->tab], C_TXT); py += 50;
+    if (st->tab == 0) {
+        text(s, &B16, px, py, "Fondo de pantalla", C_TXT); py += 30;
+        for (int i = 0; i < 5; i++) {
+            int bx = px + i * 92;
+            rrect(s, bx, py, 80, 54, 10, WALLC[i], 255);
+            if (ui_wallpaper == i) rrect_line(s, bx - 3, py - 3, 86, 60, 12, C_TXT, 255);
+            text_c(s, &F16, bx + 40, py + 62, WALLS[i], ui_wallpaper == i ? C_TXT : C_TXT2);
+        }
+        py += 104;
+        text(s, &F16, px, py, "Los cambios duran hasta que apagues: Bega aún no guarda", C_TXT3);
+        text(s, &F16, px, py + 22, "ajustes en disco.", C_TXT3);
+    } else if (st->tab == 1) {
+        text(s, &F16, px, py + 6, "Widgets del escritorio (tiempo, calendario, sistema, Mei)", C_TXT2);
+        button(s, px, py + 36, 150, 36, ui_widgets_on ? "Activados" : "Desactivados", ui_widgets_on);
+        text(s, &F16, px, py + 96, "Atajos: Ctrl+Espacio buscar · Ctrl+T Terminal · Ctrl+M Mei", C_TXT3);
+        text(s, &F16, px, py + 118, "Ctrl+W cerrar ventana · Ctrl+Tab cambiar · Ctrl+L bloquear", C_TXT3);
+    } else if (st->tab == 2) {
+        info_refresh();
+        ustrcpy(b, "Bega OS ", 128); ustrcat(b, info.version, 128); ustrcat(b, " · ", 128); ustrcat(b, info.arch, 128); text(s, &F16, px, py, b, C_TXT); py += 28;
+        ustrcpy(b, "Procesador: ", 128); ustrcat(b, itoa_u(n, info.ncpu), 128); ustrcat(b, " núcleos", 128); text(s, &F16, px, py, b, C_TXT2); py += 26;
+        ustrcpy(b, "Memoria: ", 128); ustrcat(b, itoa_u(n, (info.mem_total - info.mem_free) >> 20), 128); ustrcat(b, " de ", 128); ustrcat(b, itoa_u(n, info.mem_total >> 20), 128); ustrcat(b, " MiB en uso", 128); text(s, &F16, px, py, b, C_TXT2); py += 26;
+        ustrcpy(b, "Pantalla: ", 128); ustrcat(b, itoa_u(n, (u64)screen_w), 128); ustrcat(b, " × ", 128); ustrcat(b, itoa_u(n, (u64)screen_h), 128); text(s, &F16, px, py, b, C_TXT2); py += 26;
+        ustrcpy(b, "Procesos: ", 128); ustrcat(b, itoa_u(n, info.nproc), 128); text(s, &F16, px, py, b, C_TXT2); py += 26;
+        u64 up = info.uptime_ns / 1000000000ull; ustrcpy(b, "Encendido: ", 128); ustrcat(b, itoa_u(n, up / 3600), 128); ustrcat(b, " h ", 128); ustrcat(b, itoa_u(n, up / 60 % 60), 128); ustrcat(b, " min", 128); text(s, &F16, px, py, b, C_TXT2); py += 40;
+        button(s, px, py, 130, 36, "Bloquear", 0); button(s, px + 140, py, 130, 36, "Reiniciar", 0); button(s, px + 280, py, 130, 36, "Apagar", 0);
+    } else if (st->tab == 3) {
+        struct bega_net_status ns;
+        if (bega_net_status(H_NET, &ns) < 0) { text(s, &F16, px, py, "Sin acceso a la red.", C_TXT2); return; }
+        ustrcpy(b, "Tarjeta: ", 128); ustrcat(b, ns.nic, 128); text(s, &F16, px, py, b, C_TXT); py += 28;
+        if (ns.have_ip) {
+            ustrcpy(b, "Dirección IP: ", 128); for (int i = 0; i < 4; i++) { ustrcat(b, itoa_u(n, (ns.ip >> (24 - 8 * i)) & 255), 128); if (i < 3) ustrcat(b, ".", 128); }
+            text(s, &F16, px, py, b, C_TXT2); py += 26;
+            ustrcpy(b, "Router: ", 128); for (int i = 0; i < 4; i++) { ustrcat(b, itoa_u(n, (ns.gw >> (24 - 8 * i)) & 255), 128); if (i < 3) ustrcat(b, ".", 128); }
+            text(s, &F16, px, py, b, C_TXT2); py += 26;
+        } else { text(s, &F16, px, py, "Esperando dirección IP (DHCP)...", C_TXT2); py += 26; }
+        text(s, &F16, px, py + 10, "Bega usa su propia pila TCP/IP (DHCP, DNS, TCP, TLS 1.3).", C_TXT3);
+    } else {
+        text(s, &F16, px, py, "Cada app solo tiene los permisos que necesita (botón «permisos»", C_TXT2);
+        text(s, &F16, px, py + 22, "en cada ventana). Bega Web no puede leer tus archivos.", C_TXT2);
+        text(s, &F16, px, py + 56, "Bega Web: sin anuncios ni rastreadores; las cookies se borran al apagar.", C_TXT2);
+        text(s, &F16, px, py + 78, "Mei funciona en tu equipo: no envía nada a internet.", C_TXT2);
+        text(s, &F16, px, py + 112, "Contraseña de fábrica: bega.", C_TXT3);
+    }
+}
+void settings_click(struct win *w, int x, int y) {
+    struct settings *st = w->state;
+    if (x < 180) { int i = (y - 12) / 40; if (i >= 0 && i < NTABS) st->tab = i; damage_win(w); return; }
+    int px = 204, py = 70;
+    if (st->tab == 0) { for (int i = 0; i < 5; i++) if (inr(x, y, px + i * 92, py + 30, 80, 54)) ui_set_wallpaper(i); }
+    else if (st->tab == 1) { if (inr(x, y, px, py + 36, 150, 36)) ui_set_widgets(!ui_widgets_on); }
+    else if (st->tab == 2) {
+        int by = py + 28 + 26 * 5 + 40;
+        if (inr(x, y, px, by, 130, 36)) ui_system(0);
+        else if (inr(x, y, px + 140, by, 130, 36)) ui_system(2);
+        else if (inr(x, y, px + 280, by, 130, 36)) ui_system(3);
+    }
+    damage_win(w);
+}
