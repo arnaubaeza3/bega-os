@@ -25,13 +25,13 @@ __attribute__((used, section(".limine_requests")))
 static volatile struct limine_date_at_boot_request date_request = {
     .id = LIMINE_DATE_AT_BOOT_REQUEST_ID, .revision = 0 };
 
-static u64 boot_epoch;
+static u64 boot_epoch; static int fw_local;    // fw_local: el firmware ya da la hora LOCAL
 void session_mark_ui_start(void) {
     ui_start_ns = arch_time_ns();
     u64 e = arch_rtc_epoch();                                // reloj propio de la máquina, si lo conocemos
     if (e) boot_epoch = e - ui_start_ns / 1000000000ull;     // hora real del "instante 0"
     else if (date_request.response && date_request.response->timestamp > 0)
-        boot_epoch = (u64)date_request.response->timestamp;  // si no, la del firmware
+        boot_epoch = (u64)date_request.response->timestamp, fw_local = 1;  // si no, la del firmware (UEFI suele guardarla en hora local)
 }
 
 // Un "tic" por segundo para la interfaz (reloj, monitor). Va por el mismo
@@ -118,7 +118,7 @@ long sys_info(struct proc *p, u64 h, u64 buf) {
     for (int i = 0; v[i] && i < 15; i++) info.version[i] = v[i];
     for (int i = 0; ar[i] && i < 23; i++) info.arch[i] = ar[i];
     info.fb_w = display_w; info.fb_h = display_h; info.fb_pitch = display_pitch;
-    info.epoch = boot_epoch; info.tz_min = BEGA_TZ_MIN;      // la hora no es secreta
+    info.epoch = boot_epoch; info.tz_min = fw_local ? 0 : BEGA_TZ_MIN;      // la hora no es secreta
     return user_copy_out(p, buf, &info, sizeof info) ? 0 : E_FAULT;
 }
 
