@@ -341,10 +341,6 @@ Hasta aquí todo corría **dentro** del kernel. Ahora hay **programas**: código
 
 **Fallos encontrados en las pruebas:** (1) la interfaz borraba la respuesta del llavero *antes* de leerla, y el login siempre fallaba; (2) con un núcleo sin tick, un núcleo dormido no actualizaba su tiempo ocioso hasta despertar, y el Monitor marcaba 100 % en núcleos parados. Ahora se suma también el sueño en curso.
 
-| Login | Escritorio | Mei |
-|---|---|---|
-| ![login](docs/login.png) | ![escritorio](docs/escritorio.png) | ![mei](docs/mei.png) |
-
 **Probado** en x86 (BIOS) y ARM64 (UEFI), con 4 núcleos: login, contraseña incorrecta (sacudida y espera), lanzador, ventanas, Terminal, Monitor y Mei.
 
 ### Versión 0.10 — Funciona en tu Mac: USB, programas fuera del núcleo y Mei ✅
@@ -366,6 +362,19 @@ Hasta aquí todo corría **dentro** del kernel. Ahora hay **programas**: código
 - **Widget** de cristal con la hora en grande, la fecha y lo próximo de Mei (aviso o nota).
 - Notificaciones de Mei con su icono.
 - **Atajos:** Ctrl+M (Mei), Ctrl+T (Terminal), Ctrl+W (cerrar ventana), Ctrl+Tab (cambiar de ventana), Ctrl+Espacio (lanzador).
+
+### Versión 0.11 — Estilo "Grafito" ✅
+Un rediseño completo para que Bega se vea **elegante y sobrio**:
+- **Tipografía de verdad:** antes el texto usaba una letra de consola (Terminus), cuadrada y monoespaciada. Ahora usa **Inter**, una tipografía moderna y libre, con **antialiasing**: cada letra se guarda como un mapa de opacidad y se mezcla con el fondo píxel a píxel. La hora del login va en Inter Display Light, fina y grande. La Terminal usa DejaVu Sans Mono. Las letras se generan al compilar con `tools/ttf2aa.py`; Bega no necesita un motor de fuentes dentro.
+- **Paleta Grafito:** gris carbón con un único tono claro. Sin degradados de colores ni auroras: el fondo es casi liso, con una luz muy suave arriba.
+- **Iconos monocromos**, dibujados por código: gris con el trazo claro, o invertido para el botón de Bega.
+- **Ventanas y paneles lisos** con un filo de 1 px y una sombra suave. Los botones de minimizar y cerrar son solo un trazo.
+- **Login minimalista:** hora grande, avatar, campo de contraseña y nada más.
+- **Mei** habla con tildes y signos de apertura (¿?, ¡!, «»).
+
+| Login | Mei | Monitor |
+|---|---|---|
+| ![login](docs/login.png) | ![mei](docs/mei.png) | ![monitor](docs/monitor.png) |
 
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
