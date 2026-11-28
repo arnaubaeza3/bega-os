@@ -448,6 +448,10 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - Las webs que esconden elementos con el atributo HTML `hidden` (avisos, menús plegados de GitHub, etc.) ya no los muestran.
 - Las listas con elementos vacíos ya no dibujan viñetas montadas.
 
+### Versión 0.24 — Los resultados de búsqueda ya se abren ✅
+- Los buscadores no enlazan directamente a la web: pasan por una página intermedia que salta con JavaScript (`duckduckgo.com/l/?uddg=...`, `google.com/url?q=...`). Bega Web ahora saca el destino real del enlace y va directo, así que al pulsar un resultado se abre la web.
+- También sigue las redirecciones con `<meta http-equiv="refresh">`, que usan muchas webs antiguas y páginas de aviso.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
