@@ -8,6 +8,7 @@
 //  - El fondo y su versión desenfocada (el "cristal") se calculan UNA vez
 //    al arrancar: el efecto cristal no cuesta nada por fotograma.
 #include "ui.h"
+#include "fs.h"
 
 struct bega_info info;
 i64 h_sysinfo = -1, h_power = -1;
@@ -524,8 +525,8 @@ static void smenu_toggle(int on) {
     smenu_damage();
 }
 static void power_now(int reboot);
-void ui_set_wallpaper(int k) { ui_wallpaper = k; make_wallpaper(); damage_all(); }
-void ui_set_widgets(int on) { ui_widgets_on = on; damage_all(); }
+void ui_set_wallpaper(int k) { ui_wallpaper = k; make_wallpaper(); damage_all(); fs_set[0] = k + 1; fs_mark_dirty(); }
+void ui_set_widgets(int on) { ui_widgets_on = on; damage_all(); fs_set[1] = on ? 1 : 2; fs_mark_dirty(); }
 void ui_system(int a) { sys_action(a); }
 static void sys_action(int i) {                      // 0 bloquear, 1 reposo, 2 reiniciar, 3 apagar
     smenu_toggle(0); launcher_toggle(0);
@@ -588,6 +589,9 @@ static void draw_desktop(Surf *s) {
 static void desktop_enter(void) {
     state = ST_DESKTOP;
     info_refresh();
+    fs_init(info.user);                                   // archivos (y ajustes) desde el disco, si lo hay
+    if (fs_set[0] > 0 && fs_set[0] <= 5 && fs_set[0] - 1 != ui_wallpaper) { ui_wallpaper = fs_set[0] - 1; make_wallpaper(); }
+    if (fs_set[1]) ui_widgets_on = fs_set[1] == 1;
     char b[96] = "Bega lista en ", n[16];
     ustrcat(b, itoa_u(n, info.boot_ns / 1000000), 96); ustrcat(b, " ms", 96);
     char t[96]; mei_answer("hola", t, 96);           // Mei saluda según la hora del día
@@ -734,7 +738,16 @@ static void on_click(int x, int y) {
     }
 }
 
+static int super_down, super_used;
 static void on_key(int code, int val) {
+    // Tecla ⌘/Super: el buscador solo se abre si se pulsa y se suelta SOLA. Así los atajos del
+    // Mac (⌘⇧4 para capturas, ⌘Tab...) que VMware deja pasar no lo abren ni escriben nada.
+    if (code == 125 || code == 126) {
+        if (val == 1) { super_down = 1; super_used = 0; }
+        else if (!val) { if (super_down && !super_used && state == ST_DESKTOP) launcher_toggle(!launcher); super_down = 0; }
+        return;
+    }
+    if (super_down && val) { super_used = 1; if (code != 42 && code != 54 && code != 29 && code != 97) return; }
     if (code == 42 || code == 54) { shift = val != 0; return; }
     if (code == 29 || code == 97) { ctrl = val != 0; return; }
     if (code == 100) { altgr = val != 0; return; }
@@ -751,7 +764,7 @@ static void on_key(int code, int val) {
         damage(screen_w / 2 - 240, screen_h / 2 - 140, 480, 340);
         return;
     }
-    if ((ctrl && code == 57) || code == 125) { launcher_toggle(!launcher); return; }   // Ctrl+Espacio / tecla Super
+    if (ctrl && code == 57) { launcher_toggle(!launcher); return; }   // Ctrl+Espacio (la tecla Super, arriba)
     if (smenu && code == K_ESC) { smenu_toggle(0); return; }
     if (ctrl && code == 38) { sys_action(0); return; }                   // Ctrl+L: bloquear
     if (ctrl && !launcher) {                                       // atajos de teclado
@@ -789,6 +802,7 @@ static void on_tick(void) {
     mei_tick();
     damage(WG_X - 20, WG_Y - 20, WG_W + 40, WG_H + 40);     // el widget: reloj y cuenta atrás
     widgets_tick();
+    if (state == ST_DESKTOP) fs_tick();                   // guardar en el disco si algo cambió
     ui_fps = frames; ui_ms = worst; frames = 0; worst = 0;
     ui_draw_us = w_draw; ui_copy_us = w_copy; w_draw = w_copy = 0;
     if (toast_ttl > 0 && --toast_ttl == 0) anim_start(&tan, -1, 220);

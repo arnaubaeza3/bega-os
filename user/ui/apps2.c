@@ -57,7 +57,7 @@ void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         text(s, &F16, px, ly + 58, "para ver lo que tiene.", C_TXT2);
         char b[96], z[24]; ustrcpy(b, itoa_u(z, (u64)fi), 96); ustrcat(b, " archivos · ", 96); ustrcat(b, itoa_u(z, (u64)di), 96); ustrcat(b, " carpetas", 96);
         text(s, &F16, px, ly + 96, b, C_TXT3);
-        text(s, &F16, px, ly + 118, "Se guardan en memoria: se borran al apagar.", C_TXT3);
+        char ds[120]; fs_disk_status(ds, 120); text(s, &F16, px, ly + 118, ds, C_TXT3);
         text(s, &F16, px, ly + 140, "En la Terminal: ls, cd, mkdir, eco hola > a.txt", C_TXT3);
         return;
     }
@@ -290,8 +290,8 @@ void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
             text_c(s, &F16, bx + 40, py + 62, WALLS[i], ui_wallpaper == i ? C_TXT : C_TXT2);
         }
         py += 104;
-        text(s, &F16, px, py, "Los cambios duran hasta que apagues: Bega aún no guarda", C_TXT3);
-        text(s, &F16, px, py + 22, "ajustes en disco.", C_TXT3);
+        char ds[120]; int st2 = fs_disk_status(ds, 120);
+        text(s, &F16, px, py, st2 == 2 ? "Los ajustes se guardan en el disco." : "Sin disco donde guardar: los cambios duran hasta que apagues.", C_TXT3);
     } else if (st->tab == 1) {
         text(s, &F16, px, py + 6, "Widgets del escritorio (tiempo, calendario, sistema, Mei)", C_TXT2);
         button(s, px, py + 36, 150, 36, ui_widgets_on ? "Activados" : "Desactivados", ui_widgets_on);
@@ -304,6 +304,7 @@ void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         ustrcpy(b, "Memoria: ", 128); ustrcat(b, itoa_u(n, (info.mem_total - info.mem_free) >> 20), 128); ustrcat(b, " de ", 128); ustrcat(b, itoa_u(n, info.mem_total >> 20), 128); ustrcat(b, " MiB en uso", 128); text(s, &F16, px, py, b, C_TXT2); py += 26;
         ustrcpy(b, "Pantalla: ", 128); ustrcat(b, itoa_u(n, (u64)screen_w), 128); ustrcat(b, " × ", 128); ustrcat(b, itoa_u(n, (u64)screen_h), 128); text(s, &F16, px, py, b, C_TXT2); py += 26;
         ustrcpy(b, "Procesos: ", 128); ustrcat(b, itoa_u(n, info.nproc), 128); text(s, &F16, px, py, b, C_TXT2); py += 26;
+        { char ds[120]; fs_disk_status(ds, 120); text(s, &F16, px, py, ds, C_TXT2); py += 26; }
         u64 up = info.uptime_ns / 1000000000ull; ustrcpy(b, "Encendido: ", 128); ustrcat(b, itoa_u(n, up / 3600), 128); ustrcat(b, " h ", 128); ustrcat(b, itoa_u(n, up / 60 % 60), 128); ustrcat(b, " min", 128); text(s, &F16, px, py, b, C_TXT2); py += 40;
         button(s, px, py, 130, 36, "Bloquear", 0); button(s, px + 140, py, 130, 36, "Reiniciar", 0); button(s, px + 280, py, 130, 36, "Apagar", 0);
     } else if (st->tab == 3) {
@@ -332,7 +333,7 @@ void settings_click(struct win *w, int x, int y) {
     if (st->tab == 0) { for (int i = 0; i < 5; i++) if (inr(x, y, px + i * 92, py + 30, 80, 54)) ui_set_wallpaper(i); }
     else if (st->tab == 1) { if (inr(x, y, px, py + 36, 150, 36)) ui_set_widgets(!ui_widgets_on); }
     else if (st->tab == 2) {
-        int by = py + 28 + 26 * 5 + 40;
+        int by = py + 28 + 26 * 6 + 40;
         if (inr(x, y, px, by, 130, 36)) ui_system(0);
         else if (inr(x, y, px + 140, by, 130, 36)) ui_system(2);
         else if (inr(x, y, px + 280, by, 130, 36)) ui_system(3);

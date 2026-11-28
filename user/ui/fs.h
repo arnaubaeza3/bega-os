@@ -25,4 +25,10 @@ int  fs_children(int dir, int *out, int max);              // ordenados: carpeta
 void fs_path(int node, char *out, int max);
 int  fs_split(int cwd, const char *path, int *parent, char *leaf);   // padre existente + último nombre
 int  fs_count(int *files, int *dirs, int *bytes);
+// Disco: los archivos y los ajustes se guardan solos (fs_tick, cada segundo, si algo cambió)
+extern int fs_set[8];                 // 0: fondo de pantalla + 1, 1: widgets (1 apagados) + 1
+int  fs_disk_status(char *out, int max);
+int  fs_save(void);
+void fs_mark_dirty(void);
+void fs_tick(void);
 #endif

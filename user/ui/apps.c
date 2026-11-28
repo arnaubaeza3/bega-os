@@ -88,14 +88,55 @@ static const char *fs_err(int e) {
     return e == 1 ? "Ruta no válida." : e == 2 ? "Ya existe algo con ese nombre de otro tipo." : e == 3 ? "La carpeta /sistema es de solo lectura." : "No queda sitio para más archivos.";
 }
 static int fs_cmd(struct win *w, struct term *t, const char *c);
+
+// ---- Comodines: cat *, rm *.txt, ls doc*, cp *.txt Documentos ----
+static int wmatch(const char *p, const char *s) {
+    if (!*p) return !*s;
+    if (*p == '*') { for (;; s++) { if (wmatch(p + 1, s)) return 1; if (!*s) return 0; } }
+    if (!*s) return 0;
+    if (*p == '?' || *p == *s) return wmatch(p + 1, s + 1);
+    return 0;
+}
+static int has_wild(const char *a) { for (; *a; a++) if (*a == '*' || *a == '?') return 1; return 0; }
+static int glob_cmd(struct win *w, struct term *t, const char *c) {
+    // separa: comando [opción] patrón [destino]
+    char cmd[16], opt[8] = "", pat[TC], rest[TC] = ""; int k = 0; const char *p = c;
+    while (*p && *p != ' ' && k < 15) cmd[k++] = *p++; cmd[k] = 0; while (*p == ' ') p++;
+    if (p[0] == '-' && (p[1] == 'r' || p[1] == 'l') && (p[2] == ' ' || !p[2])) { opt[0] = '-'; opt[1] = p[1]; opt[2] = 0; p += 2; while (*p == ' ') p++; }
+    k = 0; while (*p && *p != ' ' && k < TC - 1) pat[k++] = *p++; pat[k] = 0; while (*p == ' ') p++;
+    k = 0; while (*p && k < TC - 1) rest[k++] = *p++; rest[k] = 0;
+    if (!has_wild(pat)) return 0;
+    int ok = !ustrcmp_(cmd, "cat") || !ustrcmp_(cmd, "rm") || !ustrcmp_(cmd, "ls") || !ustrcmp_(cmd, "cp") || !ustrcmp_(cmd, "mv") || !ustrcmp_(cmd, "dir");
+    if (!ok) return 0;
+    int sl = ustrlen(pat); while (sl > 0 && pat[sl - 1] != '/') sl--;
+    char dirp[TC]; ustrcpy(dirp, pat, TC); dirp[sl] = 0;
+    int dir = sl ? fs_lookup(t->cwd, dirp) : t->cwd;
+    if (dir < 0 || !fs_node(dir)->dir) { tputs(t, "No existe esa carpeta."); return 1; }
+    int kids[160], n = fs_children(dir, kids, 160), hits = 0;
+    char names[64][FS_NAME]; int nn = 0;
+    for (int i = 0; i < n && nn < 64; i++) if (wmatch(pat + sl, fs_node(kids[i])->name) && fs_node(kids[i])->name[0] != '.') ustrcpy(names[nn++], fs_node(kids[i])->name, FS_NAME);
+    for (int i = 0; i < nn; i++) {
+        char one[TC * 2]; ustrcpy(one, cmd, sizeof one); ustrcat(one, " ", sizeof one);
+        if (opt[0]) { ustrcat(one, opt, sizeof one); ustrcat(one, " ", sizeof one); }
+        ustrcat(one, dirp, sizeof one); ustrcat(one, names[i], sizeof one);
+        if (rest[0]) { ustrcat(one, " ", sizeof one); ustrcat(one, rest, sizeof one); }
+        if (!ustrcmp_(cmd, "cat") && nn > 1) { char h[TC]; ustrcpy(h, "== ", TC); ustrcat(h, names[i], TC); ustrcat(h, " ==", TC); tputs(t, h); }
+        if (!ustrcmp_(cmd, "ls") || !ustrcmp_(cmd, "dir")) { if (!fs_node(fs_lookup(dir, names[i]))->dir) { tputs(t, names[i]); hits++; continue; } }
+        fs_cmd(w, t, one); hits++;
+    }
+    if (!hits) { char m[TC]; ustrcpy(m, "Nada coincide con ", TC); ustrcat(m, pat, TC); tputs(t, m); }
+    return 1;
+}
 static void run(struct win *w, struct term *t, const char *c) {
     char b[128], n[24];
     while (*c == ' ') c++;
     if (!*c) return;
+    if (glob_cmd(w, t, c)) return;
     if (fs_cmd(w, t, c)) return;
     if (starts(c, "ayuda") || starts(c, "help")) {
         tputs(t, "Archivos:  ls [-l] [ruta]  cd <ruta>  pwd  arbol  mkdir <carpeta>  touch <archivo>");
-        tputs(t, "           cat <archivo>  rm [-r] <ruta>  mv <de> <a>  cp <de> <a>  espacio");
+        tputs(t, "           cat <archivo>  rm [-r] <ruta>  mv <de> <a>  cp <de> <a>  espacio  disco");
+        tputs(t, "           Comodines: cat *  rm *.txt  ls doc*   (se guarda solo en el disco)");
         tputs(t, "           eco <texto> > archivo   (>> para añadir al final)");
         tputs(t, "Sistema:   info  cpu  memoria  hora  fecha  encendido  procesos  permisos  quien");
         tputs(t, "Utilidades: calc <cuenta>  temporizador <5 min> [motivo]  alarma <07:30> [motivo]");
@@ -228,6 +269,7 @@ static int fs_cmd(struct win *w, struct term *t, const char *c) {
         int e; fs_create(t->cwd, a, dir, &e); if (e) tputs(t, fs_err(e));
         return 1;
     }
+    if (!ustrcmp_(c, "cat")) { tputs(t, "Uso: cat <archivo>   (cat * para todos)"); return 1; }
     if (starts(c, "cat ")) {
         arg2(c + 4, a, b); int f = fs_lookup(t->cwd, a);
         if (f < 0) { ustrcpy(line, "No existe: ", TC); ustrcat(line, a, TC); tputs(t, line); }
@@ -277,9 +319,11 @@ static int fs_cmd(struct win *w, struct term *t, const char *c) {
         int fi, di, by; int used = fs_count(&fi, &di, &by);
         ustrcpy(line, itoa_u(n, (u64)fi), TC); ustrcat(line, " archivos, ", TC); ustrcat(line, itoa_u(n, (u64)di), TC);
         ustrcat(line, " carpetas, ", TC); ustrcat(line, itoa_u(n, (u64)by), TC); ustrcat(line, " bytes de texto (", TC);
-        ustrcat(line, itoa_u(n, (u64)(used / 1024)), TC); ustrcat(line, " KB de 4096 KB usados). En memoria: se borra al apagar.", TC);
-        tputs_long(t, line); return 1;
+        ustrcat(line, itoa_u(n, (u64)(used / 1024)), TC); ustrcat(line, " KB de 4096 KB usados).", TC);
+        tputs_long(t, line); { char ds[120]; fs_disk_status(ds, 120); tputs(t, ds); } return 1;
     }
+    if (starts(c, "guardar") || starts(c, "sync")) { int r = fs_save(); tputs(t, r == 0 ? "Guardado en el disco." : r == -1 ? "No hay disco donde guardar (o es de solo lectura)." : r == -2 ? "No cabe: hay demasiados datos." : "Error al escribir en el disco."); return 1; }
+    if (starts(c, "disco")) { char ds[120]; fs_disk_status(ds, 120); tputs(t, ds); return 1; }
     if (starts(c, "fecha") || starts(c, "date")) { char h[16], d[64]; clock_str(h, 1); date_str(d); ustrcpy(line, d, TC); ustrcat(line, ", ", TC); ustrcat(line, h, TC); tputs(t, line); return 1; }
     if (starts(c, "historial") || starts(c, "history")) {
         int lo = t->nh > 16 ? t->nh - 16 : 0;

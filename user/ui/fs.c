@@ -8,8 +8,11 @@
 
 static struct fnode N[FS_MAXN];
 static int root = -1, home = -1;
+static int dirty; int fs_set[8];          // ajustes guardados junto a los archivos
+static int fs_load(void);
 static char *pool; static int pool_used, pool_max;
 static void mcpy(void *d, const void *s, u64 n) { u8 *a = d; const u8 *b = s; while (n--) *a++ = *b++; }
+static int mcmp_(const void *a, const void *b, int n) { const u8 *x = a, *y = b; for (int i = 0; i < n; i++) if (x[i] != y[i]) return 1; return 0; }
 
 static int eqs(const char *a, const char *b) { return !ustrcmp_(a, b); }
 static int lowc(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
@@ -27,7 +30,7 @@ static int new_node(const char *name, int parent, int dir) {
     for (int i = 0; i < FS_MAXN; i++) if (!N[i].used) {
         struct fnode *f = &N[i];
         f->used = 1; f->dir = dir; f->parent = parent; f->data = 0; f->size = f->cap = 0;
-        ustrcpy(f->name, name, FS_NAME); f->mtime = ui_now_secs();
+        ustrcpy(f->name, name, FS_NAME); f->mtime = ui_now_secs(); dirty = 1;
         return i;
     }
     return -1;
@@ -41,6 +44,7 @@ static void put_file(int dir, const char *name, const char *text) {
 }
 void fs_init(const char *user) {
     if (root >= 0) return;
+    if (fs_load()) return;                      // había archivos guardados en el disco
     root = new_node("", -1, 1);
     int h = new_node("home", root, 1);
     char u[FS_NAME]; int k = 0;
@@ -58,7 +62,7 @@ void fs_init(const char *user) {
         "  cd Documentos entrar en una carpeta\n"
         "  eco hola > nota.txt   crear un archivo con texto\n"
         "  cat nota.txt  leerlo\n\n"
-        "Ojo: de momento los archivos viven en la memoria y se borran al apagar.\n");
+        "Si Bega tiene un disco, todo se guarda solo y sigue ahí al reiniciar.\n");
     put_file(docs, "ideas.txt", "Ideas para Bega:\n- Guardar los archivos en disco\n- Reproducir vídeo\n");
     put_file(sys, "version.txt", "Bega OS - creado por Arnau\n");
     put_file(sys, "LEEME.txt", "La carpeta /sistema es de solo lectura para tus programas.\n");
@@ -118,7 +122,7 @@ int fs_write(int node, const char *data, int n, int append) {
     }
     int at = append ? f->size : 0;
     mcpy(f->data + at, data, (u64)n); f->size = at + n; f->data[f->size] = 0;
-    f->mtime = ui_now_secs();
+    f->mtime = ui_now_secs(); dirty = 1;
     return 0;
 }
 int fs_remove(int node, int rec) {
@@ -129,14 +133,14 @@ int fs_remove(int node, int rec) {
             int r = fs_remove(i, 1); if (r) return r;
         }
     }
-    N[node].used = 0;
+    N[node].used = 0; dirty = 1;
     return 0;
 }
 int fs_move(int node, int np, const char *name) {
     if (node == root || node == home || read_only(node) || read_only(np) || N[node].parent == root) return -2;
     for (int i = np; i >= 0; i = N[i].parent) if (i == node) return -3;          // dentro de sí misma
     if (child(np, name) >= 0) return -1;
-    N[node].parent = np; ustrcpy(N[node].name, name, FS_NAME); N[node].mtime = ui_now_secs();
+    N[node].parent = np; ustrcpy(N[node].name, name, FS_NAME); N[node].mtime = ui_now_secs(); dirty = 1;
     return 0;
 }
 int fs_copy(int node, int np, const char *name) {
@@ -169,3 +173,109 @@ int fs_count(int *files, int *dirs, int *bytes) {
     for (int i = 0; i < FS_MAXN; i++) if (N[i].used) { if (N[i].dir) (*dirs)++; else { (*files)++; *bytes += N[i].size; } }
     return pool_used;
 }
+
+// ======================= Guardar en el disco =======================
+// Formato BegaFS en disco (todo en bytes, vale para sectores de 512 o 4096):
+//   byte 0        "BEGADISK" + versión: marca de disco de Bega
+//   1 MiB y 9 MiB dos copias ("ranuras") de hasta 8 MiB cada una. Se escribe siempre en la
+//                 ranura más vieja y su cabecera al final: si se va la luz a mitad, la otra
+//                 copia sigue intacta. Cabecera: "BEGAFS01", generación, longitud, suma.
+//   Contenido:    ajustes, y luego cada carpeta/archivo (índice, padre, tipo, nombre, datos).
+static struct bega_disk_info di; static int disk_state = -1;      // -1 sin mirar, 0 no hay, 1 sí
+static u64 gen; static int slot;
+static u8 *dbuf; static int dbuf_max;
+#define SLOT_BYTES (8u << 20)
+static u64 slot_lba(int s) { return (u64)((1u << 20) + (u32)s * SLOT_BYTES) / di.secsize; }
+static u32 fsum(const u8 *p, u32 n) { u32 h = 2166136261u; for (u32 i = 0; i < n; i++) h = (h ^ p[i]) * 16777619u; return h; }
+static void w32(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); p[3] = (u8)(v >> 24); }
+static u32 r32(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
+static int disk_ready(void) {
+    if (disk_state >= 0) return disk_state;
+    disk_state = 0;
+    if (bega_disk_info(H_DISK, &di) < 0 || !di.present || di.secsize < 512 || di.secsize > 4096) return 0;
+    if (di.sectors * di.secsize < (32u << 20)) return 0;                // menos de 32 MiB: no
+    if (!dbuf) { dbuf_max = (int)(SLOT_BYTES < (6u << 20) ? SLOT_BYTES : (6u << 20)); dbuf = ui_alloc((u64)dbuf_max); }
+    if (!dbuf) return 0;
+    disk_state = 1;
+    return 1;
+}
+int fs_disk_status(char *out, int max) {           // texto para Ajustes / Archivos
+    if (!disk_ready()) { ustrcpy(out, "Sin disco: los archivos se borran al apagar.", max); return 0; }
+    char n[24]; ustrcpy(out, "Disco ", max); ustrcat(out, di.model[0] ? di.model : "NVMe", max); ustrcat(out, ", ", max);
+    ustrcat(out, itoa_u(n, di.sectors * di.secsize >> 20), max); ustrcat(out, " MiB", max);
+    ustrcat(out, di.writable ? ": se guarda todo" : ": tiene otros datos, solo lectura", max);
+    return di.writable ? 2 : 1;
+}
+static int dread(u64 lba, u8 *b, u64 n) { while (n) { u64 k = n > 2048 ? 2048 : n; if (bega_disk_read(H_DISK, lba, b, k) < 0) return -1; lba += k; b += k * di.secsize; n -= k; } return 0; }
+static int dwrite(u64 lba, const u8 *b, u64 n) { while (n) { u64 k = n > 2048 ? 2048 : n; if (bega_disk_write(H_DISK, lba, b, k) < 0) return -1; lba += k; b += k * di.secsize; n -= k; } return 0; }
+static int fs_load(void) {
+    if (!disk_ready()) return 0;
+    if (bega_disk_read(H_DISK, 0, dbuf, 1) < 0 || mcmp_(dbuf, "BEGADISK", 8)) return 0;
+    u64 best = 0; int bs = -1; u32 blen = 0, bsum = 0;
+    for (int s = 0; s < 2; s++) {
+        if (bega_disk_read(H_DISK, slot_lba(s), dbuf, 1) < 0 || mcmp_(dbuf, "BEGAFS01", 8)) continue;
+        u64 g = (u64)r32(dbuf + 8) | (u64)r32(dbuf + 12) << 32; u32 len = r32(dbuf + 16);
+        if (len > (u32)dbuf_max - 512 || g <= best) continue;
+        best = g; bs = s; blen = len; bsum = r32(dbuf + 20);
+    }
+    if (bs < 0) return 0;
+    u64 secs = (blen + di.secsize - 1) / di.secsize;
+    if (dread(slot_lba(bs) + 1, dbuf, secs) < 0 || fsum(dbuf, blen) != bsum) return 0;
+    // reconstruir
+    for (int i = 0; i < FS_MAXN; i++) N[i].used = 0;
+    u32 p = 0;
+    if (p + 36 > blen || mcmp_(dbuf, "SET1", 4)) return 0;
+    for (int i = 0; i < 8; i++) fs_set[i] = (int)r32(dbuf + 4 + 4 * i);
+    p = 36; root = home = -1;
+    while (p + 12 <= blen) {
+        int idx = (int)(r32(dbuf + p) & 0xFFFF), par = (int)(r32(dbuf + p) >> 16) - 1, dir = dbuf[p + 4], nl = dbuf[p + 5];
+        u32 sz = r32(dbuf + p + 8); p += 12;
+        if (idx >= FS_MAXN || nl >= FS_NAME || p + nl + sz > blen) break;
+        struct fnode *f = &N[idx];
+        f->used = 1; f->dir = dir; f->parent = par; f->data = 0; f->size = f->cap = 0; f->mtime = 0;
+        mcpy(f->name, dbuf + p, (u64)nl); f->name[nl] = 0; p += nl;
+        if (sz) { f->cap = (int)sz + 1 < 256 ? 256 : (int)sz + 1; f->data = palloc(f->cap); if (f->data) { mcpy(f->data, dbuf + p, sz); f->size = (int)sz; f->data[sz] = 0; } }
+        p += sz;
+        if (par < 0) root = idx;
+    }
+    if (root < 0) return 0;
+    for (int i = 0; i < FS_MAXN; i++) if (N[i].used && N[i].parent >= 0 && N[N[i].parent].parent == root && !ustrcmp_(N[N[i].parent].name, "home")) { home = i; break; }
+    if (home < 0) home = root;
+    gen = best; slot = bs ^ 1; dirty = 0;
+    return 1;
+}
+int fs_save(void) {
+    if (!disk_ready() || !di.writable || root < 0) return -1;
+    u8 *b = dbuf + 0; u32 p = 0;                                 // contenido (la cabecera va aparte)
+    mcpy(b, "SET1", 4); for (int i = 0; i < 8; i++) w32(b + 4 + 4 * i, (u32)fs_set[i]); p = 36;
+    for (int i = 0; i < FS_MAXN; i++) if (N[i].used) {
+        struct fnode *f = &N[i]; int nl = ustrlen(f->name); u32 sz = f->dir ? 0 : (u32)f->size;
+        if (p + 12 + (u32)nl + sz > (u32)dbuf_max - 1024) return -2;   // no cabe
+        w32(b + p, (u32)i | (u32)(f->parent + 1) << 16); b[p + 4] = (u8)f->dir; b[p + 5] = (u8)nl; b[p + 6] = b[p + 7] = 0; w32(b + p + 8, sz); p += 12;
+        mcpy(b + p, f->name, (u64)nl); p += (u32)nl;
+        if (sz) { mcpy(b + p, f->data, sz); p += sz; }
+    }
+    u32 secs = (p + di.secsize - 1) / di.secsize;
+    for (u32 i = p; i < secs * di.secsize; i++) b[i] = 0;
+    // marca de disco (solo la primera vez)
+    static int marked;
+    if (!marked) {
+        static u8 sb[4096]; for (int i = 0; i < 4096; i++) sb[i] = 0;
+        mcpy(sb, "BEGADISK", 8); w32(sb + 8, 1); mcpy(sb + 16, "Bega OS - creado por Arnau", 26);
+        if (bega_disk_read(H_DISK, 0, sb, 1) >= 0 && mcmp_(sb, "BEGADISK", 8)) {
+            for (int i = 0; i < 4096; i++) sb[i] = 0;
+            mcpy(sb, "BEGADISK", 8); w32(sb + 8, 1); mcpy(sb + 16, "Bega OS - creado por Arnau", 26);
+            if (bega_disk_write(H_DISK, 0, sb, 1) < 0) return -3;
+        }
+        marked = 1;
+    }
+    if (dwrite(slot_lba(slot) + 1, b, secs) < 0) return -3;
+    static u8 hd[4096]; for (int i = 0; i < 4096; i++) hd[i] = 0;
+    gen++;
+    mcpy(hd, "BEGAFS01", 8); w32(hd + 8, (u32)gen); w32(hd + 12, (u32)(gen >> 32)); w32(hd + 16, p); w32(hd + 20, fsum(b, p));
+    if (bega_disk_write(H_DISK, slot_lba(slot), hd, 1) < 0) return -3;
+    slot ^= 1; dirty = 0;
+    return 0;
+}
+void fs_mark_dirty(void) { dirty = 1; }
+void fs_tick(void) { if (dirty && root >= 0) fs_save(); }

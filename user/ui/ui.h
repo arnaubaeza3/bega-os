@@ -16,6 +16,7 @@ typedef int            i32;
 #define H_KEYRING 3
 #define H_LOG     4
 #define H_NET_    5           // red (solo la usa Bega Web)
+#define H_DISK    6           // disco (archivos y ajustes)
 
 // ---- Superficies y dibujo (gfx.c) ----
 // Toda primitiva respeta el rectángulo de recorte (clip): así redibujar

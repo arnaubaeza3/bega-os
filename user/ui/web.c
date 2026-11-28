@@ -73,7 +73,7 @@ static struct web {
     int reader, can_read; u32 page_bg; char *raw_body; int raw_bl, raw_plain;                         // modo lectura: solo el contenido principal
     int words;
     int page_h, scroll, width, vh, hover, starget, sanim;
-    char form_action[300], form_name[40], field[120]; int fieldlen, has_field, field_focus;
+    char form_action[300], form_name[40], field[120], fph[80]; int fieldlen, has_field, field_focus;
     char hist[24][300]; int nhist, fwd;
     char notice[160];
     char jsinfo[40];                              // "JS 3/5": scripts ejecutados / encontrados                             // aviso de Bega sobre la página (p. ej. Google)
@@ -216,7 +216,9 @@ static const char *clutter[] = { "nav", "menu", "toolbar", "sidebar", "footer", 
 // En diseño original solo se quitan menús desplegables y piezas que la página
 // esconde con JavaScript (Bega no lo ejecuta todavía, así que saldrían abiertas)
 static const char *jsonly[] = { "dropdown", "vector-menu", "portlet", "sidebar", "skip", "toolbar", "cookie", "noprint",
-                                 "indicator", "catlinks", "mw-editsection", "vector-pinnable", "modal", "popup", "overlay", 0 };
+                                 "indicator", "catlinks", "mw-editsection", "vector-pinnable", "modal", "popup", "overlay",
+                                 "sr-only", "visually-hidden", "visuallyhidden", "screen-reader", "mw-jump-link", "a11y-hidden", "offscreen", 0 };
+static int aria_hidden(const char *t, int tl) { char v[12]; return attr(t, tl, "aria-hidden", v, sizeof v) && ieq(v, "true", 4); }
 // atributo HTML «hidden» (sin valor o con valor): el elemento no se muestra
 static int has_hidden(const char *t, int tl) {
     char q = 0;
@@ -362,7 +364,8 @@ static void tag(const char *t, int tl) {
         if (IS(H.hide_tag)) { if (close) H.hide--; else if (tl && t[tl - 1] != '/') H.hide++; }
         return;
     }
-    if (dmode && !close && !H.skip && (IS("div") || IS("ul") || IS("section") || IS("nav") || IS("span") || IS("label") || IS("input")) && is_jsonly(t, tl)) {
+    if (dmode && !close && !H.skip && (IS("div") || IS("ul") || IS("section") || IS("nav") || IS("span") || IS("label") || IS("input") || IS("a") || IS("li") || IS("p"))
+        && (is_jsonly(t, tl) || ((IS("span") || IS("div") || IS("a")) && aria_hidden(t, tl)))) {
         flush_word(); if (!IS("input") && !IS("label")) { H.hide = 1; ustrcpy(H.hide_tag, nm, 16); } return;
     }
     if (rmode && !close && !H.skip && (IS("nav") || IS("aside") || IS("footer") ||
@@ -461,9 +464,11 @@ static void tag(const char *t, int tl) {
             }
         }
         char alt[120];
-        if (attr(t, tl, "alt", alt, sizeof alt) && alt[0]) {
-            char b[140] = "[imagen: "; ustrcat(b, alt, 130); ustrcat(b, "]", 140);
-            int st = cur_link >= 0 ? ST_LINK : ST_DIM;
+        // Imagen que no se puede dibujar (SVG, formato raro): si es un enlace, su texto alternativo
+        // hace de texto del enlace; si es decorativa, no se enseña nada.
+        if (cur_link >= 0 && attr(t, tl, "alt", alt, sizeof alt) && alt[0]) {
+            char b[140]; ustrcpy(b, alt, 140);
+            int st = ST_LINK;
             int i = 0, s0 = 0;
             for (;; i++) if (!b[i] || b[i] == ' ') { put_word(b + s0, i - s0, st); L.pend_space = 1; if (!b[i]) break; s0 = i + 1; }
         }
@@ -475,6 +480,7 @@ static void tag(const char *t, int tl) {
         if (ty[0] && !ieq(ty, "text", 4) && !ieq(ty, "search", 6)) return;
         if (!attr(t, tl, "name", nmv, sizeof nmv)) return;
         W->has_field = 1; ustrcpy(W->form_name, nmv, 40);
+        if (!attr(t, tl, "placeholder", W->fph, sizeof W->fph)) W->fph[0] = 0;
         if (!W->form_action[0]) ustrcpy(W->form_action, "?", 300);
         char val[120]; if (attr(t, tl, "value", val, sizeof val)) { ustrcpy(W->field, val, 120); W->fieldlen = ustrlen(W->field); }
         int fw = L.right - L.col0 < 420 ? L.right - L.col0 : 420;
@@ -869,7 +875,6 @@ static void go(const char *u0, int push) {
         char term[200];
         if (query_param(W->path, "q", term, sizeof term)) {
             ustrcpy(q, SEARCH, 300); urlenc(q, 300, term); parse_url(q);
-            ustrcpy(W->notice, "Google ya solo muestra resultados con JavaScript, que Bega Web no ejecuta. Esta es la misma búsqueda en DuckDuckGo.", 160);
         }
     }
     stop_load(); W->redirects = 0;
@@ -1476,7 +1481,7 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
                     u32 fb = light ? 0xFFFFFF : C_PANEL2, ft = light ? 0x202124 : C_TXT, fl = light ? (W->field_focus ? 0x5F6368 : 0xDFE1E5) : (W->field_focus ? C_TXT2 : 0x3A3A40);
                     rrect(s, ix, iy, t->w, 36, 18, fl, 255); rrect(s, ix + 1, iy + 1, t->w - 2, 34, 17, fb, 255);
                     if (W->fieldlen) text(s, &F16, ix + 16, iy + 9, W->field, ft);
-                    else text(s, &F16, ix + 16, iy + 9, "Escribe y pulsa Intro", light ? 0x80868B : C_TXT3);
+                    else text(s, &F16, ix + 16, iy + 9, W->fph[0] ? W->fph : "Escribe y pulsa Intro", light ? 0x80868B : C_TXT3);
                     if (W->field_focus) fill(s, ix + 17 + text_w(&F16, W->field), iy + 10, 1, 17, ft);
                 }
             }

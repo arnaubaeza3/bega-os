@@ -132,7 +132,7 @@ static int ddg(const char *path, const char *h, int n, struct sb *b) {
     put(b, "<p><span style=\"color:#4285f4;font-size:30px;font-weight:bold\">B</span><span style=\"color:#ea4335;font-size:30px;font-weight:bold\">e</span>"
            "<span style=\"color:#fbbc05;font-size:30px;font-weight:bold\">g</span><span style=\"color:#34a853;font-size:30px;font-weight:bold\">a</span>"
            "<span style=\"color:#70757a;font-size:30px\"> Buscar</span></p>");
-    put(b, "<form action=\"https://lite.duckduckgo.com/lite/\"><input type=\"text\" name=\"q\" value=\""); put_esc(b, q); put(b, "\"></form><hr>");
+    put(b, "<form action=\"https://lite.duckduckgo.com/lite/\"><input type=\"text\" name=\"q\" placeholder=\"Buscar en la web\" value=\""); put_esc(b, q); put(b, "\"></form><hr>");
     int cnt = 0, i = 0;
     while ((i = find(h, n, i, "class='result-link'")) >= 0) {
         int a0 = i; while (a0 > 0 && !(h[a0] == '<' && h[a0 + 1] == 'a')) a0--;
@@ -181,7 +181,7 @@ static void yt_remember(const char *id, const char *title, const char *ch, const
 static const char *YT_CSS = ".ch{color:#606060;font-size:14px}.yt{color:#ff0000;font-size:28px;font-weight:bold}";
 static void yt_header(struct sb *b, const char *q) {
     put(b, "<p><span class=\"yt\">YouTube</span></p>");
-    put(b, "<form action=\"https://www.youtube.com/results\"><input type=\"text\" name=\"search_query\" value=\""); put_esc(b, q); put(b, "\"></form>");
+    put(b, "<form action=\"https://www.youtube.com/results\"><input type=\"text\" name=\"search_query\" placeholder=\"Buscar en YouTube\" value=\""); put_esc(b, q); put(b, "\"></form>");
 }
 static int yt_results(const char *path, const char *h, int n, struct sb *b) {
     char q[200]; qparam(path, "search_query", q, sizeof q);
@@ -278,9 +278,34 @@ static int yt_home(struct sb *b) {
     return b->n;
 }
 
+
+// ---------------- Wikipedia: solo el artículo ----------------
+static int wikipedia(const char *host, const char *path, const char *h, int n, struct sb *b) {
+    int c0 = find(h, n, 0, "id=\"mw-content-text\""); if (c0 < 0) return -1;
+    while (c0 > 0 && h[c0] != '<') c0--;
+    int c1 = find(h, n, c0, "class=\"printfooter\""); if (c1 < 0) c1 = find(h, n, c0, "id=\"catlinks\""); if (c1 < 0) c1 = n;
+    while (c1 > c0 && h[c1] != '<') c1--;
+    char title[200] = ""; int t0 = find(h, n, 0, "id=\"firstHeading\"");
+    if (t0 >= 0) { int g = t0; while (g < n && h[g] != '>') g++; int e = find(h, n, g, "</h1>"); if (e > g) strip_tags(h + g + 1, e - g - 1, title, sizeof title); }
+    if (!title[0]) { struct sb tb = { title, 0, 200 }; put(&tb, "Wikipedia"); }
+    char lang[8] = "es"; { int k = 0; while (host[k] && host[k] != '.' && k < 6) { lang[k] = host[k]; k++; } lang[k] = 0; }
+    head(b, title, ".mw-editsection{display:none}.reference{display:none}.navbox{display:none}.noprint{display:none}"
+                   ".mw-empty-elt{display:none}.metadata{display:none}.ambox{display:none}.sistersitebox{display:none}"
+                   ".navbox-styles{display:none}.mw-references-wrap{color:#54595d}.reflist{color:#54595d}h2{color:#202122}h3{color:#202122}"
+                   ".wtop{color:#54595d;font-size:14px}a{color:#3366cc}");
+    put(b, "<p class=\"wtop\"><b>Wikipedia</b> · La enciclopedia libre</p>");
+    put(b, "<form action=\"https://"); put(b, host); put(b, "/w/index.php\"><input type=\"text\" name=\"search\" value=\"\" placeholder=\"Buscar en Wikipedia\"></form>");
+    put(b, "<h1>"); put_esc(b, title); put(b, "</h1>");
+    int len = c1 - c0; if (len > b->max - b->n - 400) len = b->max - b->n - 400;
+    if (len > 0) putn(b, h + c0, len);
+    put(b, "<hr><p class=\"wtop\">Texto de Wikipedia, disponible bajo licencia CC BY-SA. Vista limpia de Bega.</p></body></html>");
+    (void)path; (void)lang;
+    return b->n;
+}
 int site_transform(const char *host, const char *path, const char *body, int bl, char *out, int max) {
     struct sb b = { out, 0, max }; out[0] = 0;
     if (has(host, "duckduckgo.com") && (pfx_(path, "/lite") || pfx_(path, "/html"))) return ddg(path, body, bl, &b);
+    if (has(host, "wikipedia.org") && pfx_(path, "/wiki/") && !has(path, ":")) return wikipedia(host, path, body, bl, &b);
     int yt = !slen_(host) ? 0 : (has(host, "youtube.com") && !has(host, "music.") && !has(host, "studio."));
     if (has(host, "google.") && pfx_(path, "/sorry") && has(path, "youtube.com%2Fwatch") ) {   // YouTube pidió un captcha
         char cont[300]; qparam(path, "continue", cont, sizeof cont);
