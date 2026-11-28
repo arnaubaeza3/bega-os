@@ -484,6 +484,20 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - Pila de los programas: 1 MiB. Las clases e ids de CSS ya distinguen mayúsculas (arreglaba colores equivocados en Google).
 - **Límites honestos:** cada script tiene como mucho 3 s; el diseño de la página sigue siendo el motor de Bega (texto, imágenes, colores, cajas): aún no hay flexbox, grid ni posiciones absolutas, así que las webs-aplicación muy grandes (YouTube, Gmail) se ven a medias.
 
+### Versión 0.29 — Bega Render: las webs como en Chrome, y Mei «Jarvis» ✅
+- **Motor de páginas nuevo, escrito desde cero** (`user/ui/rnd_*.c`): HTML → árbol DOM → CSS → maquetación → dibujo.
+  - **HTML5:** cierres implícitos, texto crudo en `<script>`/`<style>`, entidades, SVG; siempre hay `<html>`, `<head>` y `<body>`.
+  - **CSS con cascada completa:** selectores con atributos, `:not()`, `:nth-child()`, `>`, `+`, `~`; `!important`; herencia; **variables** (`var(--x)`), `calc()`, `min()`, `max()`, `clamp()`, `@media`, `::before`/`::after` con `content`.
+  - **Maquetación:** bloques con márgenes, relleno y bordes; líneas con línea base; elementos en línea con fondo; inline-block; **flotantes** que rodean al texto; **flexbox** (crecer/encoger, envolver, justificar, alinear, `gap`, `order`); **grid** (`fr`, `minmax`, `repeat(auto-fill)`, áreas con nombre); **tablas**; `position` relativa, absoluta y fija; `transform: translate()`; `aspect-ratio`; listas con viñetas y números.
+  - **Dibujo:** letras **TrueType a cualquier tamaño** (stb_truetype, dominio público, con fuentes Liberation, SIL OFL), esquinas redondeadas, sombras, degradados, imágenes de fondo (también *sprites*), `object-fit`, `opacity`, `z-index` e **iconos SVG** (trazados, círculos, `<use>`...).
+- **Imágenes:** JPEG (también progresivos), PNG, GIF y BMP con stb_image (dominio público); se guardan a tamaño real y se escalan al dibujar.
+- **Más rápido:** 6 descargas a la vez y **conexiones reaprovechadas** (keep-alive): no se repite el saludo TLS con cada imagen. Las direcciones largas de las hojas de estilo ya caben (Wikipedia).
+- **Formularios de las páginas:** campos de texto, botones de envío, desplegables; Intro envía el formulario con todos sus campos (GET o POST).
+- Comparado lado a lado con Chrome en Google, Wikipedia y webs de recetas: prácticamente igual. La vista limpia de Wikipedia ya no hace falta.
+- **Mei con interfaz tipo «Jarvis»:** núcleo de anillos animados que gira más rápido cuando piensa, datos del sistema (CPU, RAM, hora) alrededor, respuestas que se escriben solas y ecualizador al teclear.
+- **Bega Buscar** con diseño nuevo (barra redondeada, resultados como en un buscador moderno).
+- **Límites honestos:** sin `@font-face` (las fuentes web se sustituyen por sus genéricas), sin vídeo ni sonido todavía, `:hover` aún no cambia nada, y los vídeos de YouTube no se reproducen (YouTube los protege para que solo los abra su propio reproductor).
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
