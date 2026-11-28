@@ -430,6 +430,12 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Dos modos:** *Original* (por defecto: colores, fondos, tamaños y centrado de la página; la portada de Google ya se ve como Google) y *Lectura* (tema oscuro y solo el contenido principal), con un botón para cambiar.
 - Los menús desplegables que las webs abren con JavaScript se mantienen cerrados.
 
+### Versión 0.21 — Abrir más webs ✅
+- **AES-128-GCM** en TLS 1.3 (además de ChaCha20-Poly1305): AES y GHASH propios, comprobados contra una biblioteca de referencia y contra un servidor OpenSSL que solo acepta AES. Así abren los servidores que no admiten ChaCha20.
+- **Páginas comprimidas (gzip):** se piden comprimidas y se descomprimen con el `inflate` propio; las webs grandes llegan varias veces antes.
+- **Cookies** por dominio (solo en memoria, se borran al apagar), con la regla de seguridad de que una web no puede poner cookies a otra.
+- **Formularios completos:** se envían también los campos ocultos, y los formularios `POST` mandan sus datos en el cuerpo de la petición.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
