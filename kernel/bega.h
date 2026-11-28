@@ -15,7 +15,7 @@ typedef uint64_t u64;
 typedef int32_t  i32;
 typedef int64_t  i64;
 
-#define BEGA_VERSION "0.9"
+#define BEGA_VERSION "0.11"
 #define BEGA_AUTHOR  "Arnau"
 
 #define MAX_CPUS     64
@@ -314,6 +314,8 @@ void pci_write32(u32 bus, u32 dev, u32 fn, u32 off, u32 v);
 typedef void (*pci_found_fn)(u32 bus, u32 dev, u32 fn, u16 vendor, u16 device);
 void pci_foreach(pci_found_fn f);
 void virtio_input_init(void);
+void xhci_init(void);
+int  xhci_count(void);
 
 // ================= ACPI =================
 void *acpi_find(const char sig[4]);
@@ -348,6 +350,13 @@ void *memcpy(void *d, const void *s, size_t n);
 void *memset(void *d, int c, size_t n);
 void *memmove(void *d, const void *s, size_t n);
 int   memcmp(const void *a, const void *b, size_t n);
+size_t strlen(const char *s);
+int   strcmp(const char *a, const char *b);
+
+// Paquete de programas (lo carga Limine como módulo; ver pkg.c)
+u32       pkg_init(void);
+const u8 *pkg_find(const char *name, u64 *len);
+u64       pkg_bytes(void);
 
 extern const u8 bega_font[95][16];
 
