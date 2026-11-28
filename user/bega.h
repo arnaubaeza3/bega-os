@@ -10,7 +10,8 @@ typedef long i64;
 
 enum { SYS_EXIT = 0, SYS_WRITE, SYS_SLEEP, SYS_YIELD, SYS_TIME,
        SYS_MEM_ALLOC, SYS_HANDLE_DUP, SYS_HANDLE_CLOSE,
-       SYS_CHANNEL_CREATE, SYS_SEND, SYS_RECV, SYS_CALL, SYS_VMO_CREATE, SYS_VMO_MAP };
+       SYS_CHANNEL_CREATE, SYS_SEND, SYS_RECV, SYS_CALL, SYS_VMO_CREATE, SYS_VMO_MAP,
+       SYS_INFO, SYS_POWER };
 #define E_BADHANDLE (-1)
 #define E_DENIED    (-2)
 #define E_QUOTA     (-3)
@@ -87,7 +88,9 @@ static inline const char *err_name(i64 e) {
     }
 }
 
+#ifndef BEGA_NO_START
 int main(void);
 __attribute__((noreturn, used)) void _start(void) { bega_exit(main()); }
+#endif
 
 #endif
