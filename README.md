@@ -511,6 +511,12 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **MP3** con minimp3 (dominio público): abrir un `.mp3` en Bega Web muestra un reproductor; las etiquetas `<audio controls>` de las páginas también suenan (reproducir, pausa, volver a empezar, tiempo y barra de progreso).
 - **Límites honestos:** los vídeos MP4 siguen sin sonido (su audio va en AAC, que aún no decodifica); no hay control de volumen en Ajustes todavía.
 
+### Versión 0.32 — Pestañas, historial y marcadores ✅
+- **Pestañas** en la barra de título de Bega Web, como en Chrome: hasta 10, cada una con su historial (atrás/adelante) y su posición. Botón **+**, **×** en cada pestaña, Ctrl+T (nueva), Ctrl+W (cerrar), Ctrl+Tab (siguiente). Las pestañas de detrás "duermen" (no gastan memoria) y se recargan al volver, en el mismo punto.
+- **Historial** (Ctrl+H, `bega:historial`): las páginas visitadas, de la más reciente a la más antigua, sin repetidas; se guarda en tu carpeta (`.historial-web`) y sobrevive a los reinicios.
+- **Marcadores** (Ctrl+D guarda o quita la página; Ctrl+B o `bega:marcadores` los lista), guardados en `.marcadores-web`.
+- Ctrl+L enfoca la barra de direcciones.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
