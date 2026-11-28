@@ -376,6 +376,12 @@ Un rediseño completo para que Bega se vea **elegante y sobrio**:
 |---|---|---|
 | ![login](docs/login.png) | ![mei](docs/mei.png) | ![monitor](docs/monitor.png) |
 
+### Versión 0.12 — VMware Fusion en Mac ✅
+Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, pero sin teclado, sin ratón y sin hora. Tres arreglos:
+- **PCI completo:** VMware (y los PC reales) ponen el USB detrás de *puentes* PCI, en buses con números altos. Antes Bega solo miraba los 4 primeros buses. Ahora recorre el árbol siguiendo los puentes y mapea cada bus solo cuando lo usa (1 MiB cada uno, en lugar de 256 MiB de golpe).
+- **Ratones y touchpads de cualquier tipo:** Bega lee el *report descriptor* HID de cada ratón USB (como Linux y Windows) para saber qué bits son los botones, la X, la Y y la rueda, y si la posición es relativa (ratón) o absoluta (touchpad de una máquina virtual). Admite informes con identificador y valores con signo.
+- **La hora en cualquier máquina:** si no conoce el reloj del hardware, usa la hora que da el firmware (UEFI/BIOS) al arrancar.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
