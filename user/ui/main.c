@@ -88,7 +88,7 @@ static void glass_panel(Surf *s, int x, int y, int w, int h, int r, int veil) {
 // ================= LOGIN =================
 static char pw[64]; static int pwlen;
 static char login_msg[64]; static u32 login_msg_color;
-static int shake;
+static int shake, login_focus = 1;           // el campo empieza listo para escribir
 
 static void login_layout(int *cx, int *cy, int *cw, int *ch) { *cw = 360; *ch = 280; *cx = (screen_w - *cw) / 2 + shake; *cy = screen_h / 2 - 90; }
 
@@ -113,6 +113,10 @@ static void draw_login(Surf *s) {
     if (pwlen) {
         for (int i = 0; i < pwlen && i < 18; i++) rrect(s, fx + 16 + i * 11, fy + 17, 6, 6, 3, C_TXT, 255);
     } else text(s, &F16, fx + 16, fy + 11, "Contraseña", C_TXT3);
+    if (login_focus) fill(s, fx + 15 + (pwlen ? (pwlen < 18 ? pwlen : 18) * 11 : 0), fy + 11, 1, 18, C_TXT);   // cursor de texto
+#ifdef BEGA_PW_HINT
+    text_c(s, &F16, cx, fy + 80, "Contraseña de fábrica: bega", C_TXT3);
+#endif
     rrect(s, fx + fw - 34, fy + 6, 28, 28, 14, pwlen ? C_TXT : C_PANEL2, 255);   // entrar
     u32 ac = pwlen ? C_BG : C_TXT3;
     for (int i = 0; i < 5; i++) { fill(s, fx + fw - 22 + i, fy + 15 + i, 2, 1, ac); fill(s, fx + fw - 22 + i, fy + 24 - i, 2, 1, ac); }
@@ -443,7 +447,9 @@ static int hit_isla(int x, int y) {
 static void on_click(int x, int y) {
     if (state != ST_DESKTOP) {
         int cx, cy, cw, ch; login_layout(&cx, &cy, &cw, &ch);
-        if (x >= cx + cw - 82 && x < cx + cw - 52 && y >= cy + 142 && y < cy + 172) try_login();
+        int fx = cx + cw / 2 - 130, fy = cy + 136;                     // campo de contraseña y su flecha
+        if (x >= fx + 226 && x < fx + 260 && y >= fy && y < fy + 40) try_login();
+        else if (x >= fx && x < fx + 260 && y >= fy && y < fy + 40) { login_focus = 1; damage(fx - 4, fy - 4, 270, 50); }
         return;
     }
     if (launcher) {
