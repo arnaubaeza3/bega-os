@@ -146,9 +146,9 @@ void arch_cpu_init(struct cpu *c) {
     arm_ttbr0_setup();
     // Los programas pueden leer el contador de tiempo (sin syscall)
     __asm__ volatile("msr cntkctl_el1, %0" :: "r"(2ull));
-    // FPU/SIMD: permitida al kernel (no la usa), prohibida a los programas
-    // hasta que Bega guarde esos registros entre procesos (evita fugas)
-    __asm__ volatile("msr cpacr_el1, %0; isb" :: "r"(1ull << 20));
+    // FPU/SIMD: permitida a los programas. El núcleo no la usa, y en cada cambio de
+    // tarea guarda y repone los registros de cada programa (nadie ve restos de otro).
+    __asm__ volatile("msr cpacr_el1, %0; isb" :: "r"(3ull << 20));
 }
 
 void arch_init_syscalls(void) { }
