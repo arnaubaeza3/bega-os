@@ -425,6 +425,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Descargas en segundo plano** (`user/ui/fetch.c`): dos a la vez, por HTTP o HTTPS, con redirecciones, trozos y gzip, sin bloquear la interfaz.
 - Las imágenes se reducen al ancho de la columna con un promediado suave, la página se recoloca a medida que llegan sin perder la posición, y las transparencias oscuras (logos negros) se ponen sobre fondo claro para que se vean. Se ignoran los píxeles espía (1×1). Aún no: WebP, SVG y JPEG progresivo.
 
+### Versión 0.20 — Las páginas con su propio diseño (CSS) ✅
+- **CSS propio** (`user/ui/css.c`): hojas `<style>`, hojas externas (`<link rel="stylesheet">`, descargadas en segundo plano) y el atributo `style=""`. Selectores de etiqueta, clase, id, combinados y descendientes; `@media` de escritorio. Propiedades: `display:none`, `visibility`, `color`, `background`, `font-size`, `font-weight`, `font-style` y `text-align`, con prioridades como en los navegadores (especificidad, orden, `!important`, `style=""`).
+- **Dos modos:** *Original* (por defecto: colores, fondos, tamaños y centrado de la página; la portada de Google ya se ve como Google) y *Lectura* (tema oscuro y solo el contenido principal), con un botón para cambiar.
+- Los menús desplegables que las webs abren con JavaScript se mantienen cerrados.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
