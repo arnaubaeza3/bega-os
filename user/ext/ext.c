@@ -1,0 +1,117 @@
+// Bega OS — bibliotecas externas para Bega Web. Creado por Arnau.
+//
+// Se compila con la libc de Bega (como QuickJS). Expone a la interfaz:
+//   - letras TrueType a cualquier tamaño (stb_truetype, dominio público) con fuentes
+//     Liberation (SIL OFL 1.1), con caché de glifos ya rasterizados;
+//   - imágenes JPEG (también progresivas), PNG, GIF y BMP (stb_image, dominio público).
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#define STBTT_STATIC
+#define STB_TRUETYPE_IMPLEMENTATION
+#include "stb_truetype.h"
+#define STBI_NO_STDIO
+#define STBI_NO_HDR
+#define STBI_NO_THREAD_LOCALS
+#define STBI_NO_LINEAR
+#define STBI_NO_SIMD
+#define STBI_NO_PSD
+#define STBI_NO_PIC
+#define STBI_NO_PNM
+#define STBI_NO_TGA
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
+#include "fonts_ttf.h"
+#include "ext.h"
+
+// ---------------- Letras ----------------
+#define NFACE 7
+static stbtt_fontinfo faces[NFACE];
+static int faces_ok;
+static int init_faces(void) {
+    if (faces_ok) return faces_ok > 0;
+    faces_ok = 1;
+    for (int i = 0; i < NFACE; i++)
+        if (!stbtt_InitFont(&faces[i], bega_ttf[i], stbtt_GetFontOffsetForIndex(bega_ttf[i], 0))) faces_ok = -1;
+    return faces_ok > 0;
+}
+int bf_face(int family, int bold, int italic) {          // 0 sans, 1 serif, 2 mono
+    if (family == 2) return 6;
+    if (family == 1) return bold ? 5 : 4;
+    return bold ? (italic ? 3 : 1) : (italic ? 2 : 0);
+}
+void bf_metrics(int face, int px, int *asc, int *desc, int *lineh) {
+    if (!init_faces()) { *asc = px * 4 / 5; *desc = px / 5; *lineh = px * 115 / 100; return; }
+    int a, d, g; stbtt_GetFontVMetrics(&faces[face], &a, &d, &g);
+    float s = stbtt_ScaleForMappingEmToPixels(&faces[face], (float)px);
+    *asc = (int)(a * s + 0.5f); *desc = (int)(-d * s + 0.5f); *lineh = (int)((a - d + g) * s + 0.5f);
+}
+// Caché: tabla abierta por (cara, tamaño, carácter)
+#define GC_SIZE 16384
+struct gent { unsigned long long key; struct bglyph g; };
+static struct gent *gc; static int gc_used;
+static unsigned char *gpool; static int gpool_used, gpool_cap;
+static void *gpool_alloc(int n) {
+    if (!gpool || gpool_used + n > gpool_cap) {
+        gpool_cap = 1 << 20; gpool = malloc((size_t)gpool_cap); gpool_used = 0;
+        if (!gpool) return 0;
+    }
+    void *p = gpool + gpool_used; gpool_used += (n + 3) & ~3; return p;
+}
+static int glyph_index(int *face, int cp) {
+    int gi = stbtt_FindGlyphIndex(&faces[*face], cp);
+    if (gi) return gi;
+    if (*face != 0) { gi = stbtt_FindGlyphIndex(&faces[0], cp); if (gi) { *face = 0; return gi; } }
+    return 0;
+}
+const struct bglyph *bf_glyph(int face, int px, int cp) {
+    if (px < 4) px = 4;
+    if (px > 200) px = 200;
+    if (!init_faces()) return 0;
+    if (!gc) { gc = calloc(GC_SIZE, sizeof *gc); if (!gc) return 0; }
+    unsigned long long key = 1ull | (unsigned long long)face << 1 | (unsigned long long)px << 4 | (unsigned long long)cp << 12;
+    unsigned h = (unsigned)((key * 0x9E3779B97F4A7C15ull) >> 50) & (GC_SIZE - 1);
+    for (int n = 0; n < GC_SIZE; n++, h = (h + 1) & (GC_SIZE - 1)) {
+        if (gc[h].key == key) return &gc[h].g;
+        if (!gc[h].key) break;
+    }
+    if (gc_used > GC_SIZE * 3 / 4) { memset(gc, 0, GC_SIZE * sizeof *gc); gc_used = 0; gpool_used = 0; h = (unsigned)((key * 0x9E3779B97F4A7C15ull) >> 50) & (GC_SIZE - 1); }
+    struct gent *e = &gc[h]; e->key = key; gc_used++;
+    struct bglyph *g = &e->g; memset(g, 0, sizeof *g);
+    int f = face, gi = glyph_index(&f, cp);
+    float s = stbtt_ScaleForMappingEmToPixels(&faces[f], (float)px);
+    int adv, lsb; stbtt_GetGlyphHMetrics(&faces[f], gi, &adv, &lsb);
+    g->adv64 = (int)(adv * s * 64 + 0.5f);
+    int x0, y0, x1, y1; stbtt_GetGlyphBitmapBox(&faces[f], gi, s, s, &x0, &y0, &x1, &y1);
+    int w = x1 - x0, hh = y1 - y0;
+    if (w > 0 && hh > 0 && w < 400 && hh < 400) {
+        unsigned char *b = gpool_alloc(w * hh);
+        if (b) { stbtt_MakeGlyphBitmap(&faces[f], b, w, hh, w, s, s, gi); g->bmp = b; g->w = (short)w; g->h = (short)hh; g->xoff = (short)x0; g->yoff = (short)y0; }
+    }
+    return g;
+}
+int bf_kern64(int face, int px, int a, int b) {
+    if (!init_faces() || face == 6) return 0;
+    int k = stbtt_GetCodepointKernAdvance(&faces[face], a, b);
+    if (!k) return 0;
+    return (int)(k * stbtt_ScaleForMappingEmToPixels(&faces[face], (float)px) * 64);
+}
+
+// ---------------- Imágenes ----------------
+int bimg_decode(const unsigned char *d, int n, int *w, int *h, int *alpha, unsigned **px) {
+    int comp = 0;
+    unsigned char *p = stbi_load_from_memory(d, n, w, h, &comp, 4);
+    if (!p) return -1;
+    unsigned *q = (unsigned *)p; long cnt = (long)*w * *h; int a = 0;
+    for (long i = 0; i < cnt; i++) {
+        unsigned char *c = p + i * 4;
+        unsigned r = c[0], g = c[1], b = c[2], al = c[3];
+        if (al != 255) a = 1;
+        q[i] = al << 24 | r << 16 | g << 8 | b;
+    }
+    *alpha = a; *px = q;
+    return 0;
+}
+void bimg_free(void *p) { stbi_image_free(p); }
+int bimg_info(const unsigned char *d, int n, int *w, int *h) { int c; return stbi_info_from_memory(d, n, w, h, &c) ? 0 : -1; }
