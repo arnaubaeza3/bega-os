@@ -515,7 +515,6 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Pestañas** en la barra de título de Bega Web, como en Chrome: hasta 10, cada una con su historial (atrás/adelante) y su posición. Botón **+**, **×** en cada pestaña, Ctrl+T (nueva), Ctrl+W (cerrar), Ctrl+Tab (siguiente). Las pestañas de detrás "duermen" (no gastan memoria) y se recargan al volver, en el mismo punto.
 - **Historial** (Ctrl+H, `bega:historial`): las páginas visitadas, de la más reciente a la más antigua, sin repetidas; se guarda en tu carpeta (`.historial-web`) y sobrevive a los reinicios.
 - **Marcadores** (Ctrl+D guarda o quita la página; Ctrl+B o `bega:marcadores` los lista), guardados en `.marcadores-web`.
-- Ctrl+L enfoca la barra de direcciones.
 
 ### Versión 0.33 — Páginas más vivas: :hover, cajas con scroll y formularios completos ✅
 - **`:hover` de verdad**: al pasar el ratón, Bega Render vuelve a calcular los estilos de lo que hay debajo (botones y menús que cambian de color como en Chrome). Solo se hace si la página tiene reglas `:hover`.
@@ -523,6 +522,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Rueda del ratón PS/2** (protocolo IntelliMouse): antes solo funcionaba con ratones USB.
 - **Formularios completos**: las casillas se marcan y desmarcan, los botones de opción se excluyen entre sí, y los `<select>` abren un **desplegable** propio para elegir; todo se envía con el formulario y `:checked` lo refleja.
 - **Pendiente:** las transiciones/animaciones CSS (los cambios son instantáneos).
+
+### Versión 0.34 — Más JavaScript: POST, cookies y localStorage ✅
+- `fetch()` y `XMLHttpRequest` envían ya **cualquier método** (POST, PUT, DELETE...) con su **cuerpo y cabeceras** (JSON, formularios); las redirecciones tras un POST pasan a GET como en Chrome.
+- **Cookies de verdad**: un solo bote para la página, sus imágenes, sus hojas de estilo y su JavaScript (`document.cookie` lee y escribe en él). Las cookies con caducidad se **guardan en tu carpeta** (`.datos-web/cookies`) y sobreviven a los reinicios; las de sesión se olvidan al apagar. `Max-Age=0` las borra.
+- **`localStorage` persistente**, uno por web, guardado en `.datos-web` (hasta 512 KB por web); `sessionStorage` sigue siendo de la sesión.
 
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
