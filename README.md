@@ -415,6 +415,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Widgets en el escritorio:** *Tiempo* (de donde estás, por la red propia), *Calendario* del mes, *Sistema* (procesador con su último minuto, memoria, red y fotogramas por segundo) y *Mei* (avisos con cuenta atrás y notas; clic para abrir Mei).
 - **Fluidez:** como mucho un fotograma cada 16 ms y los eventos del touchpad se agrupan; hasta 8 zonas de redibujo separadas (antes el reloj y la barra obligaban a repintar media pantalla cada segundo); sombras calculadas solo en el borde (antes, ~13 capas semitransparentes del tamaño de la ventana por fotograma); el navegador solo dibuja lo que se ve.
 
+### Versión 0.18 — Fluidez en Mac (ARM) ✅
+- **Causa del lag en VMware Fusion:** en ARM la memoria de la pantalla se mapeaba como memoria de *dispositivo*: cada píxel era una escritura suelta que esperaba al bus. Ahora se mapea como **write-combining** (Normal sin caché, como hace Linux): las escrituras se agrupan en ráfagas. Si el cargador no deja ese tipo preparado, Bega lo añade en una ranura libre del registro MAIR de cada núcleo.
+- **Copias y rellenos de 64 bits**, 8 píxeles por vuelta, en lugar de píxel a píxel.
+- **Medidor en el Monitor:** fotogramas por segundo y el coste del fotograma más lento, separado en *dibujar* y *copiar a la pantalla*. El widget Sistema muestra los fps reales mientras algo se mueve.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
