@@ -862,6 +862,7 @@ int main(void) {
         frame_now = now_ms();
         int busy = anims_step();
         if (web_poll()) busy = 1;                       // el navegador está cargando
+        { extern int mei_animating(void); if (mei_animating()) busy = 1; }   // el núcleo de Mei se mueve
         if (state == ST_DESKTOP && widgets_poll()) busy = 1;
         int dirty = busy || dmg_any || cur_x != mx || cur_y != my;
         if (dirty && frame_now - last_present >= 16) {

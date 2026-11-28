@@ -5,11 +5,12 @@
 struct tls;
 struct fetch {
     int state, sock, https, port, redirects, code;
-    char host[80], path[400], ctype[64];
+    char host[80], path[1100], ctype[64];
     unsigned long long t0;
     unsigned char *buf; int len, cap;
     unsigned char *body; int blen;              // cuerpo ya listo (sin trozos ni gzip)
     struct tls *tls;
+    int reused;                                 // conexión reaprovechada (keep-alive)
 };
 int  fetch_start(struct fetch *f, const char *url);
 int  fetch_poll(struct fetch *f);             // 1 = sigue trabajando

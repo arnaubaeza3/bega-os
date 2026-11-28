@@ -128,11 +128,18 @@ static int ddg(const char *path, const char *h, int n, struct sb *b) {
     char q[200]; qparam(path, "q", q, sizeof q);
     if (find(h, n, 0, "result-link") < 0 && find(h, n, 0, "No results") < 0 && find(h, n, 0, "No more results") < 0) return -1;
     char t[220]; t[0] = 0; { struct sb tb = { t, 0, 220 }; put(&tb, q); put(&tb, " - Bega Buscar"); }
-    head(b, t, 0);
-    put(b, "<p><span style=\"color:#4285f4;font-size:30px;font-weight:bold\">B</span><span style=\"color:#ea4335;font-size:30px;font-weight:bold\">e</span>"
-           "<span style=\"color:#fbbc05;font-size:30px;font-weight:bold\">g</span><span style=\"color:#34a853;font-size:30px;font-weight:bold\">a</span>"
-           "<span style=\"color:#70757a;font-size:30px\"> Buscar</span></p>");
-    put(b, "<form action=\"https://lite.duckduckgo.com/lite/\"><input type=\"text\" name=\"q\" placeholder=\"Buscar en la web\" value=\""); put_esc(b, q); put(b, "\"></form><hr>");
+    head(b, t, "body{margin:0;font-family:Arial,Helvetica,sans-serif}"
+               ".top{display:flex;align-items:center;gap:30px;padding:22px 32px 18px;border-bottom:1px solid #ebebeb}"
+               ".logo{font-size:30px;font-weight:bold;text-decoration:none;letter-spacing:-1px}"
+               ".top form{flex:1;max-width:690px}"
+               ".top input{width:100%;box-sizing:border-box;height:46px;border:1px solid #dfe1e5;border-radius:24px;padding:0 22px;font-size:16px;box-shadow:0 1px 6px rgba(32,33,36,.28);color:#202124}"
+               ".res{max-width:660px;margin-left:190px;padding:22px 0 40px}"
+               ".r{margin-bottom:30px}.u{color:#202124;font-size:14px;line-height:22px}"
+               ".r a{text-decoration:none}.r h3{margin:2px 0 4px;font-size:20px;line-height:26px;font-weight:normal;color:#1a0dab}"
+               ".s{color:#4d5156;font-size:14px;line-height:22px}.foot{margin:0 0 30px 190px;max-width:660px}");
+    put(b, "<div class=\"top\"><a class=\"logo\" href=\"bega:inicio\"><span style=\"color:#4285f4\">B</span><span style=\"color:#ea4335\">e</span>"
+           "<span style=\"color:#fbbc05\">g</span><span style=\"color:#34a853\">a</span><span style=\"color:#5f6368;font-weight:normal\"> Buscar</span></a>");
+    put(b, "<form action=\"https://lite.duckduckgo.com/lite/\"><input type=\"text\" name=\"q\" placeholder=\"Buscar en la web\" value=\""); put_esc(b, q); put(b, "\"></form></div><div class=\"res\">");
     int cnt = 0, i = 0;
     while ((i = find(h, n, i, "class='result-link'")) >= 0) {
         int a0 = i; while (a0 > 0 && !(h[a0] == '<' && h[a0 + 1] == 'a')) a0--;
@@ -155,11 +162,11 @@ static int ddg(const char *path, const char *h, int n, struct sb *b) {
         i = te;
         if (sponsored || !title[0]) continue;
         cnt++;
-        put(b, "<p><span class=\"u\">"); put(b, disp[0] ? disp : url); put(b, "</span><br><a href=\""); put_esc(b, url); put(b, "\"><b style=\"font-size:20px\">");
-        put(b, title); put(b, "</b></a><br><span class=\"s\">"); put(b, snip); put(b, "</span></p>");
+        put(b, "<div class=\"r\"><div class=\"u\">"); put(b, disp[0] ? disp : url); put(b, "</div><a href=\""); put_esc(b, url); put(b, "\"><h3>");
+        put(b, title); put(b, "</h3></a><div class=\"s\">"); put(b, snip); put(b, "</div></div>");
     }
     if (!cnt) { put(b, "<p>No hay resultados para <b>"); put_esc(b, q); put(b, "</b>. Prueba con otras palabras.</p>"); }
-    put(b, "<hr><p class=\"foot\">Bega Buscar · resultados de DuckDuckGo, sin rastreo. Google no deja buscar a navegadores que no ejecutan todo su JavaScript.</p>");
+    put(b, "</div><p class=\"foot\">Bega Buscar · resultados de DuckDuckGo, sin rastreo.</p>");
     put(b, "</body></html>");
     return b->n;
 }
@@ -305,7 +312,7 @@ static int wikipedia(const char *host, const char *path, const char *h, int n, s
 int site_transform(const char *host, const char *path, const char *body, int bl, char *out, int max) {
     struct sb b = { out, 0, max }; out[0] = 0;
     if (has(host, "duckduckgo.com") && (pfx_(path, "/lite") || pfx_(path, "/html"))) return ddg(path, body, bl, &b);
-    if (has(host, "wikipedia.org") && pfx_(path, "/wiki/") && !has(path, ":")) return wikipedia(host, path, body, bl, &b);
+    if (0 && has(host, "wikipedia.org")) return wikipedia(host, path, body, bl, &b);   // ya no hace falta: Bega Render dibuja Wikipedia tal cual
     int yt = !slen_(host) ? 0 : (has(host, "youtube.com") && !has(host, "music.") && !has(host, "studio."));
     if (has(host, "google.") && pfx_(path, "/sorry") && has(path, "youtube.com%2Fwatch") ) {   // YouTube pidió un captcha
         char cont[300]; qparam(path, "continue", cont, sizeof cont);

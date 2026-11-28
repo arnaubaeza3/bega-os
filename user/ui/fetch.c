@@ -25,19 +25,64 @@ static int parse(struct fetch *f, const char *u) {
     if (u[i] == ':') { i++; int p = 0; while (u[i] >= '0' && u[i] <= '9') p = p * 10 + u[i++] - '0'; if (p > 0 && p < 65536) f->port = p; }
     while (u[i] && u[i] != '/' && u[i] != '?' && u[i] != '#') i++;
     int k = 0; if (u[i] != '/') f->path[k++] = '/';
-    while (u[i] && u[i] != '#' && k < 398) f->path[k++] = u[i++];
+    while (u[i] && u[i] != '#' && k < 1098) f->path[k++] = u[i++];
     f->path[k] = 0;
     return f->host[0] != 0;
 }
 static void close_sock(struct fetch *f) { if (f->sock >= 0) bega_net_close(H_NET, f->sock); f->sock = -1; }
 static void fail(struct fetch *f) { close_sock(f); f->state = F_ERR; }
 
+// ---- Conexiones abiertas para reaprovechar (keep-alive): evita repetir el saludo TLS ----
+#define NPOOL 8
+static struct pconn { char host[80]; int port, https, sock; u64 t; struct tls *t_; } pool[NPOOL];
+static void pool_init(void) { static int ok; if (ok) return; ok = 1; for (int i = 0; i < NPOOL; i++) pool[i].sock = -1; }
+static void park(struct fetch *f) {                  // guardar la conexión al terminar
+    pool_init();
+    int slot = -1; u64 oldest = ~0ull;
+    for (int i = 0; i < NPOOL; i++) { if (pool[i].sock < 0) { slot = i; break; } if (pool[i].t < oldest) { oldest = pool[i].t; slot = i; } }
+    struct pconn *p = &pool[slot];
+    if (p->sock >= 0) bega_net_close(H_NET, p->sock);
+    if (!p->t_) p->t_ = ui_alloc(sizeof(struct tls));
+    if (!p->t_) { close_sock(f); return; }
+    struct tls *tmp = p->t_; p->t_ = f->tls; f->tls = tmp;
+    ustrcpy(p->host, f->host, 80); p->port = f->port; p->https = f->https; p->sock = f->sock; p->t = bega_time() / 1000000;
+    f->sock = -1;
+}
+static void build(struct fetch *f, char *q, int *rl) {
+    q[0] = 0;
+    ustrcpy(q, "GET ", 1500); ustrcat(q, f->path, 1500); ustrcat(q, " HTTP/1.1\r\nHost: ", 1500); ustrcat(q, f->host, 1500);
+    ustrcat(q, "\r\nUser-Agent: Mozilla/5.0 (Bega OS) BegaWeb/0.29\r\nAccept: image/png,image/jpeg,image/gif,text/css,*/*;q=0.5\r\n"
+               "Accept-Encoding: gzip\r\nConnection: keep-alive\r\n\r\n", 1500);
+    *rl = ustrlen(q);
+}
+static int flush(struct fetch *f);
+static int unpark(struct fetch *f) {                 // ¿hay una conexión abierta con ese servidor?
+    pool_init();
+    u64 now = bega_time() / 1000000;
+    for (int i = 0; i < NPOOL; i++) {
+        struct pconn *p = &pool[i];
+        if (p->sock < 0 || p->port != f->port || p->https != f->https || ustrcmp_(p->host, f->host)) continue;
+        if (now - p->t > 12000 || bega_net_state(H_NET, p->sock) != 1) { bega_net_close(H_NET, p->sock); p->sock = -1; continue; }
+        struct tls *tmp = p->t_; p->t_ = f->tls; f->tls = tmp;
+        f->sock = p->sock; p->sock = -1;
+        char req[1500]; int rl; build(f, req, &rl);
+        if (f->https) { tls_write(f->tls, req, rl); if (flush(f) < 0) { close_sock(f); return 0; } }
+        else if (bega_net_send(H_NET, f->sock, req, (u64)rl) < 0) { close_sock(f); return 0; }
+        f->state = F_RECV; f->reused = 1;
+        return 1;
+    }
+    return 0;
+}
+
 int fetch_start(struct fetch *f, const char *url) {
     if (!f->buf) { f->cap = FETCH_MAX; f->buf = ui_alloc(FETCH_MAX + 16); }
     if (!f->tls) f->tls = ui_alloc(sizeof(struct tls));
-    f->sock = -1; f->len = 0; f->redirects = 0; f->body = 0; f->blen = 0;
+    if (f->sock >= 0 && f->state != F_IDLE && f->state != F_DONE && f->state != F_ERR) close_sock(f);
+    f->sock = -1; f->len = 0; f->redirects = f->state == F_RECV ? f->redirects : 0; f->body = 0; f->blen = 0; f->reused = 0;
     if (!f->buf || !f->tls || !parse(f, url)) { f->state = F_ERR; return -1; }
-    f->state = F_RESOLVE; f->t0 = bega_time() / 1000000;
+    f->t0 = bega_time() / 1000000;
+    if (unpark(f)) return 0;
+    f->state = F_RESOLVE;
     return 0;
 }
 int fetch_busy(struct fetch *f) { return f->state > F_IDLE && f->state < F_DONE; }
@@ -77,8 +122,9 @@ static int complete(struct fetch *f) {
 }
 // Respuesta completa: cabeceras, redirecciones, trozos y gzip
 static void finish(struct fetch *f) {
-    close_sock(f);
     int he = header_end(f);
+    { char cv[40]; int closing = he < 0 || (hdr(f, he, "connection:", cv, 40) && ieq(cv, "close", 5)) || (f->https && f->tls->closed) || !complete(f);
+      if (!closing && f->sock >= 0) park(f); else close_sock(f); }
     if (he < 12) { f->state = F_ERR; return; }
     f->code = (f->buf[9] - '0') * 100 + (f->buf[10] - '0') * 10 + (f->buf[11] - '0');
     char v[300];
@@ -141,12 +187,7 @@ int fetch_poll(struct fetch *f) {
         if (s < 0) { fail(f); return 0; }
         f->sock = (int)s; f->state = F_CONNECT; return 1;
     }
-    char req[700]; int rl;
-    { char *q = req; q[0] = 0;
-      ustrcpy(q, "GET ", 700); ustrcat(q, f->path, 700); ustrcat(q, " HTTP/1.1\r\nHost: ", 700); ustrcat(q, f->host, 700);
-      ustrcat(q, "\r\nUser-Agent: Mozilla/5.0 (Bega OS) BegaWeb/0.19\r\nAccept: image/png,image/jpeg,image/gif,text/css,*/*;q=0.5\r\n"
-                 "Accept-Encoding: gzip\r\nConnection: close\r\n\r\n", 700);
-      rl = ustrlen(q); }
+    char req[1500]; int rl; build(f, req, &rl);
     if (f->state == F_CONNECT) {
         i64 st = bega_net_state(H_NET, f->sock);
         if (st == 0) return 1;
@@ -169,6 +210,8 @@ int fetch_poll(struct fetch *f) {
         if (r <= 0) {
             if (f->https && f->state == F_RECV) f->len += tls_take_app(f->tls, f->buf + f->len, f->cap - f->len);
             if (f->state == F_RECV && f->len > 0) break;
+            if (f->reused && f->len == 0) {                   // el servidor cerró la conexión guardada: otra nueva
+                close_sock(f); f->reused = 0; f->state = F_RESOLVE; return 1; }
             fail(f); return 0;
         }
         if (f->https) { if (tls_feed(f->tls, b, (int)r) < 0) { fail(f); return 0; } }

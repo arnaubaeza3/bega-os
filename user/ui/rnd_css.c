@@ -1,0 +1,1358 @@
+// Bega OS — Bega Render: CSS (selectores, cascada, herencia, variables y calc). Creado por Arnau.
+//
+// Selectores: etiqueta, .clase, #id, [atributo], [a=v], [a^=v], [a$=v], [a*=v], [a~=v],
+// :first-child, :last-child, :only-child, :nth-child(), :not(), :root, :empty, :checked,
+// combinadores descendiente, >, + y ~. Prioridad: !important, origen, especificidad, orden.
+// Valores: px, em, rem, %, vw, vh, pt, calc(), min(), max(), clamp(), var(--x, reserva),
+// colores hex/rgb/hsl/nombres, y los atajos habituales (margin, border, flex, font...).
+#include "rnd.h"
+void *malloc(unsigned long n); void *realloc(void *p, unsigned long n); void free(void *p);
+
+static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+static int is_sp(int c) { return c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == '\f'; }
+static int ident(int c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c >= 0x80 || c == '\\'; }
+static int eqn(const char *a, int n, const char *b) { int i = 0; for (; i < n; i++) if (lower(a[i]) != b[i]) return 0; return !b[i]; }
+static int starts(const char *a, int n, const char *b) { int i = 0; for (; b[i]; i++) if (i >= n || lower(a[i]) != b[i]) return 0; return 1; }
+static void *grow(void *p, int *cap, int need, int esz, int init) {
+    if (need <= *cap) return p;
+    int nc = *cap ? *cap * 2 : init; while (nc < need) nc *= 2;
+    void *q = realloc(p, (unsigned long)nc * (unsigned long)esz); if (!q) return 0;
+    *cap = nc; return q;
+}
+static u32 hashs(const char *s, int n) { u32 h = 2166136261u; for (int i = 0; i < n; i++) h = (h ^ (u8)s[i]) * 16777619u; return h; }
+
+// ---------------- Almacén de reglas ----------------
+#define MAXCLS 6
+#define MAXATR 4
+enum { PS_FIRST = 1, PS_LAST = 2, PS_ONLY = 4, PS_NTH = 8, PS_ROOT = 16, PS_EMPTY = 32, PS_CHECKED = 64, PS_NEVER = 128,
+       PS_NOT = 256, PS_LASTNTH = 512, PS_FIRSTTYPE = 1024, PS_LASTTYPE = 2048, PS_DISABLED = 4096, PS_LINK = 8192 };
+struct cattr { u32 name; int val, vl; u8 op; };              // op: 0 existe, '=', '^', '$', '*', '~', '|'
+struct compound {
+    u32 tag;                     // hash del nombre (0 = cualquiera)
+    u32 id; u32 cls[MAXCLS]; u8 ncls, nattr; u8 comb;   // comb: con el compuesto de su izquierda: ' ', '>', '+', '~', 0 = ninguno
+    struct cattr at[MAXATR];
+    int ps; short nth_a, nth_b; int notc;                    // :not(...) -> índice de otro compuesto
+    u8 pse;                                                  // 1 ::before, 2 ::after
+};
+struct rule { int c0, nc; int d0, nd; int spec, order; u8 origin, pse; };
+struct decl { short prop; u8 imp; int name, nl, val, vl; };
+static struct compound *CP; static int ncp, cpcap;
+static struct rule *RU; static int nru, rucap;
+static struct decl *DE; static int nde, decap;
+static char *TX; static int ntx, txcap;                      // texto de los valores
+static int order_ctr;
+static int tx_put(const char *s, int n) {
+    void *q = grow(TX, &txcap, ntx + n + 1, 1, 1 << 18); if (!q) return 0; TX = q;
+    int a = ntx; for (int i = 0; i < n; i++) TX[a + i] = s[i]; TX[a + n] = 0; ntx += n + 1; return a;
+}
+// índice: id / clase / etiqueta del compuesto de la derecha -> reglas
+#define NB 4096
+static int bk_head[NB]; struct bent { u32 key; int rule, next; };
+static struct bent *BE; static int nbe, becap;
+static int univ[4096], nuniv;
+static void bk_add(u32 key, int rule) {
+    void *q = grow(BE, &becap, nbe + 1, sizeof(struct bent), 8192); if (!q) return; BE = q;
+    int b = (int)(key & (NB - 1));
+    BE[nbe].key = key; BE[nbe].rule = rule; BE[nbe].next = bk_head[b]; bk_head[b] = nbe++;
+}
+
+// ---------------- Propiedades ----------------
+enum { PR_DISPLAY, PR_POSITION, PR_FLOAT, PR_CLEAR, PR_BOXSIZING, PR_OVERFLOW, PR_OVERFLOWX, PR_OVERFLOWY, PR_VISIBILITY,
+       PR_WHITESPACE, PR_FLEXDIR, PR_FLEXWRAP, PR_FLEXFLOW, PR_JUSTIFY, PR_ALIGNITEMS, PR_ALIGNSELF, PR_ALIGNCONTENT,
+       PR_PLACEITEMS, PR_PLACECONTENT, PR_TEXTALIGN, PR_VALIGN, PR_FONTFAMILY, PR_FONTWEIGHT, PR_FONTSTYLE, PR_FONTSIZE,
+       PR_FONT, PR_LINEHEIGHT, PR_LETTERSP, PR_TEXTDECO, PR_TEXTDECOLINE, PR_TEXTTRANSFORM, PR_LISTSTYLE, PR_LISTSTYLETYPE,
+       PR_OBJECTFIT, PR_COLOR, PR_BACKGROUND, PR_BGCOLOR, PR_BGIMAGE, PR_BGSIZE, PR_BGPOS, PR_BGREPEAT, PR_WIDTH, PR_HEIGHT,
+       PR_MINW, PR_MINH, PR_MAXW, PR_MAXH, PR_MARGIN, PR_MT, PR_MR, PR_MB, PR_ML, PR_PADDING, PR_PT, PR_PR, PR_PB, PR_PL,
+       PR_TOP, PR_RIGHT, PR_BOTTOM, PR_LEFT, PR_INSET, PR_BORDER, PR_BT, PR_BR, PR_BB, PR_BL, PR_BWIDTH, PR_BCOLOR, PR_BSTYLE,
+       PR_BTW, PR_BRW, PR_BBW, PR_BLW, PR_BTC, PR_BRC, PR_BBC, PR_BLC, PR_BTS, PR_BRS, PR_BBS, PR_BLS, PR_RADIUS, PR_SHADOW,
+       PR_FLEX, PR_GROW, PR_SHRINK, PR_BASIS, PR_GAP, PR_ROWGAP, PR_COLGAP, PR_ORDER, PR_GRIDCOLS, PR_GRIDROWS, PR_GRIDCOL,
+       PR_GRIDCOLSTART, PR_GRIDCOLEND, PR_GRIDROW, PR_TRANSFORM, PR_ZINDEX, PR_OPACITY, PR_TEXTOVERFLOW, PR_CURSOR, PR_INDENT,
+       PR_MINLINE, PR_MBLOCK, PR_PINLINE, PR_PBLOCK, PR_MIS, PR_MIE, PR_MBS, PR_MBE, PR_PIS, PR_PIE, PR_PBS, PR_PBE,
+       PR_ASPECT, PR_BRTL, PR_INSETINLINE, PR_INSETBLOCK, PR_WORDBREAK, PR_GRIDAREA, PR_TEXTSHADOW, PR_CONTENT, PR_MASKIMG, PR_MASK, PR_GRIDAREAS, PR_GRIDTEMPLATE, PR_GRIDROWSTART, PR_GRIDROWEND, PR_COUNT };
+static const char *PROPS[PR_COUNT] = { "display", "position", "float", "clear", "box-sizing", "overflow", "overflow-x", "overflow-y", "visibility",
+    "white-space", "flex-direction", "flex-wrap", "flex-flow", "justify-content", "align-items", "align-self", "align-content",
+    "place-items", "place-content", "text-align", "vertical-align", "font-family", "font-weight", "font-style", "font-size",
+    "font", "line-height", "letter-spacing", "text-decoration", "text-decoration-line", "text-transform", "list-style", "list-style-type",
+    "object-fit", "color", "background", "background-color", "background-image", "background-size", "background-position", "background-repeat", "width", "height",
+    "min-width", "min-height", "max-width", "max-height", "margin", "margin-top", "margin-right", "margin-bottom", "margin-left", "padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
+    "top", "right", "bottom", "left", "inset", "border", "border-top", "border-right", "border-bottom", "border-left", "border-width", "border-color", "border-style",
+    "border-top-width", "border-right-width", "border-bottom-width", "border-left-width", "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
+    "border-top-style", "border-right-style", "border-bottom-style", "border-left-style", "border-radius", "box-shadow",
+    "flex", "flex-grow", "flex-shrink", "flex-basis", "gap", "row-gap", "column-gap", "order", "grid-template-columns", "grid-template-rows", "grid-column",
+    "grid-column-start", "grid-column-end", "grid-row", "transform", "z-index", "opacity", "text-overflow", "cursor", "text-indent",
+    "margin-inline", "margin-block", "padding-inline", "padding-block", "margin-inline-start", "margin-inline-end", "margin-block-start", "margin-block-end",
+    "padding-inline-start", "padding-inline-end", "padding-block-start", "padding-block-end",
+    "aspect-ratio", "border-top-left-radius", "inset-inline", "inset-block", "word-break", "grid-area", "text-shadow", "content", "mask-image", "mask", "grid-template-areas", "grid-template", "grid-row-start", "grid-row-end" };
+static int prop_id(const char *s, int n) {
+    static u32 ph[PR_COUNT]; static int init;
+    if (!init) { for (int i = 0; i < PR_COUNT; i++) { int l = 0; while (PROPS[i][l]) l++; ph[i] = hashs(PROPS[i], l); } init = 1; }
+    char b[40]; if (n > 39) return -1;
+    for (int i = 0; i < n; i++) b[i] = (char)lower(s[i]);
+    if (n > 8 && b[0] == '-' && b[1] == 'w' && starts(b, n, "-webkit-")) { u32 h = hashs(b + 8, n - 8); for (int i = 0; i < PR_COUNT; i++) if (ph[i] == h) return i; return -1; }
+    u32 h = hashs(b, n);
+    for (int i = 0; i < PR_COUNT; i++) if (ph[i] == h) return i;
+    if (eqn(b, n, "grid-gap")) return PR_GAP;
+    if (eqn(b, n, "grid-row-gap")) return PR_ROWGAP;
+    if (eqn(b, n, "grid-column-gap")) return PR_COLGAP;
+    if (eqn(b, n, "word-wrap") || eqn(b, n, "overflow-wrap")) return PR_WORDBREAK;
+    return -1;
+}
+
+// ---------------- Lectura de hojas ----------------
+static int parse_compound(const char *s, int n, int *spec, struct compound *c);
+static int parse_selector(const char *s, int n, int *c0, int *nc, int *spec) {
+    // de izquierda a derecha; se guardan en orden y se emparejan de derecha a izquierda
+    *c0 = ncp; *nc = 0; *spec = 0;
+    int i = 0; u8 comb = 0;
+    while (i < n) {
+        int sp = 0; while (i < n && is_sp(s[i])) { i++; sp = 1; }
+        if (i >= n) break;
+        if (s[i] == '>' || s[i] == '+' || s[i] == '~') { comb = (u8)s[i]; i++; continue; }
+        if (sp && *nc) comb = comb ? comb : ' ';
+        int k = i, depth = 0; char q = 0;
+        while (k < n) {
+            char c = s[k];
+            if (q) { if (c == q) q = 0; k++; continue; }
+            if (c == '"' || c == '\'') { q = c; k++; continue; }
+            if (c == '(' || c == '[') depth++;
+            else if (c == ')' || c == ']') depth--;
+            else if (!depth && (is_sp(c) || c == '>' || c == '+' || c == '~')) break;
+            k++;
+        }
+        void *g = grow(CP, &cpcap, ncp + 2, sizeof(struct compound), 4096); if (!g) return 0; CP = g;
+        int me = ncp++;
+        struct compound tmp;
+        if (!parse_compound(s + i, k - i, spec, &tmp)) { ncp = *c0; return 0; }
+        CP[me] = tmp; CP[me].comb = *nc ? (comb ? comb : ' ') : 0;
+        (*nc)++; comb = 0; i = k;
+    }
+    return *nc > 0;
+}
+static int parse_nth(const char *s, int n, short *a, short *b) {
+    while (n && is_sp(*s)) { s++; n--; }
+    while (n && is_sp(s[n - 1])) n--;
+    if (eqn(s, n, "odd")) { *a = 2; *b = 1; return 1; }
+    if (eqn(s, n, "even")) { *a = 2; *b = 0; return 1; }
+    int i = 0, sign = 1, v = 0, has = 0;
+    if (i < n && (s[i] == '+' || s[i] == '-')) { if (s[i] == '-') sign = -1; i++; }
+    while (i < n && s[i] >= '0' && s[i] <= '9') { v = v * 10 + s[i++] - '0'; has = 1; }
+    if (i < n && lower(s[i]) == 'n') {
+        *a = (short)(sign * (has ? v : 1)); i++;
+        while (i < n && is_sp(s[i])) i++;
+        int bs = 1; if (i < n && (s[i] == '+' || s[i] == '-')) { if (s[i] == '-') bs = -1; i++; }
+        while (i < n && is_sp(s[i])) i++;
+        int bv = 0; while (i < n && s[i] >= '0' && s[i] <= '9') bv = bv * 10 + s[i++] - '0';
+        *b = (short)(bs * bv); return 1;
+    }
+    *a = 0; *b = (short)(sign * v); return has;
+}
+static int parse_compound(const char *s, int n, int *spec, struct compound *c) {
+    for (int z = 0; z < (int)sizeof *c; z++) ((u8 *)c)[z] = 0;
+    c->notc = -1;
+    int i = 0;
+    while (i < n) {
+        char ch = s[i];
+        if (ch == '*') { i++; continue; }
+        if (ch == '.' || ch == '#') {
+            i++; int k = i; while (k < n && ident((u8)s[k])) k++;
+            if (k == i) return 0;
+            u32 h = hashs(s + i, k - i);
+            if (ch == '#') { c->id = h; *spec += 10000; }
+            else { if (c->ncls >= MAXCLS) return 0; c->cls[c->ncls++] = h; *spec += 100; }
+            i = k; continue;
+        }
+        if (ch == '[') {
+            int k = i + 1; while (k < n && s[k] != ']') k++;
+            if (c->nattr >= MAXATR) return 0;
+            struct cattr *a = &c->at[c->nattr++];
+            int p = i + 1; while (p < k && is_sp(s[p])) p++;
+            int n0 = p; while (p < k && (ident((u8)s[p]) || s[p] == ':')) p++;
+            char nb[40]; int nl = 0; for (int z = n0; z < p && nl < 39; z++) nb[nl++] = (char)lower(s[z]);
+            a->name = hashs(nb, nl);
+            while (p < k && is_sp(s[p])) p++;
+            if (p < k && s[p] != '=') { a->op = (u8)s[p]; p++; }
+            if (p < k && s[p] == '=') { if (!a->op) a->op = '='; p++;
+                while (p < k && is_sp(s[p])) p++;
+                int v0 = p, v1;
+                if (p < k && (s[p] == '"' || s[p] == '\'')) { char q = s[p]; v0 = ++p; while (p < k && s[p] != q) p++; v1 = p; }
+                else { while (p < k && !is_sp(s[p])) p++; v1 = p; }
+                a->val = tx_put(s + v0, v1 - v0); a->vl = v1 - v0;
+            }
+            *spec += 100; i = k + 1; continue;
+        }
+        if (ch == ':') {
+            int el = i + 1 < n && s[i + 1] == ':';
+            i += el ? 2 : 1;
+            int k = i; while (k < n && ident((u8)s[k])) k++;
+            const char *p = s + i; int pl = k - i;
+            int a0 = -1, a1 = -1;
+            if (k < n && s[k] == '(') { int d = 1, z = k + 1; while (z < n && d) { if (s[z] == '(') d++; else if (s[z] == ')') d--; z++; } a0 = k + 1; a1 = z - 1; k = z; }
+            if (eqn(p, pl, "before") || eqn(p, pl, "after")) { c->pse = p[0] == 'b' ? 1 : 2; *spec += 1; i = k; continue; }
+            if (el || eqn(p, pl, "before") || eqn(p, pl, "after") || eqn(p, pl, "first-letter") || eqn(p, pl, "first-line") ||
+                eqn(p, pl, "placeholder") || eqn(p, pl, "selection") || eqn(p, pl, "marker") || eqn(p, pl, "backdrop") ||
+                starts(p, pl, "-webkit") || starts(p, pl, "-moz") || starts(p, pl, "-ms")) return 0;   // pseudo-elementos: no
+            if (eqn(p, pl, "first-child")) c->ps |= PS_FIRST;
+            else if (eqn(p, pl, "last-child")) c->ps |= PS_LAST;
+            else if (eqn(p, pl, "only-child")) c->ps |= PS_ONLY;
+            else if (eqn(p, pl, "first-of-type")) c->ps |= PS_FIRSTTYPE;
+            else if (eqn(p, pl, "last-of-type")) c->ps |= PS_LASTTYPE;
+            else if (eqn(p, pl, "root")) c->ps |= PS_ROOT;
+            else if (eqn(p, pl, "empty")) c->ps |= PS_EMPTY;
+            else if (eqn(p, pl, "checked")) c->ps |= PS_CHECKED;
+            else if (eqn(p, pl, "disabled")) c->ps |= PS_DISABLED;
+            else if (eqn(p, pl, "link") || eqn(p, pl, "any-link")) c->ps |= PS_LINK;
+            else if (eqn(p, pl, "nth-child") || eqn(p, pl, "nth-last-child") || eqn(p, pl, "nth-of-type")) {
+                if (a0 < 0 || !parse_nth(s + a0, a1 - a0, &c->nth_a, &c->nth_b)) return 0;
+                c->ps |= p[4] == 'l' ? PS_LASTNTH : PS_NTH;
+            }
+            else if (eqn(p, pl, "not")) {
+                if (a0 < 0) return 0;
+                for (int z = a0; z < a1; z++) if (s[z] == ',' || s[z] == ' ' || s[z] == '>') return 0;   // solo :not(simple)
+                void *g = grow(CP, &cpcap, ncp + 2, sizeof(struct compound), 4096); if (!g) return 0; CP = g;
+                int sub = ncp++; int sp2 = 0; struct compound tmp;
+                if (!parse_compound(s + a0, a1 - a0, &sp2, &tmp)) { ncp--; return 0; }
+                CP[sub] = tmp; c->notc = sub; c->ps |= PS_NOT; *spec += sp2;
+            }
+            else if (eqn(p, pl, "is") || eqn(p, pl, "where") || eqn(p, pl, "matches")) {
+                if (a0 < 0) return 0;                       // :is(a) con un solo selector simple
+                for (int z = a0; z < a1; z++) if (s[z] == ',' || s[z] == ' ') return 0;
+                int sp2 = 0; struct compound tmp;
+                if (!parse_compound(s + a0, a1 - a0, &sp2, &tmp)) return 0;
+                if (tmp.tag) c->tag = tmp.tag;
+                if (tmp.id) c->id = tmp.id;
+                for (int z = 0; z < tmp.ncls && c->ncls < MAXCLS; z++) c->cls[c->ncls++] = tmp.cls[z];
+                if (p[0] != 'w') *spec += sp2;
+            }
+            else if (eqn(p, pl, "hover") || eqn(p, pl, "focus") || eqn(p, pl, "active") || eqn(p, pl, "visited") || eqn(p, pl, "focus-within") ||
+                     eqn(p, pl, "focus-visible") || eqn(p, pl, "target") || eqn(p, pl, "invalid") || eqn(p, pl, "indeterminate") || eqn(p, pl, "has") ||
+                     eqn(p, pl, "placeholder-shown") || eqn(p, pl, "autofill") || eqn(p, pl, "fullscreen") || eqn(p, pl, "modal") || eqn(p, pl, "open") ||
+                     eqn(p, pl, "popover-open")) c->ps |= PS_NEVER;
+            else if (eqn(p, pl, "defined") || eqn(p, pl, "enabled") || eqn(p, pl, "valid") || eqn(p, pl, "required") || eqn(p, pl, "optional") || eqn(p, pl, "lang") || eqn(p, pl, "dir") || eqn(p, pl, "scope")) { }
+            else return 0;
+            *spec += 100; i = k; continue;
+        }
+        if (ident((u8)ch)) {
+            int k = i; while (k < n && ident((u8)s[k])) k++;
+            char b[40]; int l = 0; for (int z = i; z < k && l < 39; z++) b[l++] = (char)lower(s[z]);
+            c->tag = hashs(b, l); *spec += 1; i = k; continue;
+        }
+        return 0;
+    }
+    return 1;
+}
+static void parse_decls(const char *s, int n, int *d0, int *nd) {
+    *d0 = nde; *nd = 0;
+    int i = 0;
+    while (i < n) {
+        while (i < n && (is_sp(s[i]) || s[i] == ';')) i++;
+        int p0 = i; while (i < n && s[i] != ':' && s[i] != ';' && s[i] != '{' && s[i] != '}') i++;
+        int p1 = i; while (p1 > p0 && is_sp(s[p1 - 1])) p1--;
+        if (i >= n || s[i] != ':') { int d = 0; while (i < n && (s[i] != ';' || d)) { if (s[i] == '{') d++; if (s[i] == '}') d--; i++; } continue; }
+        i++;
+        int v0 = i, depth = 0; char q = 0;
+        while (i < n) { char c = s[i]; if (q) { if (c == q) q = 0; } else if (c == '"' || c == '\'') q = c; else if (c == '(') depth++; else if (c == ')') depth--; else if (c == ';' && depth <= 0) break; i++; }
+        int v1 = i;
+        while (v0 < v1 && is_sp(s[v0])) v0++;
+        while (v1 > v0 && is_sp(s[v1 - 1])) v1--;
+        int imp = 0;
+        for (int k = v1 - 1; k > v0; k--) if (s[k] == '!') { if (starts(s + k + 1, v1 - k - 1, "important") || (k + 1 < v1 && is_sp(s[k + 1]))) { imp = 1; v1 = k; while (v1 > v0 && is_sp(s[v1 - 1])) v1--; } break; }
+        if (p1 <= p0) continue;
+        short pid;
+        int custom = p1 - p0 > 2 && s[p0] == '-' && s[p0 + 1] == '-';
+        if (custom) pid = -2; else { pid = (short)prop_id(s + p0, p1 - p0); if (pid < 0) continue; }
+        void *g = grow(DE, &decap, nde + 1, sizeof(struct decl), 8192); if (!g) return; DE = g;
+        struct decl *d = &DE[nde++]; (*nd)++;
+        d->prop = pid; d->imp = (u8)imp;
+        d->name = custom ? tx_put(s + p0, p1 - p0) : 0; d->nl = custom ? p1 - p0 : 0;
+        d->val = tx_put(s + v0, v1 - v0); d->vl = v1 - v0;
+    }
+}
+static int media_ok(const char *q, int n, float vw) {
+    if (starts(q, n, "print") || starts(q, n, "speech")) return 0;
+    for (int i = 0; i + 4 < n; i++) if (starts(q + i, n - i, "print")) { int notp = 0; for (int k = 0; k + 3 < i; k++) if (starts(q + k, i - k, "not")) notp = 1; if (!notp && !(i >= 7 && starts(q + i - 7, 7, "screen,"))) { int only = 1; for (int k = 0; k < n; k++) if (q[k] == ',') only = 0; if (only) return 0; } }
+    // (max-width: X) / (min-width: X) / prefers-color-scheme: dark / orientation
+    for (int i = 0; i < n; i++) {
+        if (q[i] != '(') continue;
+        int k = i + 1; while (k < n && is_sp(q[k])) k++;
+        int mx = starts(q + k, n - k, "max-width"), mn = starts(q + k, n - k, "min-width");
+        if (starts(q + k, n - k, "prefers-color-scheme")) { int z = k; while (z < n && q[z] != ':') z++; z++; while (z < n && is_sp(q[z])) z++; if (starts(q + z, n - z, "dark")) return 0; continue; }
+        if (starts(q + k, n - k, "prefers-reduced-motion") ) { int z = k; while (z < n && q[z] != ')') z++; if (z - k > 26 && starts(q + k + 24, n - k - 24, "reduce")) return 0; continue; }
+        if (starts(q + k, n - k, "hover") || starts(q + k, n - k, "pointer")) continue;
+        if (starts(q + k, n - k, "orientation")) { int z = k; while (z < n && q[z] != ':') z++; z++; while (z < n && is_sp(q[z])) z++; if (starts(q + z, n - z, "portrait")) return 0; continue; }
+        if (!mx && !mn) {
+            int wmin = starts(q + k, n - k, "width>=") || starts(q + k, n - k, "width >="), wmax = starts(q + k, n - k, "width<=") || starts(q + k, n - k, "width <=") || starts(q + k, n - k, "width <") ;
+            if (!wmin && !wmax) continue;
+            mn = wmin; mx = wmax && !wmin;
+        }
+        int z = k; while (z < n && q[z] != ':' && q[z] != '=' && q[z] != '<' ) z++;
+        z++; while (z < n && (is_sp(q[z]) || q[z] == '=')) z++;
+        float v = 0, f = 0, d = 1; while (z < n && q[z] >= '0' && q[z] <= '9') v = v * 10 + q[z++] - '0';
+        if (z < n && q[z] == '.') { z++; while (z < n && q[z] >= '0' && q[z] <= '9') { f = f * 10 + q[z++] - '0'; d *= 10; } }
+        v += f / d;
+        if (z + 1 < n && (lower(q[z]) == 'e' || lower(q[z]) == 'r')) v *= 16;
+        if (mx && vw > v) return 0;
+        if (mn && vw < v) return 0;
+    }
+    if (starts(q, n, "not ")) return 0;
+    return 1;
+}
+static float g_vw = 1280, g_vh = 800;
+static void add_rule(const char *sel, int sl, int d0, int nd, int origin) {
+    int i = 0;
+    while (i < sl) {
+        int e = i, depth = 0;
+        while (e < sl && (sel[e] != ',' || depth)) { if (sel[e] == '(') depth++; else if (sel[e] == ')') depth--; e++; }
+        int c0, nc, spec;
+        if (parse_selector(sel + i, e - i, &c0, &nc, &spec)) {
+            void *g = grow(RU, &rucap, nru + 1, sizeof(struct rule), 4096);
+            if (g) {
+                RU = g; struct rule *r = &RU[nru];
+                r->c0 = c0; r->nc = nc; r->d0 = d0; r->nd = nd; r->spec = spec; r->order = order_ctr++; r->origin = (u8)origin; r->pse = CP[c0 + nc - 1].pse;
+                struct compound *k = &CP[c0 + nc - 1];
+                if (k->id) bk_add(k->id * 3 + 1, nru);
+                else if (k->ncls) bk_add(k->cls[0] * 3 + 2, nru);
+                else if (k->tag) bk_add(k->tag * 3, nru);
+                else if (nuniv < 4096) univ[nuniv++] = nru;
+                nru++;
+            }
+        }
+        i = e + 1;
+    }
+}
+void rc_viewport(float vw, float vh) { g_vw = vw; g_vh = vh; }
+void rc_reset(void) {
+    ncp = nru = nde = ntx = nbe = nuniv = 0; order_ctr = 0;
+    for (int i = 0; i < NB; i++) bk_head[i] = -1;
+}
+static void add_sheet(const char *s, int n, int origin, int depth) {
+    int i = 0;
+    while (i < n) {
+        while (i < n && is_sp(s[i])) i++;
+        if (i + 1 < n && s[i] == '/' && s[i + 1] == '*') { i += 2; while (i + 1 < n && !(s[i] == '*' && s[i + 1] == '/')) i++; i += 2; continue; }
+        if (i + 3 < n && s[i] == '<' && s[i + 1] == '!') { i += 4; continue; }
+        if (i + 2 < n && s[i] == '-' && s[i + 1] == '-' && s[i + 2] == '>') { i += 3; continue; }
+        if (i >= n) break;
+        if (s[i] == '@') {
+            int a = i; while (i < n && s[i] != '{' && s[i] != ';') i++;
+            if (i >= n) break;
+            if (s[i] == ';') { i++; continue; }
+            int b0 = ++i, d = 1; while (i < n && d) { if (s[i] == '{') d++; else if (s[i] == '}') d--; i++; }
+            const char *at = s + a + 1; int al = b0 - 1 - a - 1;
+            if (depth < 4 && starts(at, al, "media")) { if (media_ok(at + 5, al - 5, g_vw)) add_sheet(s + b0, i - 1 - b0, origin, depth + 1); }
+            else if (depth < 4 && (starts(at, al, "supports") || starts(at, al, "layer") || starts(at, al, "container") || starts(at, al, "scope") || starts(at, al, "document"))) {
+                int notsup = starts(at, al, "supports") && (al > 13 && starts(at + 9, al - 9, "not"));
+                if (!notsup) add_sheet(s + b0, i - 1 - b0, origin, depth + 1);
+            }
+            continue;
+        }
+        int s0 = i; char q = 0;
+        while (i < n && (q || (s[i] != '{' && s[i] != '}'))) { if (q) { if (s[i] == q) q = 0; } else if (s[i] == '"' || s[i] == '\'') q = s[i]; i++; }
+        if (i >= n) break;
+        if (s[i] == '}') { i++; continue; }
+        int s1 = i, b0 = ++i, d = 1; q = 0;
+        while (i < n && d) { char c = s[i]; if (q) { if (c == q) q = 0; } else if (c == '"' || c == '\'') q = c; else if (c == '{') d++; else if (c == '}') d--; i++; }
+        int d0, nd; parse_decls(s + b0, i - 1 - b0, &d0, &nd);
+        if (nd) add_rule(s + s0, s1 - s0, d0, nd, origin);
+    }
+}
+void rc_add_sheet(const char *css, int n, int ua) { add_sheet(css, n, ua ? 0 : 1, 0); }
+
+// ---------------- Coincidencia ----------------
+static u32 *nh_tag, *nh_id;                  // por nodo: hash de etiqueta e id
+static int nh_cap;
+static int has_class(int node, u32 h) {
+    const char *c = rh_attr(node, "class"); if (!c) return 0;
+    for (int i = 0; c[i]; ) {
+        while (c[i] && is_sp(c[i])) i++;
+        int k = i; while (c[k] && !is_sp(c[k])) k++;
+        if (k > i && hashs(c + i, k - i) == h) return 1;
+        i = k;
+    }
+    return 0;
+}
+static int elem_prev(int n) { int p = R.n[n].prev; while (p >= 0 && (R.n[p].type != N_ELEM || (R.n[p].flags & NF_PSEUDO))) p = R.n[p].prev; return p; }
+static int elem_next(int n) { int p = R.n[n].next; while (p >= 0 && (R.n[p].type != N_ELEM || (R.n[p].flags & NF_PSEUDO))) p = R.n[p].next; return p; }
+static int elem_index(int n, int from_end, int same_type) {
+    int k = 1;
+    for (int p = from_end ? elem_next(n) : elem_prev(n); p >= 0; p = from_end ? elem_next(p) : elem_prev(p))
+        if (!same_type || nh_tag[p] == nh_tag[n]) k++;
+    return k;
+}
+static int attr_match(int node, const struct cattr *a) {
+    struct rnode *n = &R.n[node];
+    for (int i = 0; i < n->nattr; i++) {
+        const char *nm = R.sp + R.at[n->attr + i].name; int l = 0; while (nm[l]) l++;
+        if (hashs(nm, l) != a->name) continue;
+        if (!a->op) return 1;
+        const char *v = R.sp + R.at[n->attr + i].val; int vl = 0; while (v[vl]) vl++;
+        const char *w = TX + a->val; int wl = a->vl;
+        switch (a->op) {
+        case '=': if (vl != wl) return 0; for (int k = 0; k < wl; k++) if (v[k] != w[k]) return 0; return 1;
+        case '^': if (vl < wl || !wl) return 0; for (int k = 0; k < wl; k++) if (v[k] != w[k]) return 0; return 1;
+        case '$': if (vl < wl || !wl) return 0; for (int k = 0; k < wl; k++) if (v[vl - wl + k] != w[k]) return 0; return 1;
+        case '*': if (!wl) return 0; for (int s = 0; s + wl <= vl; s++) { int m = 1; for (int k = 0; k < wl; k++) if (v[s + k] != w[k]) { m = 0; break; } if (m) return 1; } return 0;
+        case '~': for (int s = 0; s < vl; ) { while (s < vl && is_sp(v[s])) s++; int e = s; while (e < vl && !is_sp(v[e])) e++; if (e - s == wl) { int m = 1; for (int k = 0; k < wl; k++) if (v[s + k] != w[k]) m = 0; if (m) return 1; } s = e; } return 0;
+        case '|': if (vl < wl) return 0; for (int k = 0; k < wl; k++) if (v[k] != w[k]) return 0; return vl == wl || v[wl] == '-';
+        }
+        return 0;
+    }
+    return 0;
+}
+static int match_compound(const struct compound *c, int node) {
+    if (R.n[node].type != N_ELEM) return 0;
+    if (c->tag && nh_tag[node] != c->tag) return 0;
+    if (c->id && nh_id[node] != c->id) return 0;
+    for (int i = 0; i < c->ncls; i++) if (!has_class(node, c->cls[i])) return 0;
+    for (int i = 0; i < c->nattr; i++) if (!attr_match(node, &c->at[i])) return 0;
+    if (c->ps) {
+        if (c->ps & PS_NEVER) return 0;
+        if ((c->ps & PS_ROOT) && node != R.html) return 0;
+        if ((c->ps & (PS_FIRST | PS_ONLY)) && elem_prev(node) >= 0) return 0;
+        if ((c->ps & (PS_LAST | PS_ONLY)) && elem_next(node) >= 0) return 0;
+        if (c->ps & PS_FIRSTTYPE && elem_index(node, 0, 1) != 1) return 0;
+        if (c->ps & PS_LASTTYPE && elem_index(node, 1, 1) != 1) return 0;
+        if (c->ps & (PS_NTH | PS_LASTNTH)) {
+            int idx = elem_index(node, (c->ps & PS_LASTNTH) != 0, 0), a = c->nth_a, b = c->nth_b;
+            if (a == 0) { if (idx != b) return 0; }
+            else { int d = idx - b; if (d % a != 0 || d / a < 0) return 0; }
+        }
+        if (c->ps & PS_EMPTY) { for (int k = R.n[node].first; k >= 0; k = R.n[k].next) if (R.n[k].type == N_ELEM || R.n[k].tlen) return 0; }
+        if (c->ps & PS_CHECKED && !rh_attr(node, "checked") && !rh_attr(node, "selected")) return 0;
+        if (c->ps & PS_DISABLED && !rh_attr(node, "disabled")) return 0;
+        if (c->ps & PS_LINK && !(R.n[node].tag == T_A && rh_attr(node, "href"))) return 0;
+        if (c->ps & PS_NOT && c->notc >= 0 && match_compound(&CP[c->notc], node)) return 0;
+    }
+    return 1;
+}
+static int match_from(int ci, int c0, int node) {          // compuesto ci (ya coincide en node) hacia la izquierda
+    if (ci == c0) return 1;
+    u8 comb = CP[ci].comb;
+    const struct compound *L = &CP[ci - 1];
+    if (comb == '>') { int p = R.n[node].parent; return p >= 0 && p != R.root && match_compound(L, p) && match_from(ci - 1, c0, p); }
+    if (comb == '+') { int p = elem_prev(node); return p >= 0 && match_compound(L, p) && match_from(ci - 1, c0, p); }
+    if (comb == '~') { for (int p = elem_prev(node); p >= 0; p = elem_prev(p)) if (match_compound(L, p) && match_from(ci - 1, c0, p)) return 1; return 0; }
+    for (int p = R.n[node].parent; p >= 0 && p != R.root; p = R.n[p].parent) if (match_compound(L, p) && match_from(ci - 1, c0, p)) return 1;
+    return 0;
+}
+static int rule_matches(const struct rule *r, int node) {
+    int last = r->c0 + r->nc - 1;
+    return match_compound(&CP[last], node) && match_from(last, r->c0, node);
+}
+
+// ---------------- Valores ----------------
+struct cvar { u32 h; int val, vl, next; };
+static struct cvar *CV; static int ncv, cvcap;
+static const char *var_get(int list, const char *name, int nl, int *vl) {
+    u32 h = hashs(name, nl);
+    for (int v = list; v >= 0; v = CV[v].next) if (CV[v].h == h) { *vl = CV[v].vl; return TX + CV[v].val; }
+    return 0;
+}
+// Sustituye var(--x, reserva) en el valor; el resultado queda en un búfer temporal
+static char vbuf[2][8192];
+static int subst_vars(const char *v, int vl, int list, char *out, int max, int depth) {
+    int o = 0;
+    for (int i = 0; i < vl; ) {
+        if (i + 4 <= vl && lower(v[i]) == 'v' && lower(v[i + 1]) == 'a' && lower(v[i + 2]) == 'r' && v[i + 3] == '(') {
+            int d = 1, k = i + 4; while (k < vl && d) { if (v[k] == '(') d++; else if (v[k] == ')') d--; k++; }
+            int a0 = i + 4, a1 = k - 1;
+            while (a0 < a1 && is_sp(v[a0])) a0++;
+            int nm0 = a0; while (a0 < a1 && v[a0] != ',' && !is_sp(v[a0])) a0++;
+            int nm1 = a0;
+            while (a0 < a1 && v[a0] != ',') a0++;
+            int fl = 0; const char *val = var_get(list, v + nm0, nm1 - nm0, &fl);
+            const char *src; int sl;
+            if (val) { src = val; sl = fl; }
+            else if (a0 < a1) { src = v + a0 + 1; sl = a1 - a0 - 1; }
+            else { return -1; }
+            if (depth < 6) { int r = subst_vars(src, sl, list, out + o, max - o, depth + 1); if (r < 0) return -1; o += r; }
+            i = k; continue;
+        }
+        if (o < max - 1) out[o++] = v[i];
+        i++;
+    }
+    out[o] = 0; return o;
+}
+// --- colores ---
+static const struct { const char *n; u32 c; } NAMED[] = {
+    {"black",0},{"white",0xFFFFFF},{"red",0xFF0000},{"green",0x008000},{"blue",0x0000FF},{"gray",0x808080},{"grey",0x808080},{"silver",0xC0C0C0},
+    {"navy",0x000080},{"maroon",0x800000},{"orange",0xFFA500},{"yellow",0xFFFF00},{"purple",0x800080},{"teal",0x008080},{"olive",0x808000},
+    {"lime",0x00FF00},{"aqua",0x00FFFF},{"cyan",0x00FFFF},{"fuchsia",0xFF00FF},{"magenta",0xFF00FF},{"lightgray",0xD3D3D3},{"lightgrey",0xD3D3D3},
+    {"darkgray",0xA9A9A9},{"darkgrey",0xA9A9A9},{"dimgray",0x696969},{"whitesmoke",0xF5F5F5},{"gainsboro",0xDCDCDC},{"ghostwhite",0xF8F8FF},
+    {"aliceblue",0xF0F8FF},{"azure",0xF0FFFF},{"beige",0xF5F5DC},{"ivory",0xFFFFF0},{"linen",0xFAF0E6},{"snow",0xFFFAFA},{"seashell",0xFFF5EE},
+    {"lightblue",0xADD8E6},{"skyblue",0x87CEEB},{"steelblue",0x4682B4},{"royalblue",0x4169E1},{"dodgerblue",0x1E90FF},{"darkblue",0x00008B},
+    {"midnightblue",0x191970},{"cornflowerblue",0x6495ED},{"lightgreen",0x90EE90},{"darkgreen",0x006400},{"forestgreen",0x228B22},{"seagreen",0x2E8B57},
+    {"limegreen",0x32CD32},{"darkred",0x8B0000},{"crimson",0xDC143C},{"firebrick",0xB22222},{"tomato",0xFF6347},{"coral",0xFF7F50},{"salmon",0xFA8072},
+    {"pink",0xFFC0CB},{"hotpink",0xFF69B4},{"gold",0xFFD700},{"khaki",0xF0E68C},{"brown",0xA52A2A},{"chocolate",0xD2691E},{"tan",0xD2B48C},
+    {"indigo",0x4B0082},{"violet",0xEE82EE},{"orchid",0xDA70D6},{"plum",0xDDA0DD},{"lavender",0xE6E6FA},{"darkorange",0xFF8C00},{"orangered",0xFF4500},
+    {"slategray",0x708090},{"lightslategray",0x778899},{"darkslategray",0x2F4F4F},{"lightyellow",0xFFFFE0},{"honeydew",0xF0FFF0},{"mintcream",0xF5FFFA},
+    {"wheat",0xF5DEB3},{"turquoise",0x40E0D0},{"darkcyan",0x008B8B},{"lightcyan",0xE0FFFF},{"lightpink",0xFFB6C1},{"mediumblue",0x0000CD},{0,0} };
+static int hexv(int c) { c = lower(c); return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; }
+static float num(const char *v, int n, int *i) {
+    float s = 1, x = 0, f = 0, d = 1; int k = *i;
+    if (k < n && (v[k] == '-' || v[k] == '+')) { if (v[k] == '-') s = -1; k++; }
+    while (k < n && v[k] >= '0' && v[k] <= '9') x = x * 10 + (float)(v[k++] - '0');
+    if (k < n && v[k] == '.') { k++; while (k < n && v[k] >= '0' && v[k] <= '9') { f = f * 10 + (float)(v[k++] - '0'); d *= 10; } }
+    if (k + 1 < n && lower(v[k]) == 'e' && (v[k + 1] == '-' || (v[k + 1] >= '0' && v[k + 1] <= '9'))) {     // 1e-5
+        int j = k + 1, es = 1, e = 0; if (v[j] == '-') { es = -1; j++; } while (j < n && v[j] >= '0' && v[j] <= '9') e = e * 10 + v[j++] - '0';
+        float r = s * (x + f / d); while (e-- > 0) r = es > 0 ? r * 10 : r / 10; *i = j; return r;
+    }
+    *i = k; return s * (x + f / d);
+}
+static int isnum(const char *v, int n, int i) { if (i < n && (v[i] == '-' || v[i] == '+')) i++; return i < n && ((v[i] >= '0' && v[i] <= '9') || (v[i] == '.' && i + 1 < n && v[i + 1] >= '0' && v[i + 1] <= '9')); }
+static u32 hsl2rgb(float h, float s, float l) {
+    h = h - 360.0f * (float)(int)(h / 360.0f); if (h < 0) h += 360;
+    float c = (1 - (2 * l - 1 < 0 ? -(2 * l - 1) : 2 * l - 1)) * s;
+    float hp = h / 60, x = c * (1 - ((hp - 2 * (float)(int)(hp / 2)) - 1 < 0 ? -((hp - 2 * (float)(int)(hp / 2)) - 1) : (hp - 2 * (float)(int)(hp / 2)) - 1));
+    float r = 0, g = 0, b = 0;
+    if (hp < 1) { r = c; g = x; } else if (hp < 2) { r = x; g = c; } else if (hp < 3) { g = c; b = x; } else if (hp < 4) { g = x; b = c; } else if (hp < 5) { r = x; b = c; } else { r = c; b = x; }
+    float m = l - c / 2;
+    int R8 = (int)((r + m) * 255 + 0.5f), G8 = (int)((g + m) * 255 + 0.5f), B8 = (int)((b + m) * 255 + 0.5f);
+    return (u32)(R8 < 0 ? 0 : R8 > 255 ? 255 : R8) << 16 | (u32)(G8 < 0 ? 0 : G8 > 255 ? 255 : G8) << 8 | (u32)(B8 < 0 ? 0 : B8 > 255 ? 255 : B8);
+}
+static u32 cur_color;
+static int parse_color(const char *v, int n, u32 *out) {      // ARGB; 0 = transparente
+    while (n && is_sp(*v)) { v++; n--; }
+    while (n && is_sp(v[n - 1])) n--;
+    if (!n) return 0;
+    if (v[0] == '#') {
+        int k = 1; while (k < n && hexv(v[k]) >= 0) k++;
+        if (k == 4 || k == 5) { u32 a = k == 5 ? (u32)hexv(v[4]) * 17 : 255; *out = a << 24 | (u32)(hexv(v[1]) * 17) << 16 | (u32)(hexv(v[2]) * 17) << 8 | (u32)(hexv(v[3]) * 17); return 1; }
+        if (k == 7 || k == 9) { u32 c = 0; for (int i = 1; i < 7; i++) c = c << 4 | (u32)hexv(v[i]); u32 a = k == 9 ? (u32)(hexv(v[7]) * 16 + hexv(v[8])) : 255; *out = a << 24 | c; return 1; }
+        return 0;
+    }
+    if (starts(v, n, "rgb") || starts(v, n, "hsl")) {
+        int hsl = lower(v[0]) == 'h';
+        int i = 0; while (i < n && v[i] != '(') i++;
+        i++;
+        float c[4] = { 0, 0, 0, 1 }; int k = 0, pct[4] = { 0 };
+        while (i < n && k < 4) {
+            while (i < n && (is_sp(v[i]) || v[i] == ',' || v[i] == '/')) i++;
+            if (i >= n || v[i] == ')') break;
+            if (!isnum(v, n, i)) { if (starts(v + i, n - i, "none")) { i += 4; k++; continue; } return 0; }
+            c[k] = num(v, n, &i);
+            if (i < n && v[i] == '%') { pct[k] = 1; i++; }
+            else if (i + 2 < n && lower(v[i]) == 'd' && lower(v[i + 1]) == 'e' && lower(v[i + 2]) == 'g') i += 3;
+            k++;
+        }
+        if (k < 3) return 0;
+        float a = pct[3] ? c[3] / 100 : c[3]; if (k < 4) a = 1;
+        u32 A = (u32)(a < 0 ? 0 : a > 1 ? 255 : a * 255 + 0.5f);
+        u32 rgb;
+        if (hsl) rgb = hsl2rgb(c[0], c[1] / (pct[1] || c[1] > 1 ? 100 : 1), c[2] / (pct[2] || c[2] > 1 ? 100 : 1));
+        else { int r[3]; for (int j = 0; j < 3; j++) { float x = pct[j] ? c[j] * 2.55f : c[j]; r[j] = x < 0 ? 0 : x > 255 ? 255 : (int)(x + 0.5f); } rgb = (u32)r[0] << 16 | (u32)r[1] << 8 | (u32)r[2]; }
+        *out = A << 24 | rgb; return 1;
+    }
+    if (eqn(v, n, "transparent")) { *out = 0; return 1; }
+    if (eqn(v, n, "currentcolor")) { *out = cur_color; return 1; }
+    for (int i = 0; NAMED[i].n; i++) if (eqn(v, n, NAMED[i].n)) { *out = 0xFF000000 | NAMED[i].c; return 1; }
+    return 0;
+}
+int rc_color_str(const char *s, u32 *out) { int l = 0; while (s[l]) l++; return parse_color(s, l, out); }
+// --- longitudes y calc() ---
+static float g_fs, g_rootfs = 16;
+struct cv2 { float px, pct; int ok; };
+static struct cv2 calc_expr(const char *v, int n, int *i);
+static struct cv2 calc_term(const char *v, int n, int *i);
+static void skip(const char *v, int n, int *i) { while (*i < n && is_sp(v[*i])) (*i)++; }
+static struct cv2 unit_val(const char *v, int n, int *i) {
+    struct cv2 r = { 0, 0, 1 };
+    skip(v, n, i);
+    if (*i < n && v[*i] == '(') { (*i)++; r = calc_expr(v, n, i); skip(v, n, i); if (*i < n && v[*i] == ')') (*i)++; return r; }
+    if (starts(v + *i, n - *i, "calc(")) { *i += 5; r = calc_expr(v, n, i); skip(v, n, i); if (*i < n && v[*i] == ')') (*i)++; return r; }
+    int fmin = starts(v + *i, n - *i, "min("), fmax = starts(v + *i, n - *i, "max("), fcl = starts(v + *i, n - *i, "clamp(");
+    if (fmin || fmax || fcl) {
+        *i += fcl ? 6 : 4;
+        struct cv2 a[3]; int k = 0;
+        while (*i < n && k < 3) { a[k++] = calc_expr(v, n, i); skip(v, n, i); if (*i < n && v[*i] == ',') (*i)++; else break; }
+        skip(v, n, i); if (*i < n && v[*i] == ')') (*i)++;
+        float val[3]; for (int z = 0; z < k; z++) val[z] = a[z].px + a[z].pct * g_vw / 100;   // los % se aproximan con el ancho de la ventana
+        float res = val[0];
+        if (fcl && k == 3) { res = val[1]; if (res < val[0]) res = val[0]; if (res > val[2]) res = val[2]; }
+        else for (int z = 1; z < k; z++) res = fmin ? (val[z] < res ? val[z] : res) : (val[z] > res ? val[z] : res);
+        r.px = res; r.pct = 0; return r;
+    }
+    if (!isnum(v, n, *i)) { r.ok = 0; return r; }
+    float x = num(v, n, i);
+    const char *u = v + *i; int ul = 0; while (*i + ul < n && ((u[ul] >= 'a' && u[ul] <= 'z') || (u[ul] >= 'A' && u[ul] <= 'Z') || u[ul] == '%')) ul++;
+    *i += ul;
+    if (!ul || eqn(u, ul, "px")) r.px = x;
+    else if (eqn(u, ul, "%")) r.pct = x;
+    else if (eqn(u, ul, "em")) r.px = x * g_fs;
+    else if (eqn(u, ul, "rem")) r.px = x * g_rootfs;
+    else if (eqn(u, ul, "vw") || eqn(u, ul, "svw") || eqn(u, ul, "lvw") || eqn(u, ul, "dvw") || eqn(u, ul, "vi")) r.px = x * g_vw / 100;
+    else if (eqn(u, ul, "vh") || eqn(u, ul, "svh") || eqn(u, ul, "lvh") || eqn(u, ul, "dvh") || eqn(u, ul, "vb")) r.px = x * g_vh / 100;
+    else if (eqn(u, ul, "vmin")) r.px = x * (g_vw < g_vh ? g_vw : g_vh) / 100;
+    else if (eqn(u, ul, "vmax")) r.px = x * (g_vw > g_vh ? g_vw : g_vh) / 100;
+    else if (eqn(u, ul, "pt")) r.px = x * 4 / 3;
+    else if (eqn(u, ul, "pc")) r.px = x * 16;
+    else if (eqn(u, ul, "ch") || eqn(u, ul, "ex")) r.px = x * g_fs * 0.5f;
+    else if (eqn(u, ul, "cm")) r.px = x * 37.8f;
+    else if (eqn(u, ul, "mm")) r.px = x * 3.78f;
+    else if (eqn(u, ul, "in")) r.px = x * 96;
+    else if (eqn(u, ul, "fr")) { r.px = x; r.ok = 2; }
+    else if (eqn(u, ul, "deg") || eqn(u, ul, "s") || eqn(u, ul, "ms") || eqn(u, ul, "turn") || eqn(u, ul, "rad")) r.px = x;
+    else r.ok = 0;
+    return r;
+}
+static struct cv2 calc_term(const char *v, int n, int *i) {
+    struct cv2 a = unit_val(v, n, i);
+    for (;;) {
+        skip(v, n, i);
+        if (*i < n && (v[*i] == '*' || v[*i] == '/')) {
+            char op = v[(*i)++]; struct cv2 b = unit_val(v, n, i);
+            if (op == '*') { if (b.pct == 0 && (a.pct != 0 || b.px == 0 || 1)) { float k = b.px; if (a.px == 0 && a.pct == 0 && 0) {} a.px *= k; a.pct *= k; if (b.pct != 0) { a.pct = b.pct * a.px; a.px = 0; } } }
+            else if (b.px != 0) { a.px /= b.px; a.pct /= b.px; }
+            continue;
+        }
+        return a;
+    }
+}
+static struct cv2 calc_expr(const char *v, int n, int *i) {
+    struct cv2 a = calc_term(v, n, i);
+    for (;;) {
+        skip(v, n, i);
+        if (*i < n && (v[*i] == '+' || v[*i] == '-') && *i + 1 < n && is_sp(v[*i + 1])) {
+            char op = v[(*i)++]; struct cv2 b = calc_term(v, n, i);
+            if (op == '+') { a.px += b.px; a.pct += b.pct; } else { a.px -= b.px; a.pct -= b.pct; }
+            if (!b.ok) a.ok = 0;
+            continue;
+        }
+        return a;
+    }
+}
+static int parse_len(const char *v, int n, struct len *L) {
+    while (n && is_sp(*v)) { v++; n--; }
+    while (n && is_sp(v[n - 1])) n--;
+    if (!n) return 0;
+    if (eqn(v, n, "auto")) { L->k = LK_AUTO; L->px = L->pct = 0; return 1; }
+    if (eqn(v, n, "none")) { L->k = LK_NONE; L->px = L->pct = 0; return 1; }
+    if (eqn(v, n, "min-content") || eqn(v, n, "max-content") || eqn(v, n, "fit-content") || starts(v, n, "fit-content(") || eqn(v, n, "-webkit-fill-available") || eqn(v, n, "stretch")) {
+        L->k = eqn(v, n, "-webkit-fill-available") || eqn(v, n, "stretch") ? LK_AUTO : LK_FIT; L->px = L->pct = 0; return 1; }
+    int i = 0; struct cv2 r = calc_expr(v, n, &i);
+    if (!r.ok) return 0;
+    L->k = LK_VAL; L->px = r.px; L->pct = r.pct; return 1;
+}
+float rc_lenv(const struct len *l, float base) { return l->px + l->pct * base / 100; }
+static int px_of(const char *v, int n, float *out) { struct len L; if (!parse_len(v, n, &L) || L.k != LK_VAL) return 0; *out = L.px + L.pct * g_fs / 100; return 1; }
+
+// partir un valor en palabras (respetando paréntesis)
+static int words(const char *v, int n, int *ws, int *we, int max) {
+    int k = 0, i = 0;
+    while (i < n && k < max) {
+        while (i < n && (is_sp(v[i]) || v[i] == ',')) i++;
+        if (i >= n) break;
+        int s = i, d = 0; char q = 0;
+        while (i < n && (q || d || (!is_sp(v[i]) && v[i] != ','))) { char c = v[i]; if (q) { if (c == q) q = 0; } else if (c == '"' || c == '\'') q = c; else if (c == '(') d++; else if (c == ')') d--; i++; }
+        ws[k] = s; we[k] = i; k++;
+    }
+    return k;
+}
+static void box4(const char *v, int n, struct len *dst) {
+    int ws[4], we[4]; int k = words(v, n, ws, we, 4);
+    struct len L[4]; int ok = 0;
+    for (int i = 0; i < k; i++) if (parse_len(v + ws[i], we[i] - ws[i], &L[i])) ok++;
+    if (ok != k || !k) return;
+    if (k == 1) { dst[0] = dst[1] = dst[2] = dst[3] = L[0]; }
+    else if (k == 2) { dst[0] = dst[2] = L[0]; dst[1] = dst[3] = L[1]; }
+    else if (k == 3) { dst[0] = L[0]; dst[1] = dst[3] = L[1]; dst[2] = L[2]; }
+    else { dst[0] = L[0]; dst[1] = L[1]; dst[2] = L[2]; dst[3] = L[3]; }
+}
+static int bstyle(const char *v, int n) {
+    if (eqn(v, n, "none") || eqn(v, n, "hidden")) return 0;
+    if (eqn(v, n, "solid") || eqn(v, n, "dashed") || eqn(v, n, "dotted") || eqn(v, n, "double") || eqn(v, n, "groove") ||
+        eqn(v, n, "ridge") || eqn(v, n, "inset") || eqn(v, n, "outset")) return 1;
+    return -1;
+}
+static void border_side(struct cstyle *s, int side, const char *v, int n) {   // "1px solid #ccc"
+    int ws[6], we[6]; int k = words(v, n, ws, we, 6);
+    if (k == 1 && (eqn(v + ws[0], we[0] - ws[0], "none") || eqn(v + ws[0], we[0] - ws[0], "0"))) { s->bs[side] = 0; s->bw[side] = 0; return; }
+    int got_style = 0; float w = 3; int got_w = 0; u32 c = s->color;
+    for (int i = 0; i < k; i++) {
+        const char *x = v + ws[i]; int xl = we[i] - ws[i];
+        int b = bstyle(x, xl);
+        if (b >= 0) { s->bs[side] = (u8)b; got_style = 1; continue; }
+        if (eqn(x, xl, "thin")) { w = 1; got_w = 1; continue; }
+        if (eqn(x, xl, "medium")) { w = 3; got_w = 1; continue; }
+        if (eqn(x, xl, "thick")) { w = 5; got_w = 1; continue; }
+        float p; if (isnum(x, xl, 0) && px_of(x, xl, &p)) { w = p; got_w = 1; continue; }
+        u32 cc; if (parse_color(x, xl, &cc)) c = cc;
+    }
+    if (!got_style) s->bs[side] = 0;
+    s->bw[side] = got_w ? w : 3; s->bcol[side] = c;
+}
+static int family_of(const char *v, int n) {
+    int ws[12], we[12]; int k = words(v, n, ws, we, 12), any = 0;
+    for (int i = 0; i < k; i++) {
+        const char *x = v + ws[i]; int xl = we[i] - ws[i];
+        if (xl && (x[0] == '"' || x[0] == '\'')) { x++; xl -= 2; }
+        if (xl <= 0) continue;
+        any = 1;
+        if (eqn(x, xl, "monospace") || starts(x, xl, "courier") || starts(x, xl, "consolas") || starts(x, xl, "menlo") || starts(x, xl, "monaco") ||
+            starts(x, xl, "sf mono") || starts(x, xl, "roboto mono") || starts(x, xl, "source code") || starts(x, xl, "fira code") || starts(x, xl, "fira mono") || starts(x, xl, "jetbrains") ||
+            starts(x, xl, "lucida console") || starts(x, xl, "ui-monospace") || starts(x, xl, "dejavu sans mono") || starts(x, xl, "liberation mono") || starts(x, xl, "ibm plex mono") || starts(x, xl, "ubuntu mono")) return 2;
+        if (eqn(x, xl, "serif") || starts(x, xl, "times") || starts(x, xl, "georgia") || starts(x, xl, "garamond") || starts(x, xl, "cambria") ||
+            starts(x, xl, "palatino") || starts(x, xl, "book antiqua") || starts(x, xl, "noto serif") || starts(x, xl, "merriweather") || starts(x, xl, "playfair") ||
+            starts(x, xl, "lora") || starts(x, xl, "libre baskerville") || starts(x, xl, "baskerville") || starts(x, xl, "ui-serif") || starts(x, xl, "liberation serif") ||
+            starts(x, xl, "pt serif") || starts(x, xl, "source serif") || starts(x, xl, "droid serif") || starts(x, xl, "charter") || starts(x, xl, "iowan") || starts(x, xl, "linux libertine") || starts(x, xl, "crimson")) return 1;
+        if (eqn(x, xl, "sans-serif") || starts(x, xl, "arial") || starts(x, xl, "helvetica") || starts(x, xl, "verdana") || starts(x, xl, "tahoma") ||
+            starts(x, xl, "segoe") || starts(x, xl, "roboto") || starts(x, xl, "open sans") || starts(x, xl, "lato") || starts(x, xl, "inter") || starts(x, xl, "system-ui") ||
+            starts(x, xl, "-apple-system") || starts(x, xl, "blinkmacsystemfont") || starts(x, xl, "ui-sans") || starts(x, xl, "noto sans") || starts(x, xl, "liberation sans") ||
+            starts(x, xl, "montserrat") || starts(x, xl, "poppins") || starts(x, xl, "source sans") || starts(x, xl, "ubuntu") || starts(x, xl, "trebuchet") ||
+            starts(x, xl, "lucida") || starts(x, xl, "google sans") || starts(x, xl, "product sans") || starts(x, xl, "sf pro") || starts(x, xl, "nunito") || starts(x, xl, "raleway") ||
+            starts(x, xl, "work sans") || starts(x, xl, "dm sans") || starts(x, xl, "ibm plex sans") || starts(x, xl, "manrope") || starts(x, xl, "figtree") || starts(x, xl, "geist")) return 0;
+    }
+    return any ? 0 : -1;
+}
+static void parse_tracks(const char *v, int n, struct track *t, u8 *nt, int maxt) {
+    *nt = 0;
+    int ws[24], we[24]; int k = words(v, n, ws, we, 24);
+    for (int i = 0; i < k && *nt < maxt; i++) {
+        const char *x = v + ws[i]; int xl = we[i] - ws[i];
+        if (xl && x[0] == '[') continue;                    // nombres de líneas
+        if (starts(x, xl, "repeat(")) {
+            int a = 7, cnt = 0; int autofill = 0;
+            while (a < xl && is_sp(x[a])) a++;
+            if (starts(x + a, xl - a, "auto-fill") || starts(x + a, xl - a, "auto-fit")) { autofill = 1; while (a < xl && x[a] != ',') a++; }
+            else { while (a < xl && x[a] >= '0' && x[a] <= '9') cnt = cnt * 10 + x[a++] - '0'; while (a < xl && x[a] != ',') a++; }
+            a++;
+            struct track sub[NTRACK]; u8 ns = 0; parse_tracks(x + a, xl - a - 1, sub, &ns, NTRACK);
+            if (!ns) continue;
+            if (autofill) {                                 // se resuelve al maquetar: marca con k = 5 (min en mn)
+                t[*nt] = sub[0]; t[*nt].k = 5; if (sub[0].k == 4 || sub[0].k == 0) t[*nt].mn = sub[0].k == 4 ? sub[0].mn : sub[0].v; else t[*nt].mn = 200; (*nt)++;
+                continue;
+            }
+            if (cnt > 12) cnt = 12;
+            for (int r = 0; r < cnt; r++) for (int z = 0; z < ns && *nt < maxt; z++) t[(*nt)++] = sub[z];
+            continue;
+        }
+        struct track tr = { 3, 0, 0 };
+        if (starts(x, xl, "minmax(")) {
+            int a = 7; int c = a; while (c < xl && x[c] != ',') c++;
+            struct len L; float mn = 0; if (parse_len(x + a, c - a, &L) && L.k == LK_VAL) mn = L.px;
+            int i2 = 0; const char *y = x + c + 1; int yl = xl - c - 2; while (yl > 0 && is_sp(*y)) { y++; yl--; }
+            struct cv2 r = unit_val(y, yl, &i2);
+            if (r.ok == 2) { tr.k = 4; tr.v = r.px; tr.mn = mn; }
+            else if (r.ok && r.pct) { tr.k = 1; tr.v = r.pct; tr.mn = mn; }
+            else if (r.ok) { tr.k = 0; tr.v = r.px > mn ? r.px : mn; }
+            else { tr.k = 4; tr.v = 1; tr.mn = mn; }
+        } else if (eqn(x, xl, "auto") || eqn(x, xl, "min-content") || eqn(x, xl, "max-content") || starts(x, xl, "fit-content")) tr.k = 3;
+        else {
+            int i2 = 0; struct cv2 r = unit_val(x, xl, &i2);
+            if (!r.ok) continue;
+            if (r.ok == 2) { tr.k = 2; tr.v = r.px; }
+            else if (r.pct) { tr.k = 1; tr.v = r.pct; }
+            else { tr.k = 0; tr.v = r.px; }
+        }
+        t[(*nt)++] = tr;
+    }
+}
+static void grid_line(const char *v, int n, short *start, short *span) {
+    // "1 / 3", "span 2", "1 / -1", "2"
+    int i = 0; *start = 0; *span = 1;
+    while (i < n && is_sp(v[i])) i++;
+    int sp1 = 0;
+    if (starts(v + i, n - i, "span")) { i += 4; sp1 = 1; while (i < n && is_sp(v[i])) i++; }
+    int a = 0, neg = 0; if (i < n && v[i] == '-') { neg = 1; i++; } while (i < n && v[i] >= '0' && v[i] <= '9') a = a * 10 + v[i++] - '0';
+    if (sp1) { *span = (short)(a ? a : 1); }
+    else *start = (short)(neg ? -a : a);
+    while (i < n && v[i] != '/') i++;
+    if (i < n) {
+        i++; while (i < n && is_sp(v[i])) i++;
+        if (starts(v + i, n - i, "span")) { i += 4; while (i < n && is_sp(v[i])) i++; int b = 0; while (i < n && v[i] >= '0' && v[i] <= '9') b = b * 10 + v[i++] - '0'; *span = (short)(b ? b : 1); }
+        else { int nb = 0; if (i < n && v[i] == '-') { nb = 1; i++; } int b = 0; while (i < n && v[i] >= '0' && v[i] <= '9') b = b * 10 + v[i++] - '0';
+               if (nb && b == 1) *span = -1;                 // hasta el final
+               else if (!nb && *start > 0 && b > *start) *span = (short)(b - *start); }
+    }
+}
+static int kw_align(const char *v, int n) {
+    if (starts(v, n, "safe ") || starts(v, n, "unsafe ")) { while (n && *v != ' ') { v++; n--; } v++; n--; }
+    if (eqn(v, n, "flex-start") || eqn(v, n, "start") || eqn(v, n, "left") || eqn(v, n, "self-start") || eqn(v, n, "normal")) return J_START;
+    if (eqn(v, n, "flex-end") || eqn(v, n, "end") || eqn(v, n, "right") || eqn(v, n, "self-end")) return J_END;
+    if (eqn(v, n, "center")) return J_CENTER;
+    if (eqn(v, n, "space-between")) return J_BETWEEN;
+    if (eqn(v, n, "space-around")) return J_AROUND;
+    if (eqn(v, n, "space-evenly")) return J_EVENLY;
+    if (eqn(v, n, "stretch")) return J_STRETCH;
+    if (eqn(v, n, "baseline") || starts(v, n, "first baseline") || starts(v, n, "last baseline")) return J_BASELINE;
+    return -1;
+}
+static int bg_image_url(const char *v, int n) {             // url(...) -> imagen de la página
+    for (int i = 0; i + 4 < n; i++) {
+        if (!starts(v + i, n - i, "url(")) continue;
+        int a = i + 4; while (a < n && is_sp(v[a])) a++;
+        char q = 0; if (a < n && (v[a] == '"' || v[a] == '\'')) q = v[a++];
+        int b = a; while (b < n && (q ? v[b] != q : v[b] != ')')) b++;
+        if (b - a < 4 || b - a > 290) return -1;
+        if (starts(v + a, b - a, "data:")) return -1;
+        char u[300], abs[300]; int l = 0; for (int k = a; k < b; k++) u[l++] = v[k]; u[l] = 0;
+        int dot = 0; for (int k = 0; k < l; k++) if (u[k] == '.') dot = k;
+        if (l - dot <= 5 && (starts(u + dot, l - dot, ".svg"))) return -1;
+        web_resolve(u, abs);
+        return web_img_slot(abs, 0, 0);
+    }
+    return -1;
+}
+static void gradient(struct cstyle *s, const char *v, int n) {
+    // linear-gradient(<dirección>, color1, ..., colorN): primer y último color
+    int a = 0; while (a < n && v[a] != '(') a++;
+    a++;
+    int ws[12], we[12], k = 0;
+    { int i = a, d = 0, st = a; for (; i < n; i++) { if (v[i] == '(') d++; else if (v[i] == ')') { if (!d) break; d--; } else if (v[i] == ',' && !d) { if (k < 12) { ws[k] = st; we[k] = i; k++; } st = i + 1; } }
+      if (k < 12) { ws[k] = st; we[k] = i; k++; } }
+    float ang = 180; int first = 0;
+    if (k) {
+        const char *x = v + ws[0]; int xl = we[0] - ws[0]; while (xl && is_sp(*x)) { x++; xl--; }
+        if (starts(x, xl, "to ")) { first = 1; if (starts(x + 3, xl - 3, "right")) ang = 90; else if (starts(x + 3, xl - 3, "left")) ang = 270; else if (starts(x + 3, xl - 3, "top")) ang = 0; else ang = 180; }
+        else if (isnum(x, xl, 0)) { int i = 0; ang = num(x, xl, &i); if (i + 3 <= xl && starts(x + i, xl - i, "turn")) ang *= 360; first = 1; }
+    }
+    u32 c0 = 0, c1 = 0; int got = 0;
+    for (int i = first; i < k; i++) {
+        const char *x = v + ws[i]; int xl = we[i] - ws[i]; while (xl && is_sp(*x)) { x++; xl--; }
+        int e = 0, d = 0; while (e < xl && (d || !is_sp(x[e]))) { if (x[e] == '(') d++; if (x[e] == ')') d--; e++; }
+        u32 c; if (parse_color(x, e, &c)) { if (!got) c0 = c; c1 = c; got++; }
+    }
+    if (got >= 1) { s->bg_grad = 1; s->grad0 = c0; s->grad1 = c1; s->grad_angle = ang; }
+}
+
+// ---------------- Aplicar una declaración ----------------
+static void apply(struct cstyle *s, const struct cstyle *ps, int p, const char *v, int n) {
+    while (n && is_sp(*v)) { v++; n--; }
+    if (!n) return;
+    int inherit = eqn(v, n, "inherit"), initial = eqn(v, n, "initial") || eqn(v, n, "unset") || eqn(v, n, "revert") || eqn(v, n, "revert-layer");
+    struct len L; float f; u32 c;
+#define LEN(f) if (inherit) s->f = ps->f; else if (parse_len(v, n, &L)) s->f = L;
+    if (inherit) switch (p) {
+        case PR_BOXSIZING: s->boxsz = ps->boxsz; return;
+        case PR_DISPLAY: s->display = ps->display; return;
+        case PR_POSITION: s->position = ps->position; return;
+        case PR_BGCOLOR: case PR_BACKGROUND: s->bg = ps->bg; s->bgimg = ps->bgimg; s->bg_grad = ps->bg_grad; s->grad0 = ps->grad0; s->grad1 = ps->grad1; return;
+        case PR_BORDER: case PR_BWIDTH: case PR_BCOLOR: case PR_BSTYLE: for (int i = 0; i < 4; i++) { s->bw[i] = ps->bw[i]; s->bcol[i] = ps->bcol[i]; s->bs[i] = ps->bs[i]; } return;
+        case PR_RADIUS: s->radius = ps->radius; return;
+        case PR_OVERFLOW: case PR_OVERFLOWX: case PR_OVERFLOWY: s->ovf = ps->ovf; return;
+        case PR_FLEXDIR: s->fdir = ps->fdir; return;
+        case PR_JUSTIFY: s->jc = ps->jc; return;
+        case PR_ALIGNITEMS: s->ai = ps->ai; return;
+        case PR_MARGIN: for (int i = 0; i < 4; i++) s->m[i] = ps->m[i]; return;
+        case PR_PADDING: for (int i = 0; i < 4; i++) s->p[i] = ps->p[i]; return;
+        case PR_TEXTDECO: case PR_TEXTDECOLINE: s->deco = ps->deco; return;
+        case PR_VALIGN: s->valign = ps->valign; return;
+        case PR_OPACITY: s->opacity = ps->opacity; return;
+        case PR_GAP: s->gap_r = ps->gap_r; s->gap_c = ps->gap_c; return;
+        case PR_LETTERSP: s->lspace = ps->lspace; return;
+        case PR_TEXTTRANSFORM: s->ttrans = ps->ttrans; return;
+        default: break;
+    }
+    if (initial && p == PR_BOXSIZING) { s->boxsz = 0; return; }
+    switch (p) {
+    case PR_DISPLAY: {
+        static const struct { const char *k; u8 d; } D[] = { {"none",D_NONE},{"block",D_BLOCK},{"inline",D_INLINE},{"inline-block",D_INLINE_BLOCK},
+            {"flex",D_FLEX},{"inline-flex",D_INLINE_FLEX},{"grid",D_GRID},{"inline-grid",D_INLINE_GRID},{"list-item",D_LIST_ITEM},{"table",D_TABLE},
+            {"table-row",D_TABLE_ROW},{"table-cell",D_TABLE_CELL},{"table-row-group",D_TABLE_GROUP},{"table-header-group",D_TABLE_GROUP},
+            {"table-footer-group",D_TABLE_GROUP},{"table-caption",D_TABLE_CAPTION},{"contents",D_CONTENTS},{"inline-table",D_INLINE_TABLE},
+            {"flow-root",D_BLOCK},{"block flow",D_BLOCK},{"-webkit-box",D_FLEX},{"-ms-flexbox",D_FLEX},{"-webkit-flex",D_FLEX},{"table-column",D_TABLE_COL},
+            {"table-column-group",D_TABLE_COL},{"inline flow-root",D_INLINE_BLOCK},{"block flex",D_FLEX},{"-webkit-inline-box",D_INLINE_FLEX},{0,0} };
+        for (int i = 0; D[i].k; i++) if (eqn(v, n, D[i].k)) { s->display = D[i].d; return; }
+        return; }
+    case PR_POSITION: s->position = eqn(v, n, "relative") ? P_RELATIVE : eqn(v, n, "absolute") ? P_ABSOLUTE : eqn(v, n, "fixed") ? P_FIXED : (eqn(v, n, "sticky") || eqn(v, n, "-webkit-sticky")) ? P_STICKY : P_STATIC; return;
+    case PR_FLOAT: s->flt = eqn(v, n, "left") || eqn(v, n, "inline-start") ? 1 : eqn(v, n, "right") || eqn(v, n, "inline-end") ? 2 : 0; return;
+    case PR_CLEAR: s->clear = eqn(v, n, "left") ? 1 : eqn(v, n, "right") ? 2 : eqn(v, n, "both") ? 3 : 0; return;
+    case PR_BOXSIZING: s->boxsz = eqn(v, n, "border-box"); return;
+    case PR_OVERFLOW: case PR_OVERFLOWX: case PR_OVERFLOWY:
+        if (eqn(v, n, "visible")) { if (p == PR_OVERFLOW) s->ovf = O_VISIBLE; }
+        else if (p != PR_OVERFLOWY || 1) s->ovf = O_HIDDEN;
+        return;
+    case PR_VISIBILITY: s->vis = inherit ? ps->vis : (eqn(v, n, "hidden") || eqn(v, n, "collapse")); return;
+    case PR_WHITESPACE: s->wsp = inherit ? ps->wsp : eqn(v, n, "nowrap") ? 1 : eqn(v, n, "pre") ? 2 : (eqn(v, n, "pre-wrap") || eqn(v, n, "break-spaces")) ? 3 : eqn(v, n, "pre-line") ? 4 : 0; return;
+    case PR_FLEXDIR: s->fdir = eqn(v, n, "column") ? 1 : eqn(v, n, "row-reverse") ? 2 : eqn(v, n, "column-reverse") ? 3 : 0; return;
+    case PR_FLEXWRAP: s->fwrap = eqn(v, n, "wrap") || eqn(v, n, "wrap-reverse"); return;
+    case PR_FLEXFLOW: { int ws[2], we[2]; int k = words(v, n, ws, we, 2); for (int i = 0; i < k; i++) { const char *x = v + ws[i]; int xl = we[i] - ws[i];
+        if (starts(x, xl, "row") || starts(x, xl, "column")) apply(s, ps, PR_FLEXDIR, x, xl); else apply(s, ps, PR_FLEXWRAP, x, xl); } return; }
+    case PR_JUSTIFY: { int a = kw_align(v, n); if (a >= 0) s->jc = (u8)a; return; }
+    case PR_ALIGNITEMS: { int a = kw_align(v, n); if (eqn(v, n, "normal")) a = J_STRETCH; if (a >= 0) s->ai = (u8)a; return; }
+    case PR_ALIGNSELF: { int a = kw_align(v, n); if (eqn(v, n, "auto") || eqn(v, n, "normal")) a = 255; if (a >= 0) s->as = (u8)a; return; }
+    case PR_ALIGNCONTENT: { int a = kw_align(v, n); if (a >= 0) s->ac = (u8)a; return; }
+    case PR_PLACEITEMS: { int ws[2], we[2]; int k = words(v, n, ws, we, 2); if (k) apply(s, ps, PR_ALIGNITEMS, v + ws[0], we[0] - ws[0]); return; }
+    case PR_PLACECONTENT: { int ws[2], we[2]; int k = words(v, n, ws, we, 2); if (k) { apply(s, ps, PR_ALIGNCONTENT, v + ws[0], we[0] - ws[0]); apply(s, ps, PR_JUSTIFY, v + ws[k - 1], we[k - 1] - ws[k - 1]); } return; }
+    case PR_TEXTALIGN: s->talign = inherit ? ps->talign : (eqn(v, n, "center") || eqn(v, n, "-webkit-center")) ? 1 : (eqn(v, n, "right") || eqn(v, n, "end") || eqn(v, n, "-webkit-right")) ? 2 : eqn(v, n, "justify") ? 3 : 0; return;
+    case PR_VALIGN: s->valign = eqn(v, n, "middle") ? 1 : eqn(v, n, "top") ? 2 : eqn(v, n, "bottom") ? 3 : eqn(v, n, "sub") ? 4 : eqn(v, n, "super") ? 5 : eqn(v, n, "text-top") ? 6 : eqn(v, n, "text-bottom") ? 3 : 0; return;
+    case PR_FONTFAMILY: { if (inherit) { s->family = ps->family; return; } int fm = family_of(v, n); if (fm >= 0) s->family = (u8)fm; return; }
+    case PR_FONTWEIGHT: if (inherit) s->bold = ps->bold; else if (eqn(v, n, "bold") || eqn(v, n, "bolder")) s->bold = 1; else if (eqn(v, n, "normal") || eqn(v, n, "lighter")) s->bold = 0; else if (isnum(v, n, 0)) { int i = 0; s->bold = num(v, n, &i) >= 600; } return;
+    case PR_FONTSTYLE: s->italic = inherit ? ps->italic : (eqn(v, n, "italic") || starts(v, n, "oblique")); return;
+    case PR_FONTSIZE: {
+        if (inherit) { s->fsize = ps->fsize; return; }
+        static const struct { const char *k; float p; } K[] = { {"xx-small",9},{"x-small",10},{"small",13},{"medium",16},{"large",18},{"x-large",24},{"xx-large",32},{"xxx-large",48},{0,0} };
+        for (int i = 0; K[i].k; i++) if (eqn(v, n, K[i].k)) { s->fsize = K[i].p; return; }
+        if (eqn(v, n, "smaller")) { s->fsize = ps->fsize * 0.83f; return; }
+        if (eqn(v, n, "larger")) { s->fsize = ps->fsize * 1.2f; return; }
+        float sv = g_fs; g_fs = ps->fsize;
+        if (parse_len(v, n, &L) && L.k == LK_VAL) { float x = L.px + L.pct * ps->fsize / 100; if (x > 0.5f) s->fsize = x > 200 ? 200 : x; }
+        g_fs = sv; return; }
+    case PR_FONT: {
+        if (inherit) { s->fsize = ps->fsize; s->bold = ps->bold; s->italic = ps->italic; s->family = ps->family; return; }
+        int ws[10], we[10]; int k = words(v, n, ws, we, 10);
+        if (k == 1) return;                                 // font: inherit / system font
+        int fam_from = -1;
+        for (int i = 0; i < k; i++) {
+            const char *x = v + ws[i]; int xl = we[i] - ws[i];
+            if (eqn(x, xl, "bold") || eqn(x, xl, "bolder")) s->bold = 1;
+            else if (eqn(x, xl, "italic")) s->italic = 1;
+            else if (eqn(x, xl, "normal")) { }
+            else if (isnum(x, xl, 0) && xl == 3 && x[1] == '0' && x[2] == '0') { int q = 0; s->bold = num(x, xl, &q) >= 600; }
+            else if (isnum(x, xl, 0) || starts(x, xl, "calc") || starts(x, xl, "var")) {
+                int sl = 0; while (sl < xl && x[sl] != '/') sl++;
+                apply(s, ps, PR_FONTSIZE, x, sl);
+                if (sl < xl) { const char *lh = x + sl + 1; int ll = xl - sl - 1; if (ll) apply(s, ps, PR_LINEHEIGHT, lh, ll); }
+                else if (i + 1 < k && v[ws[i + 1]] == '/') { apply(s, ps, PR_LINEHEIGHT, v + ws[i + 1] + 1, we[i + 1] - ws[i + 1] - 1); i++; }
+                fam_from = i + 1; break;
+            }
+        }
+        if (fam_from >= 0 && fam_from < k) apply(s, ps, PR_FONTFAMILY, v + ws[fam_from], n - ws[fam_from]);
+        return; }
+    case PR_LINEHEIGHT:
+        if (inherit) { s->lh = ps->lh; return; }
+        if (eqn(v, n, "normal")) { s->lh = 0; return; }
+        { int i = 0; if (isnum(v, n, 0)) { float x = num(v, n, &i); if (i == n) { s->lh = -x; return; } }
+          if (parse_len(v, n, &L) && L.k == LK_VAL) s->lh = L.px + L.pct * s->fsize / 100; }
+        return;
+    case PR_LETTERSP: if (eqn(v, n, "normal")) s->lspace = 0; else if (px_of(v, n, &f)) s->lspace = f; return;
+    case PR_TEXTDECO: case PR_TEXTDECOLINE:
+        if (eqn(v, n, "none")) s->deco = 0;
+        else { for (int i = 0; i + 4 <= n; i++) { if (starts(v + i, n - i, "underline")) s->deco = 1; else if (starts(v + i, n - i, "line-through")) s->deco = 2; } }
+        return;
+    case PR_TEXTTRANSFORM: s->ttrans = eqn(v, n, "uppercase") ? 1 : eqn(v, n, "lowercase") ? 2 : eqn(v, n, "capitalize") ? 3 : 0; return;
+    case PR_LISTSTYLE: case PR_LISTSTYLETYPE:
+        if (inherit) { s->liststyle = ps->liststyle; return; }
+        for (int i = 0; i < n; i++) {
+            if (starts(v + i, n - i, "none")) { s->liststyle = 0; return; }
+            if (starts(v + i, n - i, "decimal")) { s->liststyle = 3; return; }
+            if (starts(v + i, n - i, "disc")) { s->liststyle = 1; return; }
+            if (starts(v + i, n - i, "circle")) { s->liststyle = 2; return; }
+            if (starts(v + i, n - i, "square")) { s->liststyle = 4; return; }
+            if (starts(v + i, n - i, "lower-alpha") || starts(v + i, n - i, "lower-latin")) { s->liststyle = 5; return; }
+            if (starts(v + i, n - i, "upper-alpha") || starts(v + i, n - i, "upper-latin")) { s->liststyle = 6; return; }
+            if (starts(v + i, n - i, "lower-roman") || starts(v + i, n - i, "upper-roman")) { s->liststyle = 3; return; }
+        }
+        return;
+    case PR_OBJECTFIT: s->object_fit = eqn(v, n, "cover") ? 1 : eqn(v, n, "contain") || eqn(v, n, "scale-down") ? 2 : 0; return;
+    case PR_COLOR: if (inherit) s->color = ps->color; else if (parse_color(v, n, &c)) s->color = c; cur_color = s->color; return;
+    case PR_BGCOLOR: if (parse_color(v, n, &c)) s->bg = c; return;
+    case PR_BACKGROUND: {
+        if (eqn(v, n, "none") || eqn(v, n, "transparent") || initial) { s->bg = 0; s->bgimg = -1; s->bg_grad = 0; return; }
+        if (starts(v, n, "linear-gradient") || starts(v, n, "-webkit-linear-gradient") || starts(v, n, "radial-gradient") || starts(v, n, "repeating-linear")) { gradient(s, v, n); }
+        int ws[12], we[12]; int k = words(v, n, ws, we, 12);
+        for (int i = 0; i < k; i++) { const char *x = v + ws[i]; int xl = we[i] - ws[i];
+            if (parse_color(x, xl, &c)) s->bg = c;
+            else if (starts(x, xl, "url(")) s->bgimg = bg_image_url(x, xl);
+            else if (eqn(x, xl, "no-repeat")) s->bgrep = 0;
+            else if (eqn(x, xl, "repeat-x")) s->bgrep = 2;
+            else if (eqn(x, xl, "repeat-y")) s->bgrep = 3;
+            else if (isnum(x, xl, 0) && i + 1 < k && (isnum(v + ws[i + 1], we[i + 1] - ws[i + 1], 0))) {      // posición en píxeles: "0 -261px"
+                float a, b; if (px_of(x, xl, &a) && px_of(v + ws[i + 1], we[i + 1] - ws[i + 1], &b)) { s->bgpx = a; s->bgpy = b; s->bgp_px = 1; } i++; }
+            else if (eqn(x, xl, "center")) { s->bgposx = s->bgposy = 0.5f; }
+            else if (eqn(x, xl, "cover")) s->bgsize = 1;
+            else if (eqn(x, xl, "contain")) s->bgsize = 2;
+        }
+        return; }
+    case PR_BGIMAGE:
+        if (eqn(v, n, "none")) { s->bgimg = -1; s->bg_grad = 0; return; }
+        if (starts(v, n, "linear-gradient") || starts(v, n, "-webkit-linear-gradient") || starts(v, n, "radial-gradient") || starts(v, n, "repeating-linear")) { gradient(s, v, n); return; }
+        s->bgimg = bg_image_url(v, n); return;
+    case PR_BGSIZE: s->bgsize = starts(v, n, "cover") ? 1 : starts(v, n, "contain") ? 2 : (starts(v, n, "100%") ? 3 : 0); return;
+    case PR_BGPOS: {
+        int ws[4], we[4]; int k = words(v, n, ws, we, 4); s->bgposx = s->bgposy = 0; s->bgp_px = 0;
+        if (k == 2 && isnum(v + ws[0], we[0] - ws[0], 0) && isnum(v + ws[1], we[1] - ws[1], 0) && v[we[0] - 1] != '%' && v[we[1] - 1] != '%') {
+            float a, b; if (px_of(v + ws[0], we[0] - ws[0], &a) && px_of(v + ws[1], we[1] - ws[1], &b)) { s->bgpx = a; s->bgpy = b; s->bgp_px = 1; return; } }
+        for (int i = 0; i < k; i++) { const char *x = v + ws[i]; int xl = we[i] - ws[i];
+            float val = eqn(x, xl, "center") ? 0.5f : (eqn(x, xl, "right") || eqn(x, xl, "bottom")) ? 1.0f : 0;
+            if (x[xl - 1] == '%') { int q = 0; val = num(x, xl, &q) / 100; }
+            if (eqn(x, xl, "top") || eqn(x, xl, "bottom")) s->bgposy = val;
+            else if (eqn(x, xl, "left") || eqn(x, xl, "right")) s->bgposx = val;
+            else if (i == 0) { s->bgposx = val; if (k == 1) s->bgposy = 0.5f; } else s->bgposy = val; }
+        return; }
+    case PR_BGREPEAT: s->bgrep = eqn(v, n, "no-repeat") ? 0 : eqn(v, n, "repeat-x") ? 2 : eqn(v, n, "repeat-y") ? 3 : 1; return;
+    case PR_WIDTH: LEN(width) return;
+    case PR_HEIGHT: LEN(height) return;
+    case PR_MINW: LEN(minw) return;
+    case PR_MINH: LEN(minh) return;
+    case PR_MAXW: LEN(maxw) return;
+    case PR_MAXH: LEN(maxh) return;
+    case PR_MARGIN: box4(v, n, s->m); return;
+    case PR_MT: LEN(m[0]) return;
+    case PR_MR: case PR_MIE: LEN(m[1]) return;
+    case PR_MB: case PR_MBE: LEN(m[2]) return;
+    case PR_ML: case PR_MIS: LEN(m[3]) return;
+    case PR_MBS: LEN(m[0]) return;
+    case PR_MINLINE: { struct len t[4] = { s->m[0], s->m[1], s->m[2], s->m[3] }; int ws[2], we[2]; int k = words(v, n, ws, we, 2);
+        if (k >= 1 && parse_len(v + ws[0], we[0] - ws[0], &t[3])) { t[1] = t[3]; if (k == 2) parse_len(v + ws[1], we[1] - ws[1], &t[1]); s->m[1] = t[1]; s->m[3] = t[3]; } return; }
+    case PR_MBLOCK: { int ws[2], we[2]; int k = words(v, n, ws, we, 2);
+        if (k >= 1 && parse_len(v + ws[0], we[0] - ws[0], &s->m[0])) { s->m[2] = s->m[0]; if (k == 2) parse_len(v + ws[1], we[1] - ws[1], &s->m[2]); } return; }
+    case PR_PADDING: box4(v, n, s->p); return;
+    case PR_PT: case PR_PBS: LEN(p[0]) return;
+    case PR_PR: case PR_PIE: LEN(p[1]) return;
+    case PR_PB: case PR_PBE: LEN(p[2]) return;
+    case PR_PL: case PR_PIS: LEN(p[3]) return;
+    case PR_PINLINE: { int ws[2], we[2]; int k = words(v, n, ws, we, 2);
+        if (k >= 1 && parse_len(v + ws[0], we[0] - ws[0], &s->p[3])) { s->p[1] = s->p[3]; if (k == 2) parse_len(v + ws[1], we[1] - ws[1], &s->p[1]); } return; }
+    case PR_PBLOCK: { int ws[2], we[2]; int k = words(v, n, ws, we, 2);
+        if (k >= 1 && parse_len(v + ws[0], we[0] - ws[0], &s->p[0])) { s->p[2] = s->p[0]; if (k == 2) parse_len(v + ws[1], we[1] - ws[1], &s->p[2]); } return; }
+    case PR_TOP: LEN(pos[0]) return;
+    case PR_RIGHT: LEN(pos[1]) return;
+    case PR_BOTTOM: LEN(pos[2]) return;
+    case PR_LEFT: LEN(pos[3]) return;
+    case PR_INSET: box4(v, n, s->pos); return;
+    case PR_INSETINLINE: if (parse_len(v, n, &L)) s->pos[1] = s->pos[3] = L; return;
+    case PR_INSETBLOCK: if (parse_len(v, n, &L)) s->pos[0] = s->pos[2] = L; return;
+    case PR_BORDER: for (int i = 0; i < 4; i++) border_side(s, i, v, n); return;
+    case PR_BT: border_side(s, 0, v, n); return;
+    case PR_BR: border_side(s, 1, v, n); return;
+    case PR_BB: border_side(s, 2, v, n); return;
+    case PR_BL: border_side(s, 3, v, n); return;
+    case PR_BWIDTH: { struct len t[4] = { {s->bw[0],0,1},{s->bw[1],0,1},{s->bw[2],0,1},{s->bw[3],0,1} };
+        int ws[4], we[4]; int k = words(v, n, ws, we, 4); int ok = 1;
+        for (int i = 0; i < k; i++) { const char *x = v + ws[i]; int xl = we[i] - ws[i]; if (eqn(x, xl, "thin") || eqn(x, xl, "medium") || eqn(x, xl, "thick")) ok = 0; }
+        if (ok) box4(v, n, t); for (int i = 0; i < 4; i++) s->bw[i] = t[i].px; return; }
+    case PR_BCOLOR: { int ws[4], we[4]; int k = words(v, n, ws, we, 4); u32 cc[4]; int ok = 0;
+        for (int i = 0; i < k; i++) if (parse_color(v + ws[i], we[i] - ws[i], &cc[i])) ok++;
+        if (ok != k || !k) return;
+        if (k == 1) s->bcol[0] = s->bcol[1] = s->bcol[2] = s->bcol[3] = cc[0];
+        else if (k == 2) { s->bcol[0] = s->bcol[2] = cc[0]; s->bcol[1] = s->bcol[3] = cc[1]; }
+        else if (k == 3) { s->bcol[0] = cc[0]; s->bcol[1] = s->bcol[3] = cc[1]; s->bcol[2] = cc[2]; }
+        else for (int i = 0; i < 4; i++) s->bcol[i] = cc[i];
+        return; }
+    case PR_BSTYLE: { int ws[4], we[4]; int k = words(v, n, ws, we, 4); int b[4];
+        for (int i = 0; i < k; i++) { b[i] = bstyle(v + ws[i], we[i] - ws[i]); if (b[i] < 0) return; }
+        if (k == 1) for (int i = 0; i < 4; i++) s->bs[i] = (u8)b[0];
+        else if (k == 2) { s->bs[0] = s->bs[2] = (u8)b[0]; s->bs[1] = s->bs[3] = (u8)b[1]; }
+        else if (k == 3) { s->bs[0] = (u8)b[0]; s->bs[1] = s->bs[3] = (u8)b[1]; s->bs[2] = (u8)b[2]; }
+        else for (int i = 0; i < 4; i++) s->bs[i] = (u8)b[i];
+        return; }
+    case PR_BTW: case PR_BRW: case PR_BBW: case PR_BLW: { int sd = p - PR_BTW; if (eqn(v, n, "thin")) s->bw[sd] = 1; else if (eqn(v, n, "medium")) s->bw[sd] = 3; else if (eqn(v, n, "thick")) s->bw[sd] = 5; else if (px_of(v, n, &f)) s->bw[sd] = f; return; }
+    case PR_BTC: case PR_BRC: case PR_BBC: case PR_BLC: if (parse_color(v, n, &c)) s->bcol[p - PR_BTC] = c; return;
+    case PR_BTS: case PR_BRS: case PR_BBS: case PR_BLS: { int b = bstyle(v, n); if (b >= 0) s->bs[p - PR_BTS] = (u8)b; return; }
+    case PR_RADIUS: case PR_BRTL: { int ws[4], we[4]; int k = words(v, n, ws, we, 4);
+        if (k && parse_len(v + ws[0], we[0] - ws[0], &L) && L.k == LK_VAL) { s->radius = L.pct >= 50 ? 9999 : L.px + L.pct * 0.4f; } return; }
+    case PR_SHADOW: {
+        if (eqn(v, n, "none")) { s->has_shadow = 0; return; }
+        int e = 0, d = 0; while (e < n && (v[e] != ',' || d)) { if (v[e] == '(') d++; if (v[e] == ')') d--; e++; }   // la primera sombra
+        int ws[8], we[8]; int k = words(v, e, ws, we, 8); float nums[4] = { 0 }; int nn = 0; u32 col = 0x40000000; int inset = 0;
+        for (int i = 0; i < k; i++) { const char *x = v + ws[i]; int xl = we[i] - ws[i];
+            if (eqn(x, xl, "inset")) inset = 1;
+            else if (isnum(x, xl, 0) && nn < 4) { px_of(x, xl, &nums[nn]); nn++; }
+            else parse_color(x, xl, &col); }
+        if (inset || nn < 2 || !(col >> 24)) { s->has_shadow = 0; return; }
+        s->has_shadow = 1; s->shadow_x = nums[0]; s->shadow_y = nums[1]; s->shadow_blur = nums[2]; s->shadow_spread = nums[3]; s->shadow_col = col;
+        return; }
+    case PR_TEXTSHADOW: return;
+    case PR_FLEX: {
+        if (eqn(v, n, "none")) { s->grow = 0; s->shrink = 0; s->basis.k = LK_AUTO; return; }
+        if (eqn(v, n, "auto")) { s->grow = 1; s->shrink = 1; s->basis.k = LK_AUTO; return; }
+        if (initial) { s->grow = 0; s->shrink = 1; s->basis.k = LK_AUTO; return; }
+        int ws[3], we[3]; int k = words(v, n, ws, we, 3); int nn = 0;
+        s->basis.k = LK_VAL; s->basis.px = 0; s->basis.pct = 0; s->shrink = 1;
+        for (int i = 0; i < k; i++) { const char *x = v + ws[i]; int xl = we[i] - ws[i]; int q = 0;
+            if (isnum(x, xl, 0)) { float val = num(x, xl, &q); if (q == xl) { if (nn == 0) s->grow = val; else s->shrink = val; nn++; continue; } }
+            parse_len(x, xl, &s->basis); }
+        return; }
+    case PR_GROW: { int q = 0; if (isnum(v, n, 0)) s->grow = num(v, n, &q); return; }
+    case PR_SHRINK: { int q = 0; if (isnum(v, n, 0)) s->shrink = num(v, n, &q); return; }
+    case PR_BASIS: if (eqn(v, n, "content")) s->basis.k = LK_AUTO; else parse_len(v, n, &s->basis); return;
+    case PR_GAP: case PR_ROWGAP: case PR_COLGAP: {
+        if (eqn(v, n, "normal")) { if (p != PR_COLGAP) s->gap_r = 0; if (p != PR_ROWGAP) s->gap_c = 0; return; }
+        int ws[2], we[2]; int k = words(v, n, ws, we, 2); if (!k) return;
+        struct len a, b; if (!parse_len(v + ws[0], we[0] - ws[0], &a)) return; b = a;
+        if (k == 2) parse_len(v + ws[1], we[1] - ws[1], &b);
+        float av = a.px + a.pct * g_vw / 100 * 0.6f, bv = b.px + b.pct * g_vw / 100 * 0.6f;
+        if (p == PR_GAP) { s->gap_r = av; s->gap_c = bv; } else if (p == PR_ROWGAP) s->gap_r = av; else s->gap_c = av;
+        return; }
+    case PR_ORDER: { int q = 0; if (isnum(v, n, 0)) { s->order = (int)num(v, n, &q); s->order_set = 1; } return; }
+    case PR_GRIDCOLS: if (eqn(v, n, "none")) s->ntrack = 0; else if (!starts(v, n, "subgrid") && !starts(v, n, "masonry")) parse_tracks(v, n, s->tracks, &s->ntrack, NTRACK); return;
+    case PR_GRIDROWS: if (eqn(v, n, "none")) s->nrtrack = 0; else parse_tracks(v, n, s->rtracks, &s->nrtrack, 6); return;
+    case PR_GRIDAREAS: {
+        s->narows = s->nacols = 0;
+        for (int i = 0; i < n && s->narows < 6; i++) {
+            if (v[i] != '"' && v[i] != '\'') continue;
+            char q = v[i++]; int col = 0;
+            while (i < n && v[i] != q) {
+                while (i < n && v[i] == ' ') i++;
+                if (i >= n || v[i] == q) break;
+                int a = i; while (i < n && v[i] != ' ' && v[i] != q) i++;
+                if (col < 8) s->areas[s->narows][col++] = (v[a] == '.' ? 0 : hashs(v + a, i - a));
+            }
+            if (col > s->nacols) s->nacols = (u8)col;
+            s->narows++;
+        }
+        return; }
+    case PR_GRIDTEMPLATE: {
+        if (eqn(v, n, "none")) { s->ntrack = 0; s->nrtrack = 0; s->narows = 0; return; }
+        int sl = -1; for (int i = 0; i < n; i++) if (v[i] == '/') sl = i;
+        if (sl < 0) return;
+        int hasq = 0; for (int i = 0; i < sl; i++) if (v[i] == '"' || v[i] == '\'') hasq = 1;
+        if (hasq) apply(s, ps, PR_GRIDAREAS, v, sl);
+        else parse_tracks(v, sl, s->rtracks, &s->nrtrack, 6);
+        parse_tracks(v + sl + 1, n - sl - 1, s->tracks, &s->ntrack, NTRACK);
+        return; }
+    case PR_GRIDROWSTART: { int q = 0; if (isnum(v, n, 0)) s->grow_start = (short)num(v, n, &q); else if (!starts(v, n, "span") && !eqn(v, n, "auto")) s->garea = hashs(v, n); return; }
+    case PR_GRIDROWEND: { int q = 0; if (starts(v, n, "span")) { short a, b; grid_line(v, n, &a, &b); s->grow_span = b; } else if (isnum(v, n, 0)) { int e = (int)num(v, n, &q); if (s->grow_start > 0 && e > s->grow_start) s->grow_span = (short)(e - s->grow_start); } return; }
+    case PR_GRIDCOL: grid_line(v, n, &s->gcol_start, &s->gcol_span); return;
+    case PR_GRIDCOLSTART: { int q = 0; if (starts(v, n, "span")) { short a, b; grid_line(v, n, &a, &b); s->gcol_span = b; } else if (isnum(v, n, 0)) s->gcol_start = (short)num(v, n, &q); return; }
+    case PR_GRIDCOLEND: { int q = 0; if (starts(v, n, "span")) { short a, b; grid_line(v, n, &a, &b); s->gcol_span = b; }
+        else if (isnum(v, n, 0)) { int e = (int)num(v, n, &q); if (e == -1) s->gcol_span = -1; else if (s->gcol_start > 0 && e > s->gcol_start) s->gcol_span = (short)(e - s->gcol_start); } return; }
+    case PR_GRIDROW: grid_line(v, n, &s->grow_start, &s->grow_span); return;
+    case PR_GRIDAREA: {
+        if (eqn(v, n, "auto")) return;
+        if (!isnum(v, n, 0) && !starts(v, n, "span")) { int e = 0; while (e < n && v[e] != ' ' && v[e] != '/') e++; s->garea = hashs(v, e); return; }
+        // fila-inicio / columna-inicio / fila-fin / columna-fin
+        float x[4] = { 0 }; int k = 0; int i = 0;
+        while (i < n && k < 4) { while (i < n && (is_sp(v[i]) || v[i] == '/')) i++; if (i >= n) break; if (isnum(v, n, i)) x[k++] = num(v, n, &i); else { while (i < n && v[i] != '/') i++; k++; } }
+        if (k >= 1 && x[0] > 0) s->grow_start = (short)x[0];
+        if (k >= 2 && x[1] > 0) s->gcol_start = (short)x[1];
+        if (k >= 3 && x[2] > x[0]) s->grow_span = (short)(x[2] - x[0]);
+        if (k >= 4) { if (x[3] == -1) s->gcol_span = -1; else if (x[3] > x[1]) s->gcol_span = (short)(x[3] - x[1]); }
+        return; }
+    case PR_TRANSFORM: {
+        s->tx = s->ty = s->txp = s->typ = 0;
+        if (eqn(v, n, "none")) return;
+        for (int i = 0; i < n; i++) {
+            int tx = starts(v + i, n - i, "translatex("), ty = starts(v + i, n - i, "translatey("), tb = starts(v + i, n - i, "translate("), t3 = starts(v + i, n - i, "translate3d(");
+            if (!(tx || ty || tb || t3)) continue;
+            int a = i + (tx || ty ? 11 : t3 ? 12 : 10); int e = a, d = 0; while (e < n && (v[e] != ')' || d)) { if (v[e] == '(') d++; if (v[e] == ')') d--; e++; }
+            int ws[3], we[3]; int k = words(v + a, e - a, ws, we, 3);
+            for (int z = 0; z < k && z < 2; z++) { struct len q; if (!parse_len(v + a + ws[z], we[z] - ws[z], &q) || q.k != LK_VAL) continue;
+                int axis = ty ? 1 : z; if (axis == 0) { s->tx += q.px; s->txp += q.pct; } else { s->ty += q.px; s->typ += q.pct; } }
+            i = e;
+        }
+        return; }
+    case PR_ZINDEX: if (eqn(v, n, "auto")) s->zauto = 1; else { int q = 0; if (isnum(v, n, 0)) { float z = num(v, n, &q); s->zindex = (short)(z > 30000 ? 30000 : z < -30000 ? -30000 : z); s->zauto = 0; } } return;
+    case PR_OPACITY: { int q = 0; if (isnum(v, n, 0)) { float o = num(v, n, &q); if (q < n && v[q] == '%') o /= 100; s->opacity = (u8)(o <= 0 ? 0 : o >= 1 ? 255 : o * 255); } return; }
+    case PR_TEXTOVERFLOW: s->ellipsis = eqn(v, n, "ellipsis"); return;
+    case PR_CURSOR: s->cursorptr = eqn(v, n, "pointer"); return;
+    case PR_INDENT: if (px_of(v, n, &f)) s->indent = f; return;
+    case PR_ASPECT: { int q = 0; if (!isnum(v, n, 0)) return; float a = num(v, n, &q); while (q < n && is_sp(v[q])) q++;
+        if (q < n && v[q] == '/') { q++; while (q < n && is_sp(v[q])) q++; float b = num(v, n, &q); if (b > 0) a /= b; } if (a > 0) s->aspect = a; return; }
+    case PR_WORDBREAK: return;
+    case PR_MASKIMG: case PR_MASK: s->masked = !eqn(v, n, "none"); return;
+    case PR_CONTENT: {
+        if (eqn(v, n, "none") || eqn(v, n, "normal")) { s->content = -1; return; }
+        static char cb[256]; int o = 0;
+        for (int i = 0; i < n && o < 240; ) {
+            if (v[i] == '"' || v[i] == '\'') {
+                char q = v[i++];
+                while (i < n && v[i] != q && o < 240) {
+                    if (v[i] == '\\' && i + 1 < n) {               // \201C -> carácter
+                        i++; int cp = 0, d = 0; while (i < n && d < 6 && hexv(v[i]) >= 0) { cp = cp * 16 + hexv(v[i]); i++; d++; }
+                        if (d) { if (i < n && v[i] == ' ') i++;
+                                 if (cp >= 0xE000 && cp <= 0xF8FF) continue;          // iconos de fuentes que no tenemos
+                                 if (cp < 0x80) cb[o++] = (char)cp; else if (cp < 0x800) { cb[o++] = (char)(0xC0 | cp >> 6); cb[o++] = (char)(0x80 | (cp & 63)); }
+                                 else { cb[o++] = (char)(0xE0 | cp >> 12); cb[o++] = (char)(0x80 | (cp >> 6 & 63)); cb[o++] = (char)(0x80 | (cp & 63)); } continue; }
+                        cb[o++] = v[i++]; continue;
+                    }
+                    if ((u8)v[i] == 0xEF && i + 2 < n && (u8)v[i + 1] >= 0x80 && (u8)v[i + 1] <= 0xA3) { i += 3; continue; }   // zona privada (U+E000-U+F8FF)
+                    cb[o++] = v[i++];
+                }
+                i++; continue;
+            }
+            if (starts(v + i, n - i, "open-quote")) { cb[o++] = (char)0xE2; cb[o++] = (char)0x80; cb[o++] = (char)0x9C; i += 10; continue; }
+            if (starts(v + i, n - i, "close-quote")) { cb[o++] = (char)0xE2; cb[o++] = (char)0x80; cb[o++] = (char)0x9D; i += 11; continue; }
+            i++;
+        }
+        s->content = tx_put(cb, o); s->contentl = o;
+        return; }
+    }
+}
+
+// ---------------- Cálculo de estilos ----------------
+static struct cstyle initial_style;
+static void init_initial(void) {
+    struct cstyle *s = &initial_style;
+    for (int i = 0; i < (int)sizeof *s; i++) ((u8 *)s)[i] = 0;
+    s->display = D_INLINE; s->color = 0xFF000000; s->fsize = 16; s->family = 1; s->opacity = 255; s->shrink = 1; s->zauto = 1;
+    s->as = 255; s->ai = J_STRETCH; s->bgimg = -1; s->vars = -1; s->liststyle = 1; s->bgrep = 1; s->content = -1;
+    for (int i = 0; i < 4; i++) { s->bcol[i] = 0xFF000000; s->pos[i].k = LK_AUTO; s->m[i].k = LK_VAL; s->p[i].k = LK_VAL; }
+    s->width.k = s->height.k = s->minw.k = s->minh.k = LK_AUTO; s->maxw.k = s->maxh.k = LK_NONE;
+    s->basis.k = LK_AUTO;
+}
+static void inherit_from(struct cstyle *s, const struct cstyle *p) {
+    *s = initial_style;
+    s->color = p->color; s->family = p->family; s->bold = p->bold; s->italic = p->italic; s->fsize = p->fsize; s->lh = p->lh;
+    s->lspace = p->lspace; s->talign = p->talign; s->wsp = p->wsp; s->vis = p->vis; s->ttrans = p->ttrans; s->liststyle = p->liststyle;
+    s->cursorptr = p->cursorptr; s->vars = p->vars; s->deco = p->deco; s->indent = p->indent;
+}
+struct mdecl { long long key; int d; };
+static struct mdecl *MD; static int mdcap;
+static int cand[8192];
+static int npse, pse_list[64], pse_n;
+static void make_pseudo(int node, const int *rules, int nr);
+static void sort_md(struct mdecl *a, int n) {
+    for (int i = 1; i < n; i++) { struct mdecl t = a[i]; int j = i - 1; while (j >= 0 && a[j].key > t.key) { a[j + 1] = a[j]; j--; } a[j + 1] = t; }
+}
+static void collect(int node, int *nm, u32 key) {
+    for (int b = bk_head[key & (NB - 1)]; b >= 0; b = BE[b].next) if (BE[b].key == key && *nm < 8192) cand[(*nm)++] = BE[b].rule;
+}
+static void compute(int node, const struct cstyle *ps) {
+    struct cstyle *s = &R.cs[R.n[node].st];
+    inherit_from(s, ps);
+    // reglas candidatas
+    int nc = 0;
+    if (nh_id[node]) collect(node, &nc, nh_id[node] * 3 + 1);
+    const char *cl = rh_attr(node, "class");
+    if (cl) for (int i = 0; cl[i]; ) { while (cl[i] && is_sp(cl[i])) i++; int k = i; while (cl[k] && !is_sp(cl[k])) k++; if (k > i) collect(node, &nc, hashs(cl + i, k - i) * 3 + 2); i = k; }
+    collect(node, &nc, nh_tag[node] * 3);
+    for (int i = 0; i < nuniv && nc < 8192; i++) cand[nc++] = univ[i];
+    // declaraciones que aplican
+    int nmd = 0; int pse_rules[64]; npse = 0;
+    for (int i = 0; i < nc; i++) {
+        int r = cand[i];
+        int dup = 0; for (int j = 0; j < i; j++) if (cand[j] == r) { dup = 1; break; }
+        if (dup) continue;
+        if (!rule_matches(&RU[r], node)) continue;
+        if (RU[r].pse) { if (npse < 64) pse_rules[npse++] = r; continue; }
+        for (int k = 0; k < RU[r].nd; k++) {
+            void *g = grow(MD, &mdcap, nmd + 1, sizeof(struct mdecl), 1024); if (!g) break; MD = g;
+            struct decl *d = &DE[RU[r].d0 + k];
+            long long imp = d->imp ? 1 : 0, org = RU[r].origin;
+            long long layer = imp ? (org ? 3 : 4) : (org ? 1 : 0);
+            MD[nmd].key = layer << 56 | (long long)RU[r].spec << 26 | (long long)RU[r].order << 8 | k;
+            MD[nmd].d = RU[r].d0 + k; nmd++;
+        }
+    }
+    // atributo style=""
+    const char *st = rh_attr(node, "style");
+    int sd0 = 0, snd = 0;
+    if (st && st[0]) {
+        int l = 0; while (st[l]) l++;
+        parse_decls(st, l, &sd0, &snd);
+        for (int k = 0; k < snd; k++) {
+            void *g = grow(MD, &mdcap, nmd + 1, sizeof(struct mdecl), 1024); if (!g) break; MD = g;
+            MD[nmd].key = (long long)(DE[sd0 + k].imp ? 5 : 2) << 56 | (long long)k; MD[nmd].d = sd0 + k; nmd++;
+        }
+    }
+    sort_md(MD, nmd);
+    // 1) variables
+    for (int i = 0; i < nmd; i++) {
+        struct decl *d = &DE[MD[i].d];
+        if (d->prop != -2) continue;
+        void *g = grow(CV, &cvcap, ncv + 1, sizeof(struct cvar), 4096); if (!g) break; CV = g;
+        int vl = d->vl, val = d->val;
+        if (d->vl > 4) {                                  // una variable que usa otras: resolver ya
+            const char *vv = TX + d->val; int has = 0; for (int z = 0; z + 3 < d->vl; z++) if (vv[z] == 'v' && vv[z + 1] == 'a' && vv[z + 2] == 'r' && vv[z + 3] == '(') { has = 1; break; }
+            if (has) { int r = subst_vars(vv, d->vl, s->vars, vbuf[1], sizeof vbuf[1], 0); if (r >= 0) { val = tx_put(vbuf[1], r); vl = r; } }
+        }
+        CV[ncv].h = hashs(TX + d->name, d->nl); CV[ncv].val = val; CV[ncv].vl = vl; CV[ncv].next = s->vars; s->vars = ncv++;
+    }
+    // 2) tamaño de letra (lo usan las unidades em) y color (currentcolor)
+    g_fs = ps->fsize; cur_color = ps->color;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < nmd; i++) {
+            struct decl *d = &DE[MD[i].d];
+            if (d->prop < 0) continue;
+            int early = d->prop == PR_FONTSIZE || d->prop == PR_FONT || d->prop == PR_COLOR;
+            if ((pass == 0) != early) continue;
+            const char *v = TX + d->val; int vl = d->vl;
+            for (int z = 0; z + 3 < vl; z++) if (v[z] == 'v' && v[z + 1] == 'a' && v[z + 2] == 'r' && v[z + 3] == '(') {
+                int r = subst_vars(v, vl, s->vars, vbuf[0], sizeof vbuf[0], 0); if (r < 0) { vl = -1; break; } v = vbuf[0]; vl = r; break; }
+            if (vl < 0) continue;
+            apply(s, ps, d->prop, v, vl);
+        }
+        if (pass == 0) { g_fs = s->fsize; cur_color = s->color; if (node == R.html) g_rootfs = s->fsize; }
+    }
+    nde -= snd;                                           // las del atributo style ya no hacen falta
+    if (npse) make_pseudo(node, pse_rules, npse);
+}
+// ::before / ::after: estilo propio a partir del elemento; si tienen "content", se crean
+static void make_pseudo(int node, const int *rules, int nr) {
+    for (int which = 1; which <= 2; which++) {
+        int nmd = 0;
+        for (int i = 0; i < nr; i++) { const struct rule *r = &RU[rules[i]]; if (r->pse != which) continue;
+            for (int k = 0; k < r->nd; k++) { void *g = grow(MD, &mdcap, nmd + 1, sizeof(struct mdecl), 1024); if (!g) break; MD = g;
+                struct decl *d = &DE[r->d0 + k]; long long layer = d->imp ? (r->origin ? 3 : 4) : (r->origin ? 1 : 0);
+                MD[nmd].key = layer << 56 | (long long)r->spec << 26 | (long long)r->order << 8 | k; MD[nmd].d = r->d0 + k; nmd++; } }
+        if (!nmd) continue;
+        sort_md(MD, nmd);
+        struct cstyle ps = R.cs[R.n[node].st], st;
+        inherit_from(&st, &ps); st.content = -1;
+        g_fs = ps.fsize; cur_color = ps.color;
+        for (int pass = 0; pass < 2; pass++)
+            for (int i = 0; i < nmd; i++) { struct decl *d = &DE[MD[i].d]; if (d->prop < 0) continue;
+                int early = d->prop == PR_FONTSIZE || d->prop == PR_FONT || d->prop == PR_COLOR; if ((pass == 0) != early) continue;
+                const char *v = TX + d->val; int vl = d->vl;
+                for (int z = 0; z + 3 < vl; z++) if (v[z] == 'v' && v[z + 1] == 'a' && v[z + 2] == 'r' && v[z + 3] == '(') { int rr = subst_vars(v, vl, st.vars, vbuf[0], sizeof vbuf[0], 0); if (rr < 0) { vl = -1; break; } v = vbuf[0]; vl = rr; break; }
+                if (vl < 0) continue;
+                apply(&st, &ps, d->prop, v, vl); if (pass == 0) { g_fs = st.fsize; cur_color = st.color; } }
+        if (st.content < 0 || st.display == D_NONE) continue;
+        // decorativos vacíos sin tamaño ni fondo: no hace falta crearlos
+        if (!st.contentl && !(st.bg >> 24) && !st.bs[0] && !st.bs[1] && !st.bs[2] && !st.bs[3] && st.bgimg < 0 && !st.bg_grad && !st.clear) continue;
+        int e = rh_pseudo(node, which == 2, TX + st.content, st.contentl); if (e < 0) continue;
+        void *q = grow(R.cs, &R.cscap, R.ncs + 1, sizeof(struct cstyle), 4096); if (!q) continue; R.cs = q;
+        R.n[e].st = R.ncs++; R.cs[R.n[e].st] = st;
+        int t = R.n[e].first; if (t >= 0) R.n[t].st = -1;
+    }
+}
+static void walk(int node) {
+    for (int c = R.n[node].first; c >= 0; c = R.n[c].next) {
+        if (R.n[c].type != N_ELEM) continue;
+        const struct cstyle *ps = &R.cs[R.n[node].st];
+        int t = R.n[c].tag;
+        struct cstyle *s = &R.cs[R.n[c].st];
+        if (t == T_HEAD || t == T_SCRIPT || t == T_STYLE || t == T_TEMPLATE || t == T_NOSCRIPT || t == T_TITLE || t == T_META || t == T_LINK) {
+            inherit_from(s, ps); s->display = D_NONE; continue;
+        }
+        if (R.n[c].flags & NF_PSEUDO) { walk(c); continue; }
+        compute(c, ps);
+        s = &R.cs[R.n[c].st];
+        // atributos de presentación (cuando el CSS no dice nada)
+        if (t == T_IMG || t == T_VIDEO || t == T_CANVAS || t == T_IFRAME || t == T_SVG || t == T_TABLE || t == T_TD || t == T_TH || t == T_EMBED || t == T_OBJECT || t == T_INPUT) {
+            const char *w = rh_attr(c, "width"), *h = rh_attr(c, "height");
+            struct len L;
+            if (w && s->width.k == LK_AUTO) { int l = 0; while (w[l]) l++; if (parse_len(w, l, &L) && L.k == LK_VAL && (L.px > 0 || L.pct > 0)) s->width = L; }
+            if (h && s->height.k == LK_AUTO && t != T_TD && t != T_TH && t != T_TABLE) { int l = 0; while (h[l]) l++; if (parse_len(h, l, &L) && L.k == LK_VAL && L.px > 0) s->height = L; }
+        }
+        { const char *bg = rh_attr(c, "bgcolor"); u32 cc; if (bg && !(s->bg >> 24)) { int l = 0; while (bg[l]) l++; if (parse_color(bg, l, &cc)) s->bg = cc; } }
+        { const char *al = rh_attr(c, "align"); if (al && (t == T_DIV || t == T_P || t == T_TD || t == T_TH || t == T_TR || t == T_H1 || t == T_H2 || t == T_H3 || t == T_TABLE)) {
+            if (al[0] == 'c' || al[0] == 'C') { if (t == T_TABLE) { s->m[1].k = s->m[3].k = LK_AUTO; } else s->talign = 1; } else if (al[0] == 'r' || al[0] == 'R') s->talign = 2; } }
+        if (t == T_FONT) { const char *co = rh_attr(c, "color"); u32 cc; if (co) { int l = 0; while (co[l]) l++; if (parse_color(co, l, &cc)) s->color = cc; }
+                           const char *sz = rh_attr(c, "size"); if (sz) { int v = sz[0] - '0'; if (sz[0] == '+') v = 3 + sz[1] - '0'; if (sz[0] == '-') v = 3 - (sz[1] - '0'); static const float fz[8] = { 10, 10, 13, 16, 18, 24, 32, 48 }; if (v >= 1 && v <= 7) s->fsize = fz[v]; } }
+        if ((t == T_TD || t == T_TH) && rh_attr(c, "nowrap")) s->wsp = 1;
+        { const char *va = rh_attr(c, "valign"); if (va && (t == T_TD || t == T_TH || t == T_TR)) s->valign = va[0] == 't' ? 2 : va[0] == 'b' ? 3 : 1; }
+        if (rh_attr(c, "hidden")) s->display = D_NONE;
+        if (t == T_INPUT) { const char *ty = rh_attr(c, "type"); if (ty && (ty[0] == 'h' || ty[0] == 'H')) s->display = D_NONE; }
+        if (s->display == D_NONE) continue;
+        walk(c);
+    }
+}
+void rc_compute_all(float vw, float vh) {
+    g_vw = vw; g_vh = vh;
+    if (!initial_style.fsize) init_initial();
+    rh_unpseudo();
+    ncv = 0;
+    void *q = grow(R.cs, &R.cscap, R.nn + 1, sizeof(struct cstyle), 4096); if (!q) return; R.cs = q;
+    if (nh_cap < R.nn) { free(nh_tag); free(nh_id); nh_cap = R.nn + 1024; nh_tag = malloc((unsigned long)nh_cap * 4); nh_id = malloc((unsigned long)nh_cap * 4); if (!nh_tag || !nh_id) { nh_cap = 0; return; } }
+    R.ncs = 0;
+    for (int i = 0; i < R.nn; i++) {
+        struct rnode *n = &R.n[i];
+        if (n->type == N_ELEM) {
+            n->st = R.ncs++;
+            const char *nm = R.sp + n->name; int l = 0; while (nm[l]) l++;
+            nh_tag[i] = hashs(nm, l);
+            const char *id = rh_attr(i, "id"); if (id && id[0]) { int k = 0; while (id[k]) k++; nh_id[i] = hashs(id, k); } else nh_id[i] = 0;
+        } else n->st = -1;
+    }
+    struct cstyle root = initial_style;
+    g_rootfs = 16;
+    R.cs[R.n[R.root].st] = root;
+    compute(R.html, &root);
+    walk(R.html);
+}
+int rc_sheet_urls(char urls[][300], int max, void (*resolve)(const char *, char *)) {
+    int k = 0;
+    for (int i = 0; i < R.nn && k < max; i++) {
+        if (R.n[i].type != N_ELEM || R.n[i].tag != T_LINK) continue;
+        const char *rel = rh_attr(i, "rel"), *href = rh_attr(i, "href"), *media = rh_attr(i, "media");
+        if (!rel || !href || !href[0]) continue;
+        int ok = 0; for (int j = 0; rel[j]; j++) if (starts(rel + j, 10, "stylesheet")) ok = 1;
+        for (int j = 0; rel[j]; j++) if (starts(rel + j, 9, "alternate")) ok = 0;
+        if (!ok) continue;
+        if (media) { int l = 0; while (media[l]) l++; if (!media_ok(media, l, g_vw)) continue; }
+        resolve(href, urls[k++]);
+    }
+    return k;
+}

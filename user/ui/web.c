@@ -23,6 +23,15 @@
 #include "css.h"
 #include "sites.h"
 #include "bjs.h"
+#include "rnd.h"
+#include "../ext/ext.h"
+void *malloc(unsigned long n); void free(void *p);
+void rp_svg_reset(void);
+static void rm_render(const char *h, int n, int level);
+static int RM;                                    // la página se dibuja con Bega Render (diseño original)
+static int rm_focus = -1, rm_hold, rm_parsed; static unsigned long rm_hold_t; static int rm_laid_w;
+static int sheets_pending(void);
+static void clamp_scroll(void);
 static void urlenc(char *dst, int max, const char *src);
 static void set_cookie(const char *v);
 static void resolve_href(const char *href, char *out);
@@ -81,21 +90,24 @@ static struct web {
 } *W;
 
 // ---------------- Imágenes de la página ----------------
-#define NIMG 64
-struct pimg { char url[300]; int aw, ah, state, w, h; u32 *px; };   // state: 0 en cola, 1 bajando, 2 lista, 3 fallo
+#define NIMG 400
+#define NFZ 6                                     // descargas a la vez
+struct pimg { char url[300]; int aw, ah, state, w, h; u32 *px; u32 *spx; int sw, sh; };   // state: 0 en cola, 1 bajando, 2 lista, 3 fallo
 static struct pimg imgs[NIMG]; static int nimgs;
-static struct sheet { char url[300]; int state; char *txt; int len; } sheets[8];
+static long img_bytes;                            // memoria usada por las imágenes de la página
+static struct sheet { char url[1100]; int state; char *txt; int len; } sheets[24];
 static int nsheets;
-static struct fetch fz[2]; static int fz_img[2] = { -1, -1 }, fz_sheet[2] = { -1, -1 };
-static int relayout_pending; static u64 last_relayout;
+static struct fetch fz[NFZ]; static int fz_img[NFZ] = { -1, -1, -1, -1, -1, -1 }, fz_sheet[NFZ] = { -1, -1, -1, -1, -1, -1 };
+static int relayout_pending, restyle_pending; static u64 last_relayout;
 static void imgs_reset(void) {
-    for (int k = 0; k < 2; k++) { fetch_reset(&fz[k]); fz_img[k] = -1; fz_sheet[k] = -1; }
-    nimgs = 0; nsheets = 0; relayout_pending = 0; img_arena_reset();
+    for (int k = 0; k < NFZ; k++) { fetch_reset(&fz[k]); fz_img[k] = -1; fz_sheet[k] = -1; }
+    for (int i = 0; i < nimgs; i++) { if (imgs[i].px) free(imgs[i].px); if (imgs[i].spx) free(imgs[i].spx); imgs[i].px = imgs[i].spx = 0; }
+    nimgs = 0; nsheets = 0; relayout_pending = 0; restyle_pending = 0; img_arena_reset(); img_bytes = 0;
 }
 static int img_slot(const char *url, int aw, int ah) {
     for (int i = 0; i < nimgs; i++) if (!ustrcmp_(imgs[i].url, url)) return i;
     if (nimgs >= NIMG) return -1;
-    struct pimg *m = &imgs[nimgs]; ustrcpy(m->url, url, 300); m->aw = aw; m->ah = ah; m->state = 0; m->px = 0;
+    struct pimg *m = &imgs[nimgs]; ustrcpy(m->url, url, 300); m->aw = aw; m->ah = ah; m->state = 0; m->px = 0; m->spx = 0; m->sw = m->sh = 0;
     return nimgs++;
 }
 static void wdamage(void) { if (W && W->w) damage_win(W->w); }
@@ -459,7 +471,7 @@ static void tag(const char *t, int tl) {
             int id = img_slot(abs, aw, ah);
             int maxw = L.right - L.col0;
             int w = 0, h = 0;
-            if (id >= 0 && imgs[id].state == 2) { w = imgs[id].w; h = imgs[id].h; }
+            if (id >= 0 && imgs[id].state == 2) { w = imgs[id].w; h = imgs[id].h; if (aw && ah) { w = aw; h = ah; } if (w > maxw) { h = h * maxw / w; w = maxw; } if (h > 900) { w = w * 900 / h; h = 900; } }
             else if (id >= 0 && imgs[id].state != 3 && aw && ah) { w = aw; h = ah; if (w > maxw) { h = h * maxw / w; w = maxw; } }
             if (w && h) {
                 struct item *it;
@@ -539,6 +551,7 @@ static int utf8_ok(const char *s, int n) {
     return 1;
 }
 static void reset_page(void) {
+    RM = 0;
     W->nit = 0; W->poollen = 0; W->nlinks = 0; W->hreflen = 0; W->has_field = 0; W->title[0] = 0;
     W->form_action[0] = 0; W->field[0] = 0; W->fieldlen = 0; W->field_focus = 0; W->hover = -1;
     W->nout = 0; W->show_out = 0; W->nsum = -1; W->show_sum = 0; W->words = 0; W->scroll = 0; W->home = 0;
@@ -638,7 +651,15 @@ static void css_collect(char *h, int n) {               // <style> de la página
 static void layout_page(char *h, int n, int plain) {
     W->can_read = !plain;
     dmode = !W->reader && !plain;
-    if (dmode) { css_collect(h, n); layout_html(h, n, plain); W->can_read = 1; dmode = 0; return; }
+    if (dmode) {
+        int keep_t = W->title[0]; char t[120]; ustrcpy(t, W->title, 120);
+        reset_page(); if (keep_t) ustrcpy(W->title, t, 120);
+        RM = 1; dmode = 0; W->can_read = 1;
+        rm_parsed = 0; rm_render(h, n, 2);
+        if (sheets_pending()) { rm_hold = 1; rm_hold_t = bega_time() / 1000000; }
+        return;
+    }
+    RM = 0;
     if (!plain) {
         int a = find_ci(h, n, 0, "<main"), b = -1;
         if (a < 0) { a = find_ci(h, n, 0, "role=\"main\""); while (a > 0 && h[a] != '<') a--; }
@@ -701,19 +722,20 @@ static void origin(char *out) {
     if (W->port != (W->https ? 443 : 80)) { char b[8]; ustrcat(out, ":", 300); ustrcat(out, itoa_u(b, (u64)W->port), 300); }
 }
 static void current_url(char *out) { origin(out); ustrcat(out, W->path, 300); }
-static void resolve_href(const char *href, char *out) {
-    if (pfx(href, "http://") || pfx(href, "https://") || pfx(href, "bega:")) { ustrcpy(out, href, 300); return; }
-    if (href[0] == '/' && href[1] == '/') { ustrcpy(out, W->https ? "https:" : "http:", 300); ustrcat(out, href, 300); return; }
+static void resolve_href_n(const char *href, char *out, int max) {
+    if (pfx(href, "http://") || pfx(href, "https://") || pfx(href, "bega:")) { ustrcpy(out, href, max); return; }
+    if (href[0] == '/' && href[1] == '/') { ustrcpy(out, W->https ? "https:" : "http:", max); ustrcat(out, href, max); return; }
     origin(out);
-    if (href[0] == '/') { ustrcat(out, href, 300); return; }
+    if (href[0] == '/') { ustrcat(out, href, max); return; }
     char dir[400]; ustrcpy(dir, W->path, 400);
     for (int i = 0; dir[i]; i++) if (dir[i] == '?') { dir[i] = 0; break; }
-    if (href[0] == '?') { ustrcat(out, dir, 300); ustrcat(out, href, 300); return; }
+    if (href[0] == '?') { ustrcat(out, dir, max); ustrcat(out, href, max); return; }
     int e = ustrlen(dir); while (e > 0 && dir[e - 1] != '/') e--; dir[e] = 0;
     while (pfx(href, "./")) href += 2;
     while (pfx(href, "../")) { href += 3; if (e > 1) { e--; while (e > 0 && dir[e - 1] != '/') e--; dir[e] = 0; } }
-    ustrcat(out, dir, 300); ustrcat(out, href, 300);
+    ustrcat(out, dir, max); ustrcat(out, href, max);
 }
+static void resolve_href(const char *href, char *out) { resolve_href_n(href, out, 300); }
 static void urlenc(char *dst, int max, const char *src) {
     int k = ustrlen(dst);
     for (int i = 0; src[i] && k < max - 4; i++) {
@@ -822,6 +844,248 @@ static int js_poll(void) {
         if (h) { if (J.html) bjs_free(J.html); J.html = h; J.hlen = n; relayout_keep(h, n); }
     }
     return busy;
+}
+
+// ---------------- Bega Render: la página con su diseño original ----------------
+// Hoja de estilos del navegador (la misma idea que la de Chrome): lo que una página
+// sin CSS espera tener.
+static const char UA_CSS[] =
+    "html,address,blockquote,body,center,dialog,div,figure,figcaption,footer,form,header,hr,legend,listing,main,p,plaintext,pre,"
+    "search,xmp,article,aside,h1,h2,h3,h4,h5,h6,hgroup,nav,section,dir,dd,dl,dt,menu,ol,ul,details,summary,fieldset,optgroup{display:block}"
+    "head,script,style,template,title,meta,link,noscript,base,datalist,param,area,source,track,[hidden],input[type=hidden],dialog:not([open]){display:none}"
+    "body{margin:8px}li{display:list-item}table{display:table;border-spacing:2px;box-sizing:border-box}caption{display:table-caption;text-align:center}"
+    "thead,tbody,tfoot{display:table-row-group;vertical-align:middle}tr{display:table-row}td,th{display:table-cell;padding:1px}"
+    "th{font-weight:bold;text-align:center}col,colgroup{display:table-column}"
+    "h1{font-size:2em;margin:.67em 0;font-weight:bold}h2{font-size:1.5em;margin:.83em 0;font-weight:bold}h3{font-size:1.17em;margin:1em 0;font-weight:bold}"
+    "h4{margin:1.33em 0;font-weight:bold}h5{font-size:.83em;margin:1.67em 0;font-weight:bold}h6{font-size:.67em;margin:2.33em 0;font-weight:bold}"
+    "p,dl,pre,listing,xmp,plaintext{margin:1em 0}blockquote,figure{margin:1em 40px}ul,ol,menu,dir{margin:1em 0;padding-left:40px}"
+    "ol{list-style-type:decimal}ul{list-style-type:disc}ul ul,ol ul{list-style-type:circle}ul ul ul,ol ul ul,ul ol ul{list-style-type:square}"
+    "ul ul,ol ol,ul ol,ol ul{margin:0}dd{margin-left:40px}b,strong{font-weight:bold}i,em,cite,var,dfn,address{font-style:italic}"
+    "u,ins{text-decoration:underline}s,strike,del{text-decoration:line-through}small{font-size:smaller}big{font-size:larger}"
+    "sub{vertical-align:sub;font-size:smaller}sup{vertical-align:super;font-size:smaller}"
+    "a[href]{color:#0000EE;text-decoration:underline;cursor:pointer}"
+    "pre,code,kbd,samp,tt,listing,xmp,plaintext{font-family:monospace}pre,listing,xmp,plaintext{white-space:pre}code,kbd,samp,tt{font-size:.8125em}pre{font-size:13px}"
+    "hr{margin:.5em auto;border:1px solid #c0c0c0;border-bottom-color:#eeeeee}mark{background:yellow;color:black}center{text-align:center}"
+    "center table,center>div>table{margin-left:auto;margin-right:auto}nobr{white-space:nowrap}fieldset{margin:0 2px;padding:.35em .75em .625em;border:2px solid #c0c0c0}legend{padding:0 2px}"
+    "input,select,textarea,button{display:inline-block;font:13.333px sans-serif;color:#000000;letter-spacing:normal;text-align:start}"
+    "input{padding:1px 2px;border:1px solid #767676;border-radius:2px;background:#ffffff}"
+    "input[type=checkbox],input[type=radio]{margin:3px 3px 3px 4px;border:0;padding:0;background:transparent}"
+    "input[type=submit],input[type=button],input[type=reset],button{padding:1px 6px;border:1px solid #767676;border-radius:3px;background:#efefef;text-align:center;cursor:pointer}"
+    "select{border:1px solid #767676;border-radius:3px;background:#ffffff;padding:1px 0}"
+    "textarea{border:1px solid #767676;padding:2px;font-family:monospace;background:#ffffff}"
+    "iframe{border:2px solid #c8c8c8}img{border:0}video{object-fit:contain}"
+    "details:not([open])>:not(summary){display:none}audio:not([controls]){display:none}"
+    "table[border]{border:1px solid #808080}table[border] td,table[border] th{border:1px solid #808080}";
+
+// Valores de los campos que el usuario escribe
+struct fval { int node; char v[256]; int len; };
+static struct fval fvals[32]; static int nfvals;
+static struct fval *fv_get(int node, int create) {
+    for (int i = 0; i < nfvals; i++) if (fvals[i].node == node) return &fvals[i];
+    if (!create || nfvals >= 32) return 0;
+    struct fval *f = &fvals[nfvals++]; f->node = node;
+    const char *v = rh_attr(node, "value"); f->v[0] = 0;
+    if (R.n[node].tag == T_TEXTAREA) { int t = R.n[node].first; if (t >= 0 && R.n[t].type == N_TEXT) { int l = R.n[t].tlen < 255 ? R.n[t].tlen : 255; mcpy(f->v, R.sp + R.n[t].text, l); f->v[l] = 0; } }
+    else if (v) ustrcpy(f->v, v, 256);
+    f->len = ustrlen(f->v);
+    return f;
+}
+const char *web_field_value(int node) {
+    struct fval *f = fv_get(node, 0); if (f) return f->v;
+    if (R.n[node].tag == T_TEXTAREA) return 0;
+    return rh_attr(node, "value");
+}
+int web_new_link(const char *href) { return new_link(href); }
+void web_resolve(const char *href, char *out) { resolve_href(href, out); }
+static int field_editable(int n) {
+    if (n < 0 || R.n[n].type != N_ELEM) return 0;
+    if (R.n[n].tag == T_TEXTAREA) return 1;
+    if (R.n[n].tag != T_INPUT) return 0;
+    const char *t = rh_attr(n, "type");
+    return !t || !t[0] || pfx(t, "text") || pfx(t, "search") || pfx(t, "email") || pfx(t, "password") || pfx(t, "url") || pfx(t, "tel") || pfx(t, "number");
+}
+// Elige la URL de una imagen: src, o las de carga diferida (data-src...) y srcset
+static int pick_src(int n, char *out) {
+    static const char *A[] = { "src", "data-src", "data-lazy-src", "data-original", "data-lazy", "data-url", 0 };
+    const char *best = 0;
+    for (int i = 0; A[i]; i++) { const char *v = rh_attr(n, A[i]); if (v && v[0] && !pfx(v, "data:") && !has_sub(v, "blank.gif") && !has_sub(v, "spacer.gif")) { best = v; break; } }
+    char tmp[300];
+    if (!best) {
+        const char *ss = rh_attr(n, "srcset"); if (!ss) ss = rh_attr(n, "data-srcset");
+        if (!ss && R.n[n].parent >= 0 && R.n[R.n[n].parent].tag == T_PICTURE)
+            for (int c = R.n[R.n[n].parent].first; c >= 0; c = R.n[c].next) if (R.n[c].type == N_ELEM && R.n[c].tag == T_SOURCE) {
+                const char *ty = rh_attr(c, "type"); if (ty && (has_sub(ty, "webp") || has_sub(ty, "avif"))) continue;
+                ss = rh_attr(c, "srcset"); if (ss) break; }
+        if (ss) { int k = 0; while (*ss == ' ') ss++; while (ss[k] && ss[k] != ' ' && ss[k] != ',' && k < 299) { tmp[k] = ss[k]; k++; } tmp[k] = 0; if (k && !pfx(tmp, "data:")) best = tmp; }
+    }
+    if (!best) return 0;
+    int l = ustrlen(best);
+    if (l > 4 && ieq(best + l - 4, ".svg", 4)) return 0;
+    resolve_href(best, out);
+    return 1;
+}
+static void rm_assign(void) {
+    nfvals = 0; rm_focus = -1;
+    for (int i = 0; i < R.nn; i++) {
+        struct rnode *r = &R.n[i];
+        int own = -1;
+        if (r->type == N_ELEM) {
+            int t = r->tag;
+            if (t == T_A) {
+                const char *h = rh_attr(i, "href");
+                if (h && h[0] && !pfx(h, "javascript:") && !pfx(h, "mailto:") && !pfx(h, "tel:")) own = new_link(h);
+            }
+            const char *jc = rh_attr(i, "data-bega-click");
+            if (jc && own < 0) { char h[24] = "bega-click:"; ustrcat(h, jc, 24); own = new_link(h); r->jsclick = 0; for (int k = 0; jc[k] >= '0' && jc[k] <= '9'; k++) r->jsclick = r->jsclick * 10 + jc[k] - '0'; }
+            if (own < 0 && ((t == T_INPUT && (pfx(rh_attr(i, "type") ? rh_attr(i, "type") : "", "submit") || pfx(rh_attr(i, "type") ? rh_attr(i, "type") : "", "image"))) ||
+                            (t == T_BUTTON && !(rh_attr(i, "type") && (pfx(rh_attr(i, "type"), "button") || pfx(rh_attr(i, "type"), "reset")))))) {
+                int f = r->parent; while (f >= 0 && R.n[f].tag != T_FORM) f = R.n[f].parent;
+                if (f >= 0) { char h[32] = "bega-submit:"; char b[12]; ustrcat(h, itoa_u(b, (u64)i), 32); own = new_link(h); }
+            }
+            if (t == T_IMG) { char u[300]; if (pick_src(i, u)) { const char *wa = rh_attr(i, "width"), *ha = rh_attr(i, "height"); int aw = 0, ah = 0;
+                if (wa) for (int k = 0; wa[k] >= '0' && wa[k] <= '9'; k++) aw = aw * 10 + wa[k] - '0';
+                if (ha) for (int k = 0; ha[k] >= '0' && ha[k] <= '9'; k++) ah = ah * 10 + ha[k] - '0';
+                if (!((aw && aw <= 2) || (ah && ah <= 2))) r->img = img_slot(u, aw, ah); } }
+            if (t == T_VIDEO) { const char *p = rh_attr(i, "poster"); if (p && p[0]) { char u[300]; resolve_href(p, u); r->img = img_slot(u, 0, 0); } }
+            if (t == T_IFRAME) {
+                const char *src = rh_attr(i, "src"); if (!src) src = rh_attr(i, "data-src");
+                if (src && has_sub(src, "youtube") && has_sub(src, "/embed/")) {
+                    const char *id = src; for (const char *q = src; *q; q++) if (q[0] == '/' && q[1] == 'e' && pfx(q, "/embed/")) id = q + 7;
+                    char u[300] = "https://www.youtube.com/watch?v="; int k = ustrlen(u); while (*id && *id != '?' && *id != '&' && k < 298) u[k++] = *id++; u[k] = 0;
+                    own = new_link(u);
+                    char th[300] = "https://i.ytimg.com/vi/"; int z = ustrlen(th); for (int q = 32; u[q] && z < 280; q++) th[z++] = u[q]; th[z] = 0; ustrcat(th, "/hqdefault.jpg", 300);
+                    r->img = img_slot(th, 0, 0);
+                }
+            }
+        }
+        r->link = own >= 0 ? own : (r->parent >= 0 ? R.n[r->parent].link : -1);
+    }
+}
+static void rm_styles(void) {
+    rc_viewport(W->width > 200 ? (float)W->width : 1100.0f, W->vh - TOOL_H > 200 ? (float)(W->vh - TOOL_H) : 700.0f);
+    rc_reset();
+    rc_add_sheet(UA_CSS, (int)sizeof UA_CSS - 1, 1);
+    for (int i = 0; i < R.nn; i++) {
+        struct rnode *r = &R.n[i];
+        if (r->type != N_ELEM) continue;
+        if (r->tag == T_STYLE) {
+            const char *media = rh_attr(i, "media"); if (media && (pfx(media, "print") || pfx(media, "speech"))) continue;
+            int t = r->first; if (t >= 0 && R.n[t].type == N_TEXT) rc_add_sheet(R.sp + R.n[t].text, R.n[t].tlen, 0);
+        } else if (r->tag == T_LINK) {
+            const char *rel = rh_attr(i, "rel"), *href = rh_attr(i, "href"), *media = rh_attr(i, "media");
+            if (!rel || !href || !href[0] || !has_sub(rel, "stylesheet") || has_sub(rel, "alternate")) continue;
+            if (media && (pfx(media, "print") || pfx(media, "speech"))) continue;
+            char abs[1100]; resolve_href_n(href, abs, 1100);
+            int k = -1; for (int j = 0; j < nsheets; j++) if (!ustrcmp_(sheets[j].url, abs)) k = j;
+            if (k < 0 && nsheets < 24) { k = nsheets++; ustrcpy(sheets[k].url, abs, 1100); sheets[k].state = 0; }
+            if (k >= 0 && sheets[k].state == 2) rc_add_sheet(sheets[k].txt, sheets[k].len, 0);
+        }
+    }
+}
+static int sheets_pending(void) { for (int i = 0; i < nsheets; i++) if (sheets[i].state < 2) return 1; return 0; }
+static u32 rgb_of(u32 c) { return c & 0xFFFFFF; }
+static void rm_export(void) {                          // texto para el resumen, índice y título
+    W->nit = 0; W->poollen = 0; W->nout = 0; W->words = 0;
+    for (int i = 0; i < R.nn; i++) {
+        struct rnode *r = &R.n[i];
+        if (r->type != N_ELEM || r->st < 0) continue;
+        int t = r->tag;
+        if ((t == T_H1 || t == T_H2 || t == T_H3) && W->nout < NOUT && R.cs[r->st].display != D_NONE) {
+            float y = 0; for (int p = i; p >= 0 && p != R.root; p = R.n[p].parent) y += R.n[p].y;
+            struct outl *o = &W->out[W->nout]; o->y = (int)y + TOOL_H; o->level = t - T_H1 + 1; o->t[0] = 0;
+            int ol = 0;
+            for (int k = i + 1; k < R.nn && ol < 60; k++) {
+                int p = k; while (p >= 0 && p != i) p = R.n[p].parent; if (p != i) break;
+                if (R.n[k].type == N_TEXT && !(R.n[k].flags & NF_RAW)) for (int z = 0; z < R.n[k].tlen && ol < 60; z++) { char c = R.sp[R.n[k].text + z]; if (c == '\n' || c == '\t') c = ' '; if (c == ' ' && (!ol || o->t[ol - 1] == ' ')) continue; o->t[ol++] = c; }
+            }
+            while (ol && o->t[ol - 1] == ' ') ol--;
+            o->t[ol] = 0;
+            if (ol) W->nout++;
+        }
+    }
+    for (int i = 0; i < R.nd && W->nit < NITEMS; i++) {
+        struct ditem *d = &R.d[i]; if (d->kind != DI_TEXT || d->fixed) continue;
+        int n = d->b; if (n <= 0 || W->poollen + n + 1 >= POOLMAX) continue;
+        struct item *t = &W->it[W->nit++];
+        t->kind = IT_TEXT; t->style = ST_NORMAL; t->x = (int)d->x; t->y = (int)(d->y - d->r) + TOOL_H; t->w = (int)d->w; t->h = (short)d->h;
+        t->link = -1; t->off = W->poollen; t->len = n; t->col = 0;
+        mcpy(W->pool + W->poollen, R.sp + d->col2, n); W->pool[W->poollen + n] = 0; W->poollen += n + 1;
+        W->words++;
+    }
+}
+static void rm_layout_paint(void) {
+    float vw = W->width > 200 ? (float)W->width : 1100.0f, vh = W->vh - TOOL_H > 200 ? (float)(W->vh - TOOL_H) : 700.0f;
+    rm_laid_w = W->width;
+    rl_layout(vw, vh);
+    rp_build();
+    // color de fondo de la página: el de <html> o, si no tiene, el de <body>
+    u32 bg = 0xFFFFFF;
+    if (R.cs && R.n[R.html].st >= 0) {
+        u32 hb = R.cs[R.n[R.html].st].bg, bb = R.cs[R.n[R.body].st].bg;
+        if (hb >> 24) bg = rgb_of(hb); else if (bb >> 24) bg = rgb_of(bb);
+    }
+    W->page_bg = bg;
+    W->page_h = (int)R.page_h + TOOL_H;
+    rm_export();
+    W->nsum = -1;
+}
+static void rm_render(const char *h, int n, int level) {   // 2: leer HTML + estilos + maquetar · 1: estilos + maquetar · 0: maquetar
+    if (level >= 2 || !rm_parsed) { rp_svg_reset(); W->nlinks = 0; W->hreflen = 0; rh_parse(h, n); rm_assign(); rm_parsed = 1; if (R.title[0]) ustrcpy(W->title, R.title, 120); }
+    if (level >= 1) {
+        rm_styles();
+        float vw = W->width > 200 ? (float)W->width : 1100.0f, vh = W->vh - TOOL_H > 200 ? (float)(W->vh - TOOL_H) : 700.0f;
+        rc_compute_all(vw, vh);
+    }
+    rm_layout_paint();
+    restyle_pending = 0; relayout_pending = 0;
+}
+static void rm_relayout(int level) {
+    int sc = W->scroll, so = W->show_out, ss = W->show_sum;
+    rm_render(0, 0, level);
+    W->scroll = sc; W->show_out = so; W->show_sum = ss;
+    int maxs = W->page_h - W->vh; if (W->scroll > maxs) W->scroll = maxs > 0 ? maxs : 0;
+    wdamage();
+}
+// Mientras llegan las hojas de estilo, la página espera (hasta 3 s) para no verse sin diseño
+static int rm_hold_poll(int busy) {
+    (void)busy;
+    if (!rm_hold) return 0;
+    if (sheets_pending() && bega_time() / 1000000 - rm_hold_t < 3000) return 1;
+    rm_hold = 0; rm_relayout(1); return 1;
+}
+static void rm_submit(int node, int submitter) {
+    int f = node; while (f >= 0 && !(R.n[f].type == N_ELEM && R.n[f].tag == T_FORM)) f = R.n[f].parent;
+    if (f < 0) return;
+    const char *a = rh_attr(f, "action"), *m = rh_attr(f, "method");
+    char act[300]; resolve_href(a && a[0] ? a : W->path, act);
+    int post = m && (m[0] == 'p' || m[0] == 'P');
+    if (!post) for (int i = 0; act[i]; i++) if (act[i] == '?') { act[i] = 0; break; }
+    char data[1024]; data[0] = 0;
+    for (int i = f + 1; i < R.nn; i++) {
+        int p = i; while (p >= 0 && p != f) p = R.n[p].parent; if (p != f) break;
+        struct rnode *r = &R.n[i]; if (r->type != N_ELEM) continue;
+        const char *nm = rh_attr(i, "name"); if (!nm || !nm[0] || rh_attr(i, "disabled")) continue;
+        const char *val = 0; char tmp[256];
+        if (r->tag == T_INPUT) {
+            const char *t = rh_attr(i, "type"); if (!t) t = "text";
+            if (pfx(t, "checkbox") || pfx(t, "radio")) { if (!rh_attr(i, "checked")) continue; val = rh_attr(i, "value"); if (!val) val = "on"; }
+            else if (pfx(t, "submit") || pfx(t, "image") || pfx(t, "button") || pfx(t, "reset")) { if (i != submitter) continue; val = rh_attr(i, "value"); if (!val) val = ""; }
+            else if (pfx(t, "file")) continue;
+            else val = web_field_value(i);
+        } else if (r->tag == T_TEXTAREA) val = web_field_value(i);
+        else if (r->tag == T_SELECT) {
+            int sel = -1;
+            for (int c = r->first; c >= 0; c = R.n[c].next) if (R.n[c].type == N_ELEM && R.n[c].tag == T_OPTION) { if (sel < 0 || rh_attr(c, "selected")) sel = c; }
+            if (sel >= 0) { val = rh_attr(sel, "value"); if (!val) { int t = R.n[sel].first; tmp[0] = 0; if (t >= 0 && R.n[t].type == N_TEXT) { int l = R.n[t].tlen < 255 ? R.n[t].tlen : 255; mcpy(tmp, R.sp + R.n[t].text, l); tmp[l] = 0; } val = tmp; } }
+        } else if (r->tag == T_BUTTON) { if (i != submitter) continue; val = rh_attr(i, "value"); if (!val) val = ""; }
+        else continue;
+        if (!val) val = "";
+        if (ustrlen(data) + ustrlen(nm) + ustrlen(val) * 3 + 4 >= 1020) break;
+        if (data[0]) ustrcat(data, "&", 1024);
+        urlenc(data, 1024, nm); ustrcat(data, "=", 1024); urlenc(data, 1024, val);
+    }
+    if (post) { go(act, 1); ustrcpy(W->post, data, 1024); W->postlen = ustrlen(W->post); }
+    else { ustrcat(act, "?", 300); ustrcat(act, data, 300); go(act, 1); }
 }
 
 // ---------------- Carga ----------------
@@ -1085,61 +1349,69 @@ static int fail_load(const char *title, const char *msg) { stop_load(); show_err
 // Imagen descargada -> píxeles al tamaño en que se va a mostrar (en la zona de imágenes)
 static void img_ready(int id, struct fetch *f) {
     struct pimg *m = &imgs[id];
-    u64 mark = img_arena_mark();
-    struct image im;
-    if (img_decode(f->body, f->blen, &im) || !im.px || im.w <= 0) { img_arena_back(mark); m->state = 3; return; }
-    int maxw = W->width - 2 * MARGIN; if (maxw > COLW) maxw = COLW;
-    int tw = im.w, th = im.h;
-    if (m->aw) { th = m->ah ? m->ah : im.h * m->aw / im.w; tw = m->aw; }
-    else if (m->ah) { tw = im.w * m->ah / im.h; th = m->ah; }
-    if (tw > im.w * 2) { th = th * im.w * 2 / tw; tw = im.w * 2; }
-    if (tw > maxw) { th = th * maxw / tw; tw = maxw; }
-    if (th > 900) { tw = tw * 900 / th; th = 900; }
+    int w = 0, h = 0, alpha = 0; unsigned *px = 0;
+    if (img_bytes > (200l << 20) || bimg_decode(f->body, f->blen, &w, &h, &alpha, &px) || !px || w <= 0 || h <= 0) {
+        // formato que stb no lee: el decodificador propio de Bega
+        u64 mark = img_arena_mark(); struct image im;
+        if (px) bimg_free(px);
+        if (img_bytes > (200l << 20) || img_decode(f->body, f->blen, &im) || !im.px || im.w <= 0) { img_arena_back(mark); m->state = 3; return; }
+        u32 *q = malloc((unsigned long)im.w * im.h * 4); if (!q) { img_arena_back(mark); m->state = 3; return; }
+        for (long i = 0; i < (long)im.w * im.h; i++) q[i] = im.px[i];
+        img_arena_back(mark);
+        m->px = q; m->w = im.w; m->h = im.h; m->state = 2; img_bytes += (long)im.w * im.h * 4; relayout_pending = 1; return;
+    }
+    // imágenes enormes: se reducen al guardarlas (nadie las ve a más de 1600 px)
+    int tw = w, th = h;
+    if (tw > 1600) { th = (int)((long)th * 1600 / tw); tw = 1600; }
+    if (th > 2400) { tw = (int)((long)tw * 2400 / th); th = 2400; }
     if (tw < 1) tw = 1;
     if (th < 1) th = 1;
-    // fondo para las transparencias: oscuro, o claro si la imagen es oscura (logos negros)
-    u32 bg = W->page_bg;
-    int pb_light = ((bg >> 16 & 255) + (bg >> 8 & 255) + (bg & 255)) > 384;
-    if (im.alpha && !pb_light) {
-        long lum = 0, cnt = 0;
-        for (long i = 0; i < (long)im.w * im.h; i += 7) { u32 p = im.px[i]; if ((p >> 24) > 128) { lum += ((p >> 16 & 255) * 3 + (p >> 8 & 255) * 6 + (p & 255)) / 10; cnt++; } }
-        if (cnt && lum / cnt < 90) bg = 0xF2F2F3;
-    }
-    u32 *out = img_arena_alloc((u64)tw * th * 4);
-    if (!out) { img_arena_back(mark); m->state = 3; return; }
-    for (int y = 0; y < th; y++) {                       // reducir promediando (o ampliar copiando)
-        int sy0 = (int)((long)y * im.h / th), sy1 = (int)((long)(y + 1) * im.h / th); if (sy1 <= sy0) sy1 = sy0 + 1;
-        for (int x = 0; x < tw; x++) {
-            int sx0 = (int)((long)x * im.w / tw), sx1 = (int)((long)(x + 1) * im.w / tw); if (sx1 <= sx0) sx1 = sx0 + 1;
+    u32 *q = malloc((unsigned long)tw * th * 4);
+    if (!q) { bimg_free(px); m->state = 3; return; }
+    if (tw == w && th == h) for (long i = 0; i < (long)w * h; i++) q[i] = px[i];
+    else for (int y = 0; y < th; y++) { int sy = (int)((long)y * h / th); for (int x = 0; x < tw; x++) q[(long)y * tw + x] = px[(long)sy * w + (long)x * w / tw]; }
+    bimg_free(px);
+    m->px = q; m->w = tw; m->h = th; m->state = 2; img_bytes += (long)tw * th * 4;
+    relayout_pending = 1;
+}
+int web_img_slot(const char *url, int aw, int ah) { return img_slot(url, aw, ah); }
+int web_img_size(int id, int *w, int *h) { if (id < 0 || id >= nimgs || imgs[id].state != 2) return 0; *w = imgs[id].w; *h = imgs[id].h; return 1; }
+const u32 *web_img_scaled(int id, int w, int h) {         // píxeles al tamaño pedido (se guarda el último)
+    if (id < 0 || id >= nimgs || imgs[id].state != 2 || w <= 0 || h <= 0) return 0;
+    struct pimg *m = &imgs[id];
+    if (w == m->w && h == m->h) return m->px;
+    if (m->spx && m->sw == w && m->sh == h) return m->spx;
+    if ((long)w * h > 3000l * 3000) return 0;
+    if (m->spx) { free(m->spx); img_bytes -= (long)m->sw * m->sh * 4; }
+    u32 *o = malloc((unsigned long)w * h * 4); m->spx = o; m->sw = w; m->sh = h;
+    if (!o) return 0;
+    img_bytes += (long)w * h * 4;
+    for (int y = 0; y < h; y++) {
+        int sy0 = (int)((long)y * m->h / h), sy1 = (int)((long)(y + 1) * m->h / h); if (sy1 <= sy0) sy1 = sy0 + 1;
+        for (int x = 0; x < w; x++) {
+            int sx0 = (int)((long)x * m->w / w), sx1 = (int)((long)(x + 1) * m->w / w); if (sx1 <= sx0) sx1 = sx0 + 1;
+            if (sx1 - sx0 == 1 && sy1 - sy0 == 1) { o[(long)y * w + x] = m->px[(long)sy0 * m->w + sx0]; continue; }
             u32 a = 0, r = 0, g = 0, b = 0, n = 0;
-            int stepy = (sy1 - sy0) > 4 ? (sy1 - sy0) / 4 : 1, stepx = (sx1 - sx0) > 4 ? (sx1 - sx0) / 4 : 1;
-            for (int yy = sy0; yy < sy1; yy += stepy) for (int xx = sx0; xx < sx1; xx += stepx) {
-                u32 p = im.px[(long)yy * im.w + xx], al = p >> 24;
+            int sty = (sy1 - sy0) > 4 ? (sy1 - sy0) / 4 : 1, stx = (sx1 - sx0) > 4 ? (sx1 - sx0) / 4 : 1;
+            for (int yy = sy0; yy < sy1; yy += sty) for (int xx = sx0; xx < sx1; xx += stx) {
+                u32 p = m->px[(long)yy * m->w + xx], al = p >> 24;
                 a += al; r += (p >> 16 & 255) * al; g += (p >> 8 & 255) * al; b += (p & 255) * al; n++;
             }
-            u32 c;
-            if (!a) c = bg;
-            else { u32 al = a / n; r /= a; g /= a; b /= a; c = mix(bg, r << 16 | g << 8 | b, (int)al); }
-            out[(long)y * tw + x] = c;
+            o[(long)y * w + x] = a ? (a / n) << 24 | (r / a) << 16 | (g / a) << 8 | (b / a) : 0;
         }
     }
-    // mover los píxeles finales al principio y devolver la memoria temporal
-    u32 *dst = (u32 *)img_arena_at(mark);
-    for (long i = 0; i < (long)tw * th; i++) dst[i] = out[i];
-    img_arena_back(mark + (((u64)tw * th * 4 + 15) & ~15ull));      // conservar solo los píxeles finales
-    m->px = dst; m->w = tw; m->h = th; m->state = 2;
-    relayout_pending = 1;
+    return o;
 }
 static int imgs_poll(void) {
     int busy = 0;
-    for (int k = 0; k < 2; k++) {
+    for (int k = 0; k < NFZ; k++) {
         if (fz_sheet[k] >= 0) {                                    // hoja de estilos externa
             if (fetch_poll(&fz[k])) { busy = 1; continue; }
             struct sheet *sh = &sheets[fz_sheet[k]]; fz_sheet[k] = -1;
             sh->state = 3;
             if (fetch_ok(&fz[k]) && fz[k].blen > 0) {
                 sh->txt = img_arena_alloc((u64)fz[k].blen + 1);
-                if (sh->txt) { for (int i = 0; i < fz[k].blen; i++) sh->txt[i] = (char)fz[k].body[i]; sh->len = fz[k].blen; sh->state = 2; relayout_pending = 1; }
+                if (sh->txt) { for (int i = 0; i < fz[k].blen; i++) sh->txt[i] = (char)fz[k].body[i]; sh->len = fz[k].blen; sh->state = 2; relayout_pending = 1; restyle_pending = 1; }
             }
             fetch_reset(&fz[k]);
         }
@@ -1167,8 +1439,10 @@ static int imgs_poll(void) {
         }
     }
     u64 now = bega_time() / 1000000;
+    if (RM && rm_hold_poll(busy)) return 1;
     if (relayout_pending && W->raw_body && (now - last_relayout > 350 || !busy)) {    // recolocar con las imágenes nuevas
-        relayout_keep(W->raw_body, W->raw_bl); last_relayout = now; return 1;
+        if (RM) rm_relayout(restyle_pending ? 1 : 0); else relayout_keep(W->raw_body, W->raw_bl);
+        last_relayout = now; return 1;
     }
     if (0) {
         int sc = W->scroll, so = W->show_out, ss = W->show_sum; char t[120]; ustrcpy(t, W->title, 120);
@@ -1473,9 +1747,13 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     if (s->cy1 > vy0) {
         s_clip(s, ox0, vy0 > oy0 ? vy0 : oy0, ox1, oy1);
         int light = !W->home && ((W->page_bg >> 16 & 255) + (W->page_bg >> 8 & 255) + (W->page_bg & 255)) > 384;
-        fill(s, x, vy0, ww, hh - TOOL_H, W->home ? 0x1A1A1D : W->page_bg);
+        fill(s, x, vy0, ww, hh - TOOL_H, W->home ? 0x1A1A1D : (RM && rm_hold) ? 0xFFFFFF : W->page_bg);
         if (W->home) draw_home(s, x, y, ww, hh);
         else {
+            if (RM) {
+                if (rm_laid_w && ww != rm_laid_w && !rm_hold) { int sc = W->scroll; rm_render(0, 0, 1); W->scroll = sc; clamp_scroll(); }   // ventana con otro ancho
+                if (!rm_hold) rp_draw(s, x, vy0, W->scroll, hh - TOOL_H, W->hover, rm_focus, (bega_time() / 500000000) & 1 ? 1 : 1);
+            } else {
             int off = y - W->scroll;
             int top = s->cy0 - off, bot = s->cy1 - off;
             for (int i = first_visible(top - 1500); i < W->nit; i++) {
@@ -1505,7 +1783,8 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
                 else if (t->kind == IT_QUOTE) fill(s, ix, iy, 3, t->h, 0x4A4A52);
                 else if (t->kind == IT_IMG) {
                     struct pimg *m = t->off >= 0 && t->off < nimgs ? &imgs[t->off] : 0;
-                    if (m && m->state == 2 && m->px && m->w == t->w && m->h == t->h) { Surf src; s_init(&src, m->px, m->w, m->h, m->w); blit(s, ix, iy, &src, 0, 0, m->w, m->h); }
+                    const u32 *ip = m && m->state == 2 ? web_img_scaled(t->off, t->w, t->h) : 0;
+                    if (ip) { Surf src; s_init(&src, (u32 *)ip, t->w, t->h, t->w); blit(s, ix, iy, &src, 0, 0, t->w, t->h); }
                     else { rrect(s, ix, iy, t->w, t->h, 8, 0x26262A, 255); if (t->w > 40 && t->h > 30) rrect_line(s, ix + t->w / 2 - 10, iy + t->h / 2 - 8, 20, 16, 3, C_TXT3, 255); }
                     if (t->link >= 0 && t->link == W->hover) rrect_line(s, ix - 2, iy - 2, t->w + 4, t->h + 4, 6, LINKC, 255);
                 }
@@ -1516,6 +1795,7 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
                     else text(s, &F16, ix + 16, iy + 9, W->fph[0] ? W->fph : "Escribe y pulsa Intro", light ? 0x80868B : C_TXT3);
                     if (W->field_focus) fill(s, ix + 17 + text_w(&F16, W->field), iy + 10, 1, 17, ft);
                 }
+            }
             }
             if (W->page_h > hh) {
                 int vh = hh - TOOL_H, total = W->page_h - TOOL_H, th = vh * vh / total; if (th < 30) th = 30;
@@ -1658,6 +1938,16 @@ static void start_edit(void) { W->editing = 1; W->url[0] = 0; W->urllen = 0; W->
 
 void web_key(struct win *w, int cp, int code) {
     if (!W) return;
+    if (RM && rm_focus >= 0 && !W->editing) {
+        struct fval *f = fv_get(rm_focus, 1);
+        if (f) {
+            if (code == K_ENTER) { if (R.n[rm_focus].tag == T_TEXTAREA) utf8_put(f->v, &f->len, 250, '\n'); else rm_submit(rm_focus, -1); }
+            else if (code == K_ESC) rm_focus = -1;
+            else if (code == K_BACKSPACE) utf8_backspace(f->v, &f->len);
+            else if (cp >= 32) utf8_put(f->v, &f->len, 250, cp);
+            damage_win(w); return;
+        }
+    }
     if (W->editing || W->field_focus) {
         char *b = W->editing ? W->url : W->field; int *len = W->editing ? &W->urllen : &W->fieldlen;
         int max = W->editing ? 290 : 110;
@@ -1724,6 +2014,24 @@ void web_click(struct win *w, int x, int y) {
         if (i >= 0 && i < W->nout) { W->scroll = W->out[i].y - TOOL_H - 24; clamp_scroll(); }
         damage_win(w); return;
     }
+    if (RM) {
+        int node = -1; int l = rp_hit(x, y - TOOL_H, W->scroll, &node);
+        rm_focus = field_editable(node) ? node : -1;
+        if (node >= 0 && R.n[node].tag == T_INPUT && rh_attr(node, "type") && (rh_attr(node, "type")[0] == 's' || rh_attr(node, "type")[0] == 'i') && l < 0) rm_submit(node, node);
+        if (l >= 0) {
+            const char *href = W->hrefs + W->link_off[l];
+            if (pfx(href, "bega-click:")) { int id = 0; for (const char *q = href + 11; *q >= '0' && *q <= '9'; q++) id = id * 10 + *q - '0';
+                bjs_click(id); J.relayout = 1; J.last_layout = 0; damage_win(w); return; }
+            if (pfx(href, "bega-submit:")) { int nd = 0; for (const char *q = href + 12; *q >= '0' && *q <= '9'; q++) nd = nd * 10 + *q - '0'; rm_submit(nd, nd); damage_win(w); return; }
+            if (href[0] == '#') {                                  // ancla dentro de la página
+                int tgt = -1; for (int k = 0; k < R.nn && tgt < 0; k++) { const char *id = rh_attr(k, "id"); if (!id) id = R.n[k].tag == T_A ? rh_attr(k, "name") : 0; if (id && !ustrcmp_(id, href + 1)) tgt = k; }
+                float yy = 0; if (tgt >= 0) for (int p = tgt; p >= 0 && p != R.root; p = R.n[p].parent) yy += R.n[p].y;
+                W->scroll = (int)yy; clamp_scroll(); damage_win(w); return;
+            }
+            char abs[300]; resolve_href(href, abs); go(abs, 1);
+        }
+        damage_win(w); return;
+    }
     int i = hit_item(x, y);
     W->field_focus = i >= 0 && W->it[i].kind == IT_FIELD;
     if (i >= 0 && W->it[i].link >= 0) {
@@ -1741,6 +2049,7 @@ void web_hover(struct win *w, int x, int y) {
     if (!W) return;
     int l;
     if (W->home) l = y >= TOOL_H ? home_hit(x, y) : -1;
+    else if (RM) { int nd; l = y >= TOOL_H && !rm_hold ? rp_hit(x, y - TOOL_H, W->scroll, &nd) : -1; }
     else { int i = y >= TOOL_H ? hit_item(x, y) : -1; l = i >= 0 ? W->it[i].link : -1; }
     if (l != W->hover) {
         W->hover = l;
