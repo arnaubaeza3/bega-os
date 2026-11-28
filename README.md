@@ -420,6 +420,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Copias y rellenos de 64 bits**, 8 píxeles por vuelta, en lugar de píxel a píxel.
 - **Medidor en el Monitor:** fotogramas por segundo y el coste del fotograma más lento, separado en *dibujar* y *copiar a la pantalla*. El widget Sistema muestra los fps reales mientras algo se mueve.
 
+### Versión 0.19 — Imágenes en Bega Web ✅
+- **Decodificadores propios** (`user/ui/img.c`): **PNG** (todos los tipos de color, 1–16 bits, paleta y transparencia), **JPEG** *baseline* (Huffman, IDCT, YCbCr y submuestreo) y **GIF** (LZW, primer fotograma). Debajo, un descompresor **DEFLATE/zlib/gzip** escrito desde cero. Comprobados píxel a píxel contra una biblioteca de referencia.
+- **Descargas en segundo plano** (`user/ui/fetch.c`): dos a la vez, por HTTP o HTTPS, con redirecciones, trozos y gzip, sin bloquear la interfaz.
+- Las imágenes se reducen al ancho de la columna con un promediado suave, la página se recoloca a medida que llegan sin perder la posición, y las transparencias oscuras (logos negros) se ponen sobre fondo claro para que se vean. Se ignoran los píxeles espía (1×1). Aún no: WebP, SVG y JPEG progresivo.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
