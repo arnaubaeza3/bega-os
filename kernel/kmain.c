@@ -143,7 +143,7 @@ static u64 run_workers(u32 n) {
 
 // ================= Programas de usuario (etapa 6) =================
 #define USERBIN(n) extern const u8 user_##n##_start[], user_##n##_end[];
-USERBIN(hola) USERBIN(mudo) USERBIN(intruso) USERBIN(bench) USERBIN(fpu) USERBIN(privilegiado) USERBIN(eco) USERBIN(cliente)
+USERBIN(hola) USERBIN(mudo) USERBIN(intruso) USERBIN(bench) USERBIN(fpu) USERBIN(privilegiado) USERBIN(eco) USERBIN(cliente) USERBIN(teclas)
 #define ELF(n) user_##n##_start, (u64)(user_##n##_end - user_##n##_start)
 
 static void launch_programs(void) {
@@ -183,6 +183,13 @@ static void launch_programs(void) {
     task_sleep(3000);
     ok(""); kprintf("Traspasos directos de CPU en el IPC: %u\n", sched_total(3));
     kprintf("\n  Etapa 7 completada: canales, permisos que viajan en mensajes y memoria compartida.\n");
+    // ---- Etapa 8: teclado y ratón ----
+    { extern int virtio_input_count(void);
+      kprintf("\n[ -- ] Entrada (%u virtio): pulsa teclas o mueve el raton (programa 'teclas'):\n",
+              (u64)virtio_input_count()); }
+    struct handle give_teclas[] = { { input_connect(), R_READ }, { &console_object, R_WRITE } };
+    proc_spawn("teclas", ELF(teclas), give_teclas, 2, 0xF0ABFC);
+    obj_put(give_teclas[0].obj);
 
 }
 
@@ -250,6 +257,11 @@ __attribute__((no_stack_protector)) void kmain(void) {
     bool timer = arch_timer_init();
     if (!timer) kprintf("[ !! ] Sin controlador de interrupciones: un solo nucleo, cooperativo\n");
     if (timer) smp_init(mp_request.response);
+    input_init();                               // virtio-input (PCI) + tarea de entrada
+    arch_input_init();                          // PS/2 en x86
+    { extern int virtio_input_count(void);
+      ok(""); kprintf("Entrada: %u dispositivos virtio-input%s\n", (u64)virtio_input_count(),
+                      arch_name()[0] == 'x' ? " + PS/2" : ""); }
     ok(""); kprintf("%u nucleos en marcha, colas por nucleo + robo de trabajo, sin tick\n",
                     (u64)cpu_count);
     ok(""); kprintf("Protecciones: %s, canario de pila, pilas con guarda, heap verificado\n",

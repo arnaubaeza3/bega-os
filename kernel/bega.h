@@ -12,8 +12,10 @@ typedef uint8_t  u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 typedef uint64_t u64;
+typedef int32_t  i32;
+typedef int64_t  i64;
 
-#define BEGA_VERSION "0.7"
+#define BEGA_VERSION "0.8"
 #define BEGA_AUTHOR  "Arnau"
 
 #define MAX_CPUS     64
@@ -263,6 +265,30 @@ u64  sched_total(int what);           // 0 = cambios, 1 = IRQ reloj, 2 = robos
 // ================= Multinúcleo =================
 void smp_init(void *mp_response);
 void ap_main(struct cpu *c);          // primer C de cada núcleo secundario
+
+// ================= Entrada (teclado/ratón) =================
+// Formato estándar (el de Linux y virtio)
+struct input_event { u16 type, code; i32 value; };
+#define EV_SYN 0
+#define EV_KEY 1                      // value: 1 pulsar, 0 soltar, 2 repetir
+#define EV_REL 2                      // code 0 = x, 1 = y, 8 = rueda
+#define EV_ABS 3                      // code 0 = x, 1 = y (0..32767)
+#define BTN_LEFT   0x110
+#define BTN_RIGHT  0x111
+#define BTN_MIDDLE 0x112
+void input_init(void);
+void input_report(u16 type, u16 code, i32 value);
+struct object *input_connect(void);
+long channel_kernel_send(struct object *ep, const void *data, u32 len);
+void arch_input_init(void);           // PS/2 en x86, nada en ARM
+
+// ================= PCI y virtio =================
+void pci_init(void);
+u32  pci_read32(u32 bus, u32 dev, u32 fn, u32 off);
+void pci_write32(u32 bus, u32 dev, u32 fn, u32 off, u32 v);
+typedef void (*pci_found_fn)(u32 bus, u32 dev, u32 fn, u16 vendor, u16 device);
+void pci_foreach(pci_found_fn f);
+void virtio_input_init(void);
 
 // ================= ACPI =================
 void *acpi_find(const char sig[4]);

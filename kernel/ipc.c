@@ -287,3 +287,22 @@ long sys_vmo_map(struct proc *p, u64 h, u64 writable) {
     p->map_off += (v->npages + 1) * PAGE_SIZE;             // +1: hueco de guarda
     return (long)va;
 }
+
+// ---------------- Envío desde el propio kernel ----------------
+// Los drivers del kernel (teclado, ratón...) entregan sus datos por un
+// canal normal: el programa que los recibe no sabe ni le importa si al
+// otro lado hay un driver o otro programa.
+long channel_kernel_send(struct object *ep, const void *data, u32 len) {
+    if (!ep || ep->type != OBJ_CHANNEL || len > MSG_MAX) return E_BADHANDLE;
+    struct msg *m = kmalloc(sizeof *m);
+    if (!m) return E_QUOTA;
+    m->len = len; m->nh = 0; m->next = NULL;
+    memcpy(m->data, data, len);
+    struct task *w = NULL;
+    u64 f = arch_irq_save();
+    long err = deliver((struct endpoint *)ep, m, &w);
+    arch_irq_restore(f);
+    if (err) { kfree(m); return err; }
+    if (w) task_wake(w);
+    return 0;
+}
