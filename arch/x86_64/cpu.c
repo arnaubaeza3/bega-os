@@ -355,6 +355,10 @@ void arch_cpu_init(struct cpu *c) {
     idt_load();
     c->self = c;
     wrmsr(0xC0000101, (u64)c);                    // GS base -> struct cpu
+    // PAT: la entrada 1 pasa de "write-through" a "write-combining" (WC).
+    // La memoria de vídeo con WC agrupa las escrituras en ráfagas: pintar
+    // la pantalla es muchas veces más rápido que sin caché.
+    wrmsr(0x277, (rdmsr(0x277) & ~0xFF00ull) | (0x01ull << 8));
     security_enable();
     arch_init_syscalls();
     if (c->id != 0) smp_active = true;
@@ -422,3 +426,65 @@ u64 arch_stack_init(u64 top, void (*entry)(void)) {
 }
 
 void arch_halt(void) { for (;;) __asm__ volatile("cli; hlt"); }
+
+// ================= Apagar / reiniciar =================
+// Reiniciar: el registro de reset del chipset (0xCF9) y, si no, el viejo
+// truco del controlador de teclado. Apagar: ACPI. El valor "SLP_TYP" para
+// apagar (estado S5) está dentro de la tabla DSDT, escrita en AML (un
+// bytecode). En vez de un intérprete de AML entero, buscamos el paquete
+// "_S5_" y leemos sus dos primeros números: el truco clásico de OSDev.
+static inline void outw(u16 port, u16 v) { __asm__ volatile("outw %0, %1" :: "a"(v), "Nd"(port)); }
+static inline u16 inw(u16 port) { u16 v; __asm__ volatile("inw %1, %0" : "=a"(v) : "Nd"(port)); return v; }
+
+void arch_power(bool reboot) {
+    arch_irq_save();
+    if (reboot) {
+        outb(0xCF9, 0x02); io_wait(); outb(0xCF9, 0x06);
+        for (int i = 0; i < 100000 && (inb(0x64) & 2); i++) { }
+        outb(0x64, 0xFE);
+        arch_halt();
+    }
+    u8 *fadt = acpi_find("FACP");
+    if (!fadt) arch_halt();
+    u32 pm1a = *(u32 *)(fadt + 64), pm1b = *(u32 *)(fadt + 68);
+    u32 smi_cmd = *(u32 *)(fadt + 48); u8 acpi_enable = fadt[52];
+    u64 dsdt_pa = *(u32 *)(fadt + 40);
+    if (*(u32 *)(fadt + 4) >= 148 && *(u64 *)(fadt + 140)) dsdt_pa = *(u64 *)(fadt + 140);
+    u8 *dsdt = acpi_map_table(dsdt_pa);
+    u32 len = *(u32 *)(dsdt + 4);
+    u16 typa = 0, typb = 0;
+    for (u32 i = 36; i + 8 < len; i++) {
+        if (memcmp(dsdt + i, "_S5_", 4) || dsdt[i + 4] != 0x12) continue;
+        u8 *q = dsdt + i + 5;
+        q += ((*q & 0xC0) >> 6) + 2;               // saltar longitud y nº de elementos
+        if (*q == 0x0A) q++;
+        typa = (u16)(*q++ << 10);
+        if (*q == 0x0A) q++;
+        typb = (u16)(*q << 10);
+        break;
+    }
+    if (smi_cmd && acpi_enable && !(inw(pm1a) & 1)) {        // ACPI aún no activo
+        outb((u16)smi_cmd, acpi_enable);
+        for (int i = 0; i < 1000000 && !(inw(pm1a) & 1); i++) { }
+    }
+    outw((u16)pm1a, typa | (1 << 13));
+    if (pm1b) outw((u16)pm1b, typb | (1 << 13));
+    arch_halt();
+}
+
+// Reloj de tiempo real (CMOS) del PC: fecha y hora al arrancar
+static u8 cmos(u8 r) { outb(0x70, r); return inb(0x71); }
+u64 arch_rtc_epoch(void) {
+    while (cmos(0x0A) & 0x80) { }                  // esperar a que no se esté actualizando
+    u8 s = cmos(0), mi = cmos(2), h = cmos(4), d = cmos(7), mo = cmos(8), y = cmos(9), b = cmos(0x0B);
+    if (!(b & 4)) {                                // BCD -> binario
+        s = (s & 15) + (s >> 4) * 10; mi = (mi & 15) + (mi >> 4) * 10;
+        h = ((h & 15) + ((h & 0x70) >> 4) * 10) | (h & 0x80);
+        d = (d & 15) + (d >> 4) * 10; mo = (mo & 15) + (mo >> 4) * 10; y = (y & 15) + (y >> 4) * 10;
+    }
+    if (!(b & 2) && (h & 0x80)) h = ((h & 0x7F) + 12) % 24;
+    u64 Y = 2000 + y, M = mo, D = d;
+    if (M <= 2) { Y--; M += 12; }                   // días desde 1970 (algoritmo civil)
+    u64 days = 365 * Y + Y / 4 - Y / 100 + Y / 400 + (153 * (M - 3) + 2) / 5 + D - 719469;
+    return days * 86400 + h * 3600 + mi * 60 + s;
+}

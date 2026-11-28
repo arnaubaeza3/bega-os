@@ -4,6 +4,7 @@
 #define P    (1ull << 0)    // presente
 #define RW   (1ull << 1)    // escritura permitida
 #define US   (1ull << 2)    // accesible desde modo usuario
+#define PWT  (1ull << 3)    // con nuestra tabla PAT: índice 1 = write-combining
 #define PCD  (1ull << 4)    // sin caché (MMIO)
 #define PS   (1ull << 7)    // página grande
 #define G    (1ull << 8)    // GLOBAL: sobrevive a los cambios de proceso en el TLB
@@ -40,6 +41,7 @@ u64 arch_pte_leaf(u64 pa, u32 f) {
     else e |= G;                    // páginas del kernel: globales
     if (f & VMM_WRITE)  e |= RW;
     if (f & VMM_DEVICE) e |= PCD;
+    if (f & VMM_WC)     e |= PWT;
     if (f & VMM_SHARED) e |= SW_SHARED;
     if (!(f & VMM_EXEC) && nx_ok) e |= NX;   // W^X
     return e;
