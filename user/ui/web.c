@@ -21,6 +21,8 @@
 #include "img.h"
 #include "fetch.h"
 #include "css.h"
+static void urlenc(char *dst, int max, const char *src);
+static void set_cookie(const char *v);
 static void resolve_href(const char *href, char *out);
 
 #define H_NET H_NET_
@@ -57,7 +59,9 @@ static struct web {
     int lstate, sock, redirects, https; u64 t0;
     char host[80]; int port; char path[400];
     char *raw; int rawlen;
-    struct tls *tls; char req[800]; int reqlen;
+    struct tls *tls; char req[3072]; int reqlen;
+    char post[1024]; int postlen;                 // cuerpo de un formulario POST pendiente
+    char hidden[700]; int form_post;              // campos ocultos del formulario y si va por POST
     int secure_page;                              // la página mostrada llegó cifrada
     char *pool; int poollen;
     struct item *it; int nit;
@@ -463,8 +467,22 @@ static void scan_form(const char *h, int n) {
     for (int i = 0; i + 5 < n; i++) {
         if (h[i] == '<' && ieq(h + i + 1, "form", 4)) {
             int j = i; while (j < n && h[j] != '>') j++;
-            char act[300]; attr(h + i + 1, j - i - 1, "action", act, sizeof act);
+            char act[300], meth[12]; attr(h + i + 1, j - i - 1, "action", act, sizeof act);
             ustrcpy(W->form_action, act[0] ? act : "?", 300);
+            W->form_post = attr(h + i + 1, j - i - 1, "method", meth, 12) && (meth[0] == 'p' || meth[0] == 'P');
+            W->hidden[0] = 0;                                         // campos ocultos de ese formulario
+            int e = j; while (e + 6 < n && !(h[e] == '<' && h[e + 1] == '/' && ieq(h + e + 2, "form", 4))) e++;
+            for (int k = j; k < e; k++) if (h[k] == '<' && ieq(h + k + 1, "input", 5)) {
+                int z = k; while (z < e && h[z] != '>') z++;
+                char ty[16], nm[48], val[160];
+                if (attr(h + k + 1, z - k - 1, "type", ty, 16) && ieq(ty, "hidden", 6) && attr(h + k + 1, z - k - 1, "name", nm, 48)) {
+                    attr(h + k + 1, z - k - 1, "value", val, 160);
+                    if (ustrlen(W->hidden) + ustrlen(nm) + ustrlen(val) * 3 + 4 < 690) {
+                        if (W->hidden[0]) ustrcat(W->hidden, "&", 700);
+                        ustrcat(W->hidden, nm, 700); ustrcat(W->hidden, "=", 700); urlenc(W->hidden, 700, val);
+                    }
+                }
+            }
             return;
         }
     }
@@ -701,7 +719,7 @@ static void go(const char *u0, int push) {
     char u[300]; ustrcpy(u, u0, 300);
     int n = ustrlen(u); while (n && is_sp(u[n - 1])) u[--n] = 0;
     const char *p = u; while (is_sp(*p)) p++;
-    W->editing = 0; W->notice[0] = 0;
+    W->editing = 0; W->notice[0] = 0; W->postlen = 0;
     if (!*p || pfx(p, "bega:")) {
         stop_load(); reset_page(); W->home = 1; W->secure_page = 0; W->can_read = 0;
         ustrcpy(W->url, "bega:inicio", 300); W->urllen = ustrlen(W->url); W->host[0] = 0;
@@ -768,10 +786,12 @@ static void finish(void) {
     char *r = W->raw; int n = W->rawlen, he = header_end();
     if (he < 0 || !pfx(r, "HTTP/")) { show_error("Respuesta no válida", "El servidor no ha respondido con HTTP.", 0, 0); set_status("Error"); return; }
     int code = 0; { int i = 5; while (i < he && r[i] != ' ') i++; while (i < he && r[i] == ' ') i++; while (i < he && r[i] >= '0' && r[i] <= '9') code = code * 10 + r[i++] - '0'; }
-    int chunked = 0, plain = 0, html = 1; char loc[300]; loc[0] = 0; char ctype[60]; ctype[0] = 0;
+    int chunked = 0, plain = 0, html = 1, gz = 0; char loc[300]; loc[0] = 0; char ctype[60]; ctype[0] = 0;
     for (int i = 0; i < he; i++) {
         if (r[i] != '\n') continue;
         const char *l = r + i + 1; int ll = 0; while (l + ll < r + he && l[ll] != '\r') ll++;
+        if (ll > 11 && ieq(l, "set-cookie:", 11)) { char cv[400]; int k = 11, m = 0; while (k < ll && l[k] == ' ') k++; while (k < ll && m < 399) cv[m++] = l[k++]; cv[m] = 0; set_cookie(cv); }
+        if (ll > 17 && ieq(l, "content-encoding:", 17)) { int k = 17; while (k < ll && l[k] == ' ') k++; if (ieq(l + k, "gzip", 4)) gz = 1; }
         if (ll > 9 && ieq(l, "location:", 9)) { int k = 9; while (k < ll && l[k] == ' ') k++; int m = 0; while (k < ll && m < 298) loc[m++] = l[k++]; loc[m] = 0; }
         if (ll > 18 && ieq(l, "transfer-encoding:", 18)) for (int k = 18; k + 7 <= ll; k++) if (ieq(l + k, "chunked", 7)) chunked = 1;
         if (ll > 13 && ieq(l, "content-type:", 13)) {
@@ -784,6 +804,7 @@ static void finish(void) {
         if (++W->redirects > 8) { show_error("Demasiadas redirecciones", "La web redirige en bucle.", 0, 0); set_status("Error"); return; }
         char abs[300]; resolve_href(loc, abs);
         int rd = W->redirects; char nt[160]; ustrcpy(nt, W->notice, 160);
+        W->postlen = 0; W->post[0] = 0;                        // tras un POST, la redirección es un GET
         parse_url(abs); current_url(W->url); W->urllen = ustrlen(W->url);
         if (W->nhist) ustrcpy(W->hist[W->nhist - 1], W->url, 300);
         start_load(); W->redirects = rd; ustrcpy(W->notice, nt, 160);
@@ -804,6 +825,13 @@ static void finish(void) {
         }
         bl = o;
     }
+    if (gz) {                                               // página comprimida: descomprimir en la zona de memoria de la página
+        u8 *dst = img_arena_alloc((u64)8 << 20);
+        int m = dst ? inflate_gzip((u8 *)body, bl, dst, (8 << 20) - 1) : -1;
+        if (m < 0) { show_error("Página comprimida dañada", "No se pudo descomprimir la respuesta (gzip).", 0, 0); set_status("Error"); return; }
+        dst[m] = 0; body = (char *)dst; bl = m;
+    }
+    W->postlen = 0;
     W->secure_page = W->https;
     if (!html && !plain && ctype[0]) {
         char msg[200] = "Bega Web todavía no muestra este tipo de contenido: "; ustrcat(msg, ctype, 200); ustrcat(msg, ".", 200);
@@ -832,11 +860,42 @@ static int flush_out(void) {                         // enviar lo que TLS tenga 
     }
     return 0;
 }
+// ---- Cookies: lo que la web pide recordar, por dominio (solo mientras Bega esté encendido) ----
+#define NCK 64
+static struct ck { char dom[64], name[48], val[240]; } jar[NCK]; static int njar;
+static int dom_match(const char *host, const char *dom) {
+    int hl = ustrlen(host), dl = ustrlen(dom);
+    if (dl > hl) return 0;
+    if (!ustrcmp_(host + hl - dl, dom)) return dl == hl || host[hl - dl - 1] == '.';
+    return 0;
+}
+static void set_cookie(const char *v) {                 // "nombre=valor; Domain=.x.com; Path=/; ..."
+    char name[48], val[240], dom[64]; int i = 0, k = 0;
+    while (v[i] && v[i] != '=' && v[i] != ';' && k < 47) name[k++] = v[i++]; name[k] = 0;
+    if (v[i] != '=' || !k) return;
+    i++; k = 0; while (v[i] && v[i] != ';' && k < 239) val[k++] = v[i++]; val[k] = 0;
+    ustrcpy(dom, W->host, 64);
+    for (; v[i]; i++) if (v[i] == ';') { int j = i + 1; while (v[j] == ' ') j++; if (ieq(v + j, "domain=", 7)) { j += 7; if (v[j] == '.') j++; int m = 0; while (v[j] && v[j] != ';' && m < 63) dom[m++] = (char)lower(v[j++]); dom[m] = 0; } }
+    if (!dom_match(W->host, dom)) return;                // una web no puede poner cookies a otra
+    int slot = -1;
+    for (int c = 0; c < njar; c++) if (!ustrcmp_(jar[c].dom, dom) && !ustrcmp_(jar[c].name, name)) slot = c;
+    if (slot < 0) { if (njar < NCK) slot = njar++; else slot = 0; }
+    ustrcpy(jar[slot].dom, dom, 64); ustrcpy(jar[slot].name, name, 48); ustrcpy(jar[slot].val, val, 240);
+}
 static void build_req(void) {
-    char *q = W->req;
-    ustrcpy(q, "GET ", 800); ustrcat(q, W->path, 800); ustrcat(q, " HTTP/1.1\r\nHost: ", 800); ustrcat(q, W->host, 800);
-    ustrcat(q, "\r\nUser-Agent: Mozilla/5.0 (Bega OS) BegaWeb/0.17\r\nAccept: text/html,text/plain;q=0.9,*/*;q=0.5\r\n"
-               "Accept-Language: es-ES,es;q=0.9,en;q=0.7\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n", 800);
+    char *q = W->req; int M = sizeof W->req;
+    ustrcpy(q, W->postlen ? "POST " : "GET ", M); ustrcat(q, W->path, M); ustrcat(q, " HTTP/1.1\r\nHost: ", M); ustrcat(q, W->host, M);
+    ustrcat(q, "\r\nUser-Agent: Mozilla/5.0 (Bega OS) BegaWeb/0.21\r\nAccept: text/html,text/plain;q=0.9,*/*;q=0.5\r\n"
+               "Accept-Language: es-ES,es;q=0.9,en;q=0.7\r\nAccept-Encoding: gzip\r\nConnection: close\r\n", M);
+    int first = 1;
+    for (int c = 0; c < njar; c++) if (dom_match(W->host, jar[c].dom) && ustrlen(q) + ustrlen(jar[c].val) + 80 < M) {
+        ustrcat(q, first ? "Cookie: " : "; ", M); ustrcat(q, jar[c].name, M); ustrcat(q, "=", M); ustrcat(q, jar[c].val, M); first = 0;
+    }
+    if (!first) ustrcat(q, "\r\n", M);
+    if (W->postlen) {
+        char n[12]; ustrcat(q, "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: ", M); ustrcat(q, itoa_u(n, (u64)W->postlen), M);
+        ustrcat(q, "\r\n\r\n", M); ustrcat(q, W->post, M);
+    } else ustrcat(q, "\r\n", M);
     W->reqlen = ustrlen(q);
 }
 static int fail_load(const char *title, const char *msg) { stop_load(); show_error(title, msg, 0, 0); set_status("Error"); wdamage(); return 0; }
@@ -1252,9 +1311,13 @@ void web_scroll(struct win *w, int d) {
 static void submit_field(void) {
     char act[300]; resolve_href(W->form_action[0] && W->form_action[0] != '?' ? W->form_action : W->path, act);
     for (int i = 0; act[i]; i++) if (act[i] == '?') { act[i] = 0; break; }
-    ustrcat(act, "?", 300); ustrcat(act, W->form_name, 300); ustrcat(act, "=", 300);
-    urlenc(act, 300, W->field);
-    go(act, 1);
+    char data[1024]; data[0] = 0;
+    if (W->hidden[0]) { ustrcpy(data, W->hidden, 1024); ustrcat(data, "&", 1024); }
+    ustrcat(data, W->form_name, 1024); ustrcat(data, "=", 1024); urlenc(data, 1024, W->field);
+    if (W->form_post) {                                     // POST: los datos van en el cuerpo
+        go(act, 1);
+        ustrcpy(W->post, data, 1024); W->postlen = ustrlen(W->post);
+    } else { ustrcat(act, "?", 300); ustrcat(act, data, 300); go(act, 1); }
 }
 static void start_edit(void) { W->editing = 1; W->url[0] = 0; W->urllen = 0; W->field_focus = 0; }
 

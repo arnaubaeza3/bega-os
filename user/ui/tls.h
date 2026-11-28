@@ -15,7 +15,7 @@
 
 struct sha { u32 h[8]; u8 buf[64]; int n; u64 len; };
 struct tls {
-    int state, closed, cert_seen;
+    int state, closed, cert_seen, suite;
     char err[96];
     u8 priv[32], pub[32];
     struct sha tr;                                // huella de todo el saludo
@@ -36,5 +36,6 @@ void x25519(u8 q[32], const u8 n[32], const u8 p[32]);
 void sha_init(struct sha *s);
 void sha_add(struct sha *s, const void *d, int n);
 void sha_done(const struct sha *s, u8 out[32]);
+void gcm_seal(const u8 key[16], const u8 iv[12], const u8 *aad, int al, u8 *d, int n, u8 tag[16]);
 void aead_seal(const u8 key[32], const u8 nonce[12], const u8 *aad, int al, u8 *d, int n, u8 tag[16]);
 #endif

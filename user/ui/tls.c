@@ -261,6 +261,86 @@ static int aead_open(const u8 key[32], const u8 nonce[12], const u8 *aad, int al
     return 0;
 }
 
+// ===================== AES-128-GCM =====================
+// El otro cifrado de TLS 1.3 que admiten casi todos los servidores. AES con
+// tablas (cliente: no guarda secretos de larga duración) y GHASH bit a bit.
+static const u8 SB[256] = {
+0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
+0xb7,0xfd,0x93,0x26,0x36,0x3f,0xf7,0xcc,0x34,0xa5,0xe5,0xf1,0x71,0xd8,0x31,0x15,0x04,0xc7,0x23,0xc3,0x18,0x96,0x05,0x9a,0x07,0x12,0x80,0xe2,0xeb,0x27,0xb2,0x75,
+0x09,0x83,0x2c,0x1a,0x1b,0x6e,0x5a,0xa0,0x52,0x3b,0xd6,0xb3,0x29,0xe3,0x2f,0x84,0x53,0xd1,0x00,0xed,0x20,0xfc,0xb1,0x5b,0x6a,0xcb,0xbe,0x39,0x4a,0x4c,0x58,0xcf,
+0xd0,0xef,0xaa,0xfb,0x43,0x4d,0x33,0x85,0x45,0xf9,0x02,0x7f,0x50,0x3c,0x9f,0xa8,0x51,0xa3,0x40,0x8f,0x92,0x9d,0x38,0xf5,0xbc,0xb6,0xda,0x21,0x10,0xff,0xf3,0xd2,
+0xcd,0x0c,0x13,0xec,0x5f,0x97,0x44,0x17,0xc4,0xa7,0x7e,0x3d,0x64,0x5d,0x19,0x73,0x60,0x81,0x4f,0xdc,0x22,0x2a,0x90,0x88,0x46,0xee,0xb8,0x14,0xde,0x5e,0x0b,0xdb,
+0xe0,0x32,0x3a,0x0a,0x49,0x06,0x24,0x5c,0xc2,0xd3,0xac,0x62,0x91,0x95,0xe4,0x79,0xe7,0xc8,0x37,0x6d,0x8d,0xd5,0x4e,0xa9,0x6c,0x56,0xf4,0xea,0x65,0x7a,0xae,0x08,
+0xba,0x78,0x25,0x2e,0x1c,0xa6,0xb4,0xc6,0xe8,0xdd,0x74,0x1f,0x4b,0xbd,0x8b,0x8a,0x70,0x3e,0xb5,0x66,0x48,0x03,0xf6,0x0e,0x61,0x35,0x57,0xb9,0x86,0xc1,0x1d,0x9e,
+0xe1,0xf8,0x98,0x11,0x69,0xd9,0x8e,0x94,0x9b,0x1e,0x87,0xe9,0xce,0x55,0x28,0xdf,0x8c,0xa1,0x89,0x0d,0xbf,0xe6,0x42,0x68,0x41,0x99,0x2d,0x0f,0xb0,0x54,0xbb,0x16 };
+static u8 xt(u8 x) { return (u8)(x << 1 ^ (x & 0x80 ? 0x1b : 0)); }
+static void aes_expand(const u8 key[16], u8 rk[176]) {
+    tcpy(rk, key, 16); u8 rc = 1;
+    for (int i = 16; i < 176; i += 4) {
+        u8 t[4]; tcpy(t, rk + i - 4, 4);
+        if (i % 16 == 0) { u8 a = t[0]; t[0] = SB[t[1]] ^ rc; t[1] = SB[t[2]]; t[2] = SB[t[3]]; t[3] = SB[a]; rc = xt(rc); }
+        for (int k = 0; k < 4; k++) rk[i + k] = rk[i - 16 + k] ^ t[k];
+    }
+}
+static void aes_enc(const u8 rk[176], const u8 in[16], u8 out[16]) {
+    u8 s[16]; for (int i = 0; i < 16; i++) s[i] = in[i] ^ rk[i];
+    for (int r = 1; r <= 10; r++) {
+        u8 t[16];
+        for (int i = 0; i < 16; i++) t[i] = SB[s[(i + 4 * (i % 4)) % 16]];     // SubBytes + ShiftRows
+        if (r < 10) for (int c = 0; c < 4; c++) {
+            u8 *q = t + 4 * c, a0 = q[0], a1 = q[1], a2 = q[2], a3 = q[3], x = a0 ^ a1 ^ a2 ^ a3;
+            q[0] ^= x ^ xt(a0 ^ a1); q[1] ^= x ^ xt(a1 ^ a2); q[2] ^= x ^ xt(a2 ^ a3); q[3] ^= x ^ xt(a3 ^ a0);
+        }
+        for (int i = 0; i < 16; i++) s[i] = t[i] ^ rk[16 * r + i];
+    }
+    tcpy(out, s, 16);
+}
+static u64 be64(const u8 *p) { u64 v = 0; for (int i = 0; i < 8; i++) v = v << 8 | p[i]; return v; }
+static void gmul(u64 *xh, u64 *xl, u64 hh, u64 hl) {          // X = X·H en GF(2^128)
+    u64 zh = 0, zl = 0, vh = hh, vl = hl, a = *xh, b = *xl;
+    for (int i = 0; i < 128; i++) {
+        u64 bit = i < 64 ? (a >> (63 - i)) & 1 : (b >> (127 - i)) & 1;
+        if (bit) { zh ^= vh; zl ^= vl; }
+        u64 lsb = vl & 1; vl = vl >> 1 | vh << 63; vh >>= 1;
+        if (lsb) vh ^= 0xE100000000000000ull;
+    }
+    *xh = zh; *xl = zl;
+}
+static void ghash_blocks(u64 *xh, u64 *xl, u64 hh, u64 hl, const u8 *d, int n) {
+    for (int o = 0; o < n; o += 16) {
+        u8 b[16]; int k = n - o < 16 ? n - o : 16; tcpy(b, d + o, k); tset(b + k, 0, 16 - k);
+        *xh ^= be64(b); *xl ^= be64(b + 8); gmul(xh, xl, hh, hl);
+    }
+}
+static void gcm_ctr(const u8 rk[176], const u8 iv[12], u32 ctr, u8 *d, int n) {
+    u8 cb[16], ks[16]; tcpy(cb, iv, 12);
+    for (int o = 0; o < n; o += 16, ctr++) {
+        cb[12] = (u8)(ctr >> 24); cb[13] = (u8)(ctr >> 16); cb[14] = (u8)(ctr >> 8); cb[15] = (u8)ctr;
+        aes_enc(rk, cb, ks);
+        int k = n - o < 16 ? n - o : 16; for (int i = 0; i < k; i++) d[o + i] ^= ks[i];
+    }
+}
+static void gcm_tag(const u8 rk[176], const u8 iv[12], const u8 *aad, int al, const u8 *ct, int cl, u8 tag[16]) {
+    u8 z[16], h[16]; tset(z, 0, 16); aes_enc(rk, z, h);
+    u64 hh = be64(h), hl = be64(h + 8), xh = 0, xl = 0;
+    ghash_blocks(&xh, &xl, hh, hl, aad, al);
+    ghash_blocks(&xh, &xl, hh, hl, ct, cl);
+    xh ^= (u64)al * 8; xl ^= (u64)cl * 8; gmul(&xh, &xl, hh, hl);
+    u8 j0[16], e[16]; tcpy(j0, iv, 12); j0[12] = j0[13] = j0[14] = 0; j0[15] = 1; aes_enc(rk, j0, e);
+    for (int i = 0; i < 8; i++) { tag[i] = (u8)(xh >> (56 - 8 * i)) ^ e[i]; tag[8 + i] = (u8)(xl >> (56 - 8 * i)) ^ e[8 + i]; }
+}
+void gcm_seal(const u8 key[16], const u8 iv[12], const u8 *aad, int al, u8 *d, int n, u8 tag[16]) {
+    u8 rk[176]; aes_expand(key, rk);
+    gcm_ctr(rk, iv, 2, d, n); gcm_tag(rk, iv, aad, al, d, n, tag);
+}
+static int gcm_open(const u8 key[16], const u8 iv[12], const u8 *aad, int al, u8 *d, int n, const u8 tag[16]) {
+    u8 rk[176], t[16]; aes_expand(key, rk);
+    gcm_tag(rk, iv, aad, al, d, n, t);
+    u8 diff = 0; for (int i = 0; i < 16; i++) diff |= t[i] ^ tag[i];
+    if (diff) return -1;
+    gcm_ctr(rk, iv, 2, d, n); return 0;
+}
+
 // ===================== TLS 1.3 =====================
 enum { TS_HELLO, TS_HANDSHAKE, TS_APP, TS_ERR = -1 };
 
@@ -268,8 +348,9 @@ static void fail(struct tls *t, const char *m) {
     if (t->state != TS_ERR) { int i = 0; for (; m[i] && i < 95; i++) t->err[i] = m[i]; t->err[i] = 0; }
     t->state = TS_ERR;
 }
+static int keylen = 32;                                       // 32 ChaCha20, 16 AES-128
 static void keys(const u8 secret[32], u8 key[32], u8 iv[12]) {
-    hkdf_label(secret, "key", 0, 0, key, 32);
+    hkdf_label(secret, "key", 0, 0, key, keylen);
     hkdf_label(secret, "iv", 0, 0, iv, 12);
 }
 static void out_raw(struct tls *t, const u8 *p, int n) {
@@ -287,7 +368,8 @@ static void send_rec(struct tls *t, int type, const u8 *d, int n) {
         tcpy(p, hdr, 5); tcpy(p + 5, d, k); p[5 + k] = (u8)type;
         u8 nonce[12]; tcpy(nonce, t->wiv, 12);
         for (int i = 0; i < 8; i++) nonce[4 + i] ^= (u8)(t->wseq >> (56 - 8 * i));
-        aead_seal(t->wkey, nonce, hdr, 5, p + 5, k + 1, p + 5 + k + 1);
+        if (t->suite == 0x1301) gcm_seal(t->wkey, nonce, hdr, 5, p + 5, k + 1, p + 5 + k + 1);
+        else aead_seal(t->wkey, nonce, hdr, 5, p + 5, k + 1, p + 5 + k + 1);
         t->wseq++; t->outlen += 5 + cl;
         d += k; n -= k;
         if (n == 0) break;
@@ -295,7 +377,7 @@ static void send_rec(struct tls *t, int type, const u8 *d, int n) {
 }
 
 void tls_start(struct tls *t, const char *host, const u8 rnd[64]) {
-    t->state = TS_HELLO; t->outlen = t->inlen = t->hslen = t->applen = 0; t->closed = 0; t->err[0] = 0;
+    t->suite = 0; t->state = TS_HELLO; t->outlen = t->inlen = t->hslen = t->applen = 0; t->closed = 0; t->err[0] = 0;
     t->rseq = t->wseq = 0;
     tcpy(t->priv, rnd, 32);
     static const u8 base[32] = { 9 };
@@ -306,7 +388,7 @@ void tls_start(struct tls *t, const char *host, const u8 rnd[64]) {
     m[n++] = 3; m[n++] = 3;
     tcpy(m + n, rnd + 32, 32); n += 32;                   // aleatorio
     m[n++] = 32; tcpy(m + n, rnd, 32); for (int i = 0; i < 32; i++) m[n + i] ^= 0x5A; n += 32;   // id de sesión (compatibilidad)
-    m[n++] = 0; m[n++] = 2; m[n++] = 0x13; m[n++] = 0x03;  // TLS_CHACHA20_POLY1305_SHA256
+    m[n++] = 0; m[n++] = 4; m[n++] = 0x13; m[n++] = 0x03; m[n++] = 0x13; m[n++] = 0x01;  // ChaCha20-Poly1305 y AES-128-GCM
     m[n++] = 1; m[n++] = 0;                               // sin compresión
     int el = n; n += 2;
     // server_name
@@ -347,7 +429,8 @@ static void handshake_msg(struct tls *t, const u8 *m, int n) {
         if (same) { fail(t, "el servidor pide otro tipo de clave"); return; }
         p += 34; p += 1 + p[0];
         if (e - p < 5) { fail(t, "ServerHello corto"); return; }
-        if (p[0] != 0x13 || p[1] != 0x03) { fail(t, "el servidor no admite ChaCha20"); return; }
+        if (p[0] != 0x13 || (p[1] != 0x03 && p[1] != 0x01)) { fail(t, "el servidor no admite nuestros cifrados"); return; }
+        t->suite = 0x1300 | p[1]; keylen = t->suite == 0x1301 ? 16 : 32;
         p += 3;
         int el = p[0] << 8 | p[1]; p += 2;
         if (p + el > e) { fail(t, "extensiones rotas"); return; }
@@ -400,6 +483,7 @@ static void handshake_msg(struct tls *t, const u8 *m, int n) {
         hkdf_label(t->chs, "finished", 0, 0, fk, 32);
         hmac(fk, 32, h, 32, cf + 4);
         send_rec(t, 22, cf, 36);
+        keylen = t->suite == 0x1301 ? 16 : 32;
         keys(sap, t->rkey, t->riv); keys(cap, t->wkey, t->wiv);
         t->rseq = t->wseq = 0;
         t->state = TS_APP;
@@ -435,7 +519,7 @@ static void record(struct tls *t, int type, u8 *body, int n, const u8 hdr[5]) {
     if (n < 17) { fail(t, "registro corto"); return; }
     u8 nonce[12]; tcpy(nonce, t->riv, 12);
     for (int i = 0; i < 8; i++) nonce[4 + i] ^= (u8)(t->rseq >> (56 - 8 * i));
-    if (aead_open(t->rkey, nonce, hdr, 5, body, n - 16, body + n - 16)) { fail(t, "datos alterados (sello no válido)"); return; }
+    if (t->suite == 0x1301 ? gcm_open(t->rkey, nonce, hdr, 5, body, n - 16, body + n - 16) : aead_open(t->rkey, nonce, hdr, 5, body, n - 16, body + n - 16)) { fail(t, "datos alterados (sello no válido)"); return; }
     t->rseq++;
     int l = n - 16;
     while (l > 0 && body[l - 1] == 0) l--;                    // quitar relleno
