@@ -15,7 +15,7 @@ typedef uint64_t u64;
 typedef int32_t  i32;
 typedef int64_t  i64;
 
-#define BEGA_VERSION "0.26"
+#define BEGA_VERSION "0.27"
 #define BEGA_AUTHOR  "Arnau"
 
 #define MAX_CPUS     64
@@ -187,7 +187,7 @@ void  kfree(void *p);
 #define USER_TOP     0x0000800000000000ull   // fin de la mitad baja
 #define MAX_HANDLES  16
 enum obj_type { OBJ_CONSOLE = 1, OBJ_MEMORY = 2, OBJ_CHANNEL = 3, OBJ_VMO = 4,
-                OBJ_SYSINFO = 5, OBJ_POWER = 6, OBJ_NET = 7 };
+                OBJ_SYSINFO = 5, OBJ_POWER = 6, OBJ_NET = 7, OBJ_DISK = 8 };
 #define R_READ  (1u << 0)
 #define R_WRITE (1u << 1)
 #define R_DUP   (1u << 2)             // puede crear copias (con menos permisos)
@@ -220,7 +220,7 @@ enum {
     SYS_EXIT = 0, SYS_WRITE, SYS_SLEEP, SYS_YIELD, SYS_TIME,
     SYS_MEM_ALLOC, SYS_HANDLE_DUP, SYS_HANDLE_CLOSE,
     SYS_CHANNEL_CREATE, SYS_SEND, SYS_RECV, SYS_CALL, SYS_VMO_CREATE, SYS_VMO_MAP,
-    SYS_INFO, SYS_POWER, SYS_NET,
+    SYS_INFO, SYS_POWER, SYS_NET, SYS_DISK,
     SYS_COUNT
 };
 #define E_BADHANDLE (-1)
@@ -262,6 +262,8 @@ long sys_info(struct proc *p, u64 h, u64 buf);
 long sys_power(struct proc *p, u64 h, u64 mode);
 void net_init(void);
 long sys_net(struct proc *p, u64 h, u64 opsock, u64 a, u64 b);
+void disk_init(void);
+long sys_disk(struct proc *p, u64 h, u64 op, u64 lba, u64 ubuf, u64 count);
 const char *net_nic_name(void);
 struct object *session_keyring(void);
 void session_mark_ui_start(void);
