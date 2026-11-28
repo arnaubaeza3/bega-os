@@ -391,6 +391,14 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Hubs USB:** en VMware el teclado virtual cuelga de un *hub* USB virtual. Bega ahora enciende los puertos del hub, resetea los que tienen algo y enumera cada dispositivo, indicando al controlador xHCI la **ruta** (el puerto de cada hub, 4 bits por nivel) y, para dispositivos USB1 detrás de un hub USB2, su **traductor de transacciones**.
 - **Diagnóstico sin teclado:** el Monitor (se abre con el ratón desde la barra) muestra los controladores y dispositivos USB detectados: fabricante:modelo, clase de cada interfaz y qué ha reconocido Bega (teclado, ratón, tableta, hub).
 
+### Versión 0.15 — Animaciones a 60 fps y menú del sistema ✅
+- **Animaciones:** las ventanas aparecen subiendo y fundiéndose, y al cerrar o minimizar bajan y se desvanecen. El buscador, los avisos (que entran deslizándose desde la derecha), el menú del sistema y la entrada al escritorio también se animan. Curva *ease-out* cúbica, como en macOS/iOS.
+- **60 fps sin gastar CPU en reposo:** mientras hay alguna animación, la interfaz dibuja un fotograma cada 16 ms; cuando no, duerme hasta el siguiente evento. Para eso el núcleo tiene ahora **recepción sin espera** en los canales (`bega_recv_now`, que devuelve `E_AGAIN` si no hay mensajes).
+- **Fundidos baratos:** solo se redibuja la zona que cambia. Se guarda lo que hay debajo, se dibuja el elemento encima y se mezclan ambos con la opacidad del momento.
+- **Menú del sistema** (botón B): Acerca de, Bloquear (Ctrl+L), Reposo, Reiniciar y Apagar, con resaltado al pasar el ratón. El Reposo apaga la pantalla y bloquea la sesión hasta que pulses una tecla; todavía no es una suspensión real del hardware.
+- **Barra:** los iconos se elevan al pasar el ratón y muestran el nombre de la app.
+- La etiqueta y el panel de **permisos** se ajustan al texto (antes se cortaban), y los avisos crecen según su contenido.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
