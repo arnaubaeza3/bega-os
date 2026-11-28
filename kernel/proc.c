@@ -131,11 +131,13 @@ struct proc *proc_spawn(const char *name, const u8 *elf, u64 elf_len,
         if (give[i].obj) __atomic_add_fetch(&give[i].obj->refs, 1, __ATOMIC_RELAXED);
     }
     p->entry = entry;
+    __atomic_add_fetch(&live_procs, 1, __ATOMIC_RELAXED);
     task_create(name, proc_main, p, 8, ANY_CPU);
     return p;
 }
 
 void proc_destroy(struct proc *p) {
+    __atomic_sub_fetch(&live_procs, 1, __ATOMIC_RELAXED);
     for (int i = 0; i < MAX_HANDLES; i++) obj_put(p->handles[i].obj);
     vmm_free_space(p->root);                 // no libera las páginas compartidas
     arch_flush_asid(p->asid);
@@ -270,6 +272,8 @@ long syscall_dispatch(u64 num, u64 a0, u64 a1, u64 a2, u64 a3) {
     case SYS_CALL:         return sys_call(p, a0, a1, a2);
     case SYS_VMO_CREATE:   return sys_vmo_create(p, a0, a1);
     case SYS_VMO_MAP:      return sys_vmo_map(p, a0, a1);
+    case SYS_INFO:         return sys_info(p, a0, a1);
+    case SYS_POWER:        return sys_power(p, a0, a1);
     default:               return E_NOSYS;
     }
 }

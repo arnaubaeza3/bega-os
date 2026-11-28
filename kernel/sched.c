@@ -355,7 +355,13 @@ void sched_start(void) {
         u64 f = arch_irq_save();
         schedule(true);               // ¿hay algo (propio o robado)?
         c->idle_now = true;
-        if (!c->ready_mask && !c->need_resched) arch_wait();   // dormir de verdad
+        if (!c->ready_mask && !c->need_resched) {
+            u64 t0 = arch_time_ns();
+            c->idle_since = t0;
+            arch_wait();                                        // dormir de verdad
+            c->idle_since = 0;
+            c->idle_ns += arch_time_ns() - t0;                  // para el % de uso de CPU
+        }
         c->idle_now = false;
         arch_irq_restore(f);
     }

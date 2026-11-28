@@ -281,7 +281,7 @@ long sys_vmo_map(struct proc *p, u64 h, u64 writable) {
     __atomic_add_fetch(&v->obj.refs, 1, __ATOMIC_RELAXED);
     p->maps[p->nmaps++] = &v->obj;
     u64 va = VMO_BASE + p->map_off;
-    u32 fl = VMM_USER | VMM_SHARED | (writable ? VMM_WRITE : 0) | (v->owns ? 0 : VMM_DEVICE);
+    u32 fl = VMM_USER | VMM_SHARED | (writable ? VMM_WRITE : 0) | (v->owns ? 0 : VMM_WC);
     for (u64 i = 0; i < v->npages; i++)
         if (!vmm_map_in(p->root, va + i * PAGE_SIZE, v->pages[i], fl)) return E_QUOTA;
     p->map_off += (v->npages + 1) * PAGE_SIZE;             // +1: hueco de guarda
@@ -305,4 +305,49 @@ long channel_kernel_send(struct object *ep, const void *data, u32 len) {
     if (err) { kfree(m); return err; }
     if (w) task_wake(w);
     return 0;
+}
+
+// Enviar desde el kernel CON handles (el kernel "entrega llaves")
+long channel_kernel_send_h(struct object *ep, const void *data, u32 len, struct handle *hs, u32 nh) {
+    if (!ep || ep->type != OBJ_CHANNEL || len > MSG_MAX || nh > 2) return E_BADHANDLE;
+    struct msg *m = kmalloc(sizeof *m);
+    if (!m) return E_QUOTA;
+    m->len = len; m->nh = nh; m->next = NULL;
+    memcpy(m->data, data, len);
+    for (u32 i = 0; i < nh; i++) m->h[i] = hs[i];     // las referencias pasan al mensaje
+    struct task *w = NULL;
+    u64 f = arch_irq_save();
+    long err = deliver((struct endpoint *)ep, m, &w);
+    arch_irq_restore(f);
+    if (err) { free_msg(m); return err; }
+    if (w) task_wake(w);
+    return 0;
+}
+
+// Recibir en el kernel (bloquea la tarea del kernel, sin gastar CPU)
+long channel_kernel_recv(struct object *ep, void *buf, u32 max) {
+    struct endpoint *e = (struct endpoint *)ep;
+    struct channel *ch = e->ch;
+    for (;;) {
+        u64 f = arch_irq_save();
+        spin_lock(&ch->lock);
+        struct msg *m = e->head;
+        if (m) {
+            e->head = m->next;
+            if (!e->head) e->tail = NULL;
+            e->count--;
+            spin_unlock(&ch->lock);
+            arch_irq_restore(f);
+            u32 n = m->len < max ? m->len : max;
+            memcpy(buf, m->data, n);
+            free_msg(m);                                 // handles recibidos: se sueltan
+            return n;
+        }
+        if (!peer_of(e)) { spin_unlock(&ch->lock); arch_irq_restore(f); return E_CLOSED; }
+        task_block_prepare();
+        waitq_push(&e->waiters, task_current());
+        spin_unlock(&ch->lock);
+        task_block_commit();
+        arch_irq_restore(f);
+    }
 }

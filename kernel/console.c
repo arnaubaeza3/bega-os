@@ -29,6 +29,9 @@ static u64 cols, rows, cx, cy;
 static u32 fg = 0xE6E6E6, bg = 0x101418;
 static spinlock_t lock;
 static u64 lock_flags;
+static bool quiet;                 // modo normal: la pantalla es de la interfaz, el texto va al puerto serie
+
+void console_set_quiet(bool q) { quiet = q; }
 
 void console_lock(void)   { u64 f = arch_irq_save(); spin_lock(&lock); lock_flags = f; }
 void console_unlock(void) { u64 f = lock_flags; spin_unlock(&lock); arch_irq_restore(f); }
@@ -103,7 +106,7 @@ static void scroll(void) {
 void console_putc_locked(char c) {
     if (c == '\n') arch_serial_putc('\r');
     arch_serial_putc(c);
-    if (!fb) return;
+    if (!fb || quiet) return;
     if (c == '\n') { cx = 0; cy++; }
     else if (c == '\r') cx = 0;
     else {
@@ -118,7 +121,7 @@ void console_putc(char c) { console_lock(); console_putc_locked(c); console_unlo
 
 // Texto en posición fija sin mover el cursor (barra de estado, barras de progreso)
 void console_draw_at(u64 col, u64 row, const char *s, u32 color) {
-    if (!fb || row >= rows) return;
+    if (!fb || quiet || row >= rows) return;
     console_lock();
     for (; *s && col < cols; s++, col++) {
         grid[row][col] = (struct cell){ *s, color };

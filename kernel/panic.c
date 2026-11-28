@@ -20,6 +20,7 @@ void kpanic_begin(void) {
     if (__atomic_exchange_n(&panicking, 1, __ATOMIC_SEQ_CST)) arch_halt(); // solo uno
     arch_send_halt_all();                 // parar los demás núcleos
     console_force_unlock();
+    console_set_quiet(false);             // un pánico siempre se ve, aunque haya interfaz
     console_clear(0x7F1D1D);
     console_set_color(0xFFFFFF);
     kprintf("\n  *** BEGA KERNEL PANIC ***   (nucleo %u)\n\n", (u64)this_cpu()->id);

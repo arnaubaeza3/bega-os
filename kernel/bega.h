@@ -15,7 +15,7 @@ typedef uint64_t u64;
 typedef int32_t  i32;
 typedef int64_t  i64;
 
-#define BEGA_VERSION "0.8"
+#define BEGA_VERSION "0.9"
 #define BEGA_AUTHOR  "Arnau"
 
 #define MAX_CPUS     64
@@ -77,6 +77,8 @@ struct cpu {
     volatile u64 tlb_request;         // petición de vaciar TLB (x86)
     // estadísticas
     u64          switches, timer_irqs, steals, handoffs;
+    u64          idle_ns;             // tiempo dormido (para calcular el % de uso)
+    volatile u64 idle_since;          // !=0 mientras duerme: un núcleo sin tick puede dormir minutos
     // caché de memoria propia: kmalloc sin cerrojos
     struct free_obj *free_list[HEAP_CLASSES];
 } __attribute__((aligned(CACHE_LINE)));
@@ -124,6 +126,7 @@ __attribute__((noreturn)) void arch_halt(void);
 #define VMM_DEVICE (1u << 2)
 #define VMM_USER   (1u << 3)          // accesible desde modo usuario
 #define VMM_SHARED (1u << 4)          // página que NO es del proceso (VMO): no liberarla
+#define VMM_WC     (1u << 5)          // "write-combining": vídeo rápido (escrituras en ráfaga)
 u64  arch_page_root(void);            // raíz del kernel
 u64  arch_pte_table(u64 phys, bool user);
 u64  arch_pte_leaf(u64 phys, u32 flags);
@@ -183,7 +186,8 @@ void  kfree(void *p);
 // pueden recortar (atenuar), nunca ampliar.
 #define USER_TOP     0x0000800000000000ull   // fin de la mitad baja
 #define MAX_HANDLES  16
-enum obj_type { OBJ_CONSOLE = 1, OBJ_MEMORY = 2, OBJ_CHANNEL = 3, OBJ_VMO = 4 };
+enum obj_type { OBJ_CONSOLE = 1, OBJ_MEMORY = 2, OBJ_CHANNEL = 3, OBJ_VMO = 4,
+                OBJ_SYSINFO = 5, OBJ_POWER = 6 };
 #define R_READ  (1u << 0)
 #define R_WRITE (1u << 1)
 #define R_DUP   (1u << 2)             // puede crear copias (con menos permisos)
@@ -216,6 +220,7 @@ enum {
     SYS_EXIT = 0, SYS_WRITE, SYS_SLEEP, SYS_YIELD, SYS_TIME,
     SYS_MEM_ALLOC, SYS_HANDLE_DUP, SYS_HANDLE_CLOSE,
     SYS_CHANNEL_CREATE, SYS_SEND, SYS_RECV, SYS_CALL, SYS_VMO_CREATE, SYS_VMO_MAP,
+    SYS_INFO, SYS_POWER,
     SYS_COUNT
 };
 #define E_BADHANDLE (-1)
@@ -237,6 +242,26 @@ void channel_release(struct object *o);
 void vmo_release(struct object *o);
 struct object *channel_pair(struct object **other);
 struct object *vmo_from_phys(u64 phys, u64 size);   // p.ej. el framebuffer
+long channel_kernel_send_h(struct object *ep, const void *data, u32 len, struct handle *hs, u32 nh);
+long channel_kernel_recv(struct object *ep, void *buf, u32 max);
+
+// Información del sistema (la que ve el Monitor, "Acerca de"...)
+struct bega_info {
+    char version[16], arch[24], user[32];
+    u32  ncpu, nproc;
+    u64  uptime_ns, boot_ns, mem_total, mem_free, switches, irqs;
+    u64  idle_ns[16];
+    u32  fb_w, fb_h, fb_pitch, pad;
+    u64  epoch;                       // hora real al arrancar (segundos desde 1970, UTC)
+    i32  tz_min;                      // zona horaria (minutos)
+};
+long sys_info(struct proc *p, u64 h, u64 buf);
+long sys_power(struct proc *p, u64 h, u64 mode);
+struct object *session_keyring(void);
+void session_mark_ui_start(void);
+extern volatile u32 live_procs;
+extern u32 display_w, display_h, display_pitch;
+void arch_power(bool reboot);
 long syscall_dispatch(u64 num, u64 a0, u64 a1, u64 a2, u64 a3);
 
 // ================= Tareas =================
@@ -293,6 +318,7 @@ void virtio_input_init(void);
 // ================= ACPI =================
 void *acpi_find(const char sig[4]);
 void  acpi_init(u64 rsdp_addr);
+void *acpi_map_table(u64 phys);
 
 // ================= Pánico =================
 __attribute__((noreturn)) void kpanic(const char *what);
@@ -310,6 +336,10 @@ void console_clear(u32 bg);
 void console_lock(void);
 void console_unlock(void);
 void console_force_unlock(void);
+void console_set_quiet(bool q);
+void splash_init(void);
+void splash_progress(u32 pct);
+u64  arch_rtc_epoch(void);            // segundos desde 1970 (UTC) al arrancar, 0 si no hay reloj
 void console_putc_locked(char c);
 void kprintf(const char *fmt, ...);
 

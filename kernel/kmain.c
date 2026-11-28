@@ -24,6 +24,9 @@ static volatile struct limine_rsdp_request rsdp_request = {
 __attribute__((used, section(".limine_requests")))
 static volatile struct limine_mp_request mp_request = {
     .id = LIMINE_MP_REQUEST_ID, .revision = 0, .flags = 0 };
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_executable_cmdline_request cmdline_request = {
+    .id = LIMINE_EXECUTABLE_CMDLINE_REQUEST_ID, .revision = 0 };
 __attribute__((used, section(".limine_requests_start")))
 static volatile u64 req_start[] = LIMINE_REQUESTS_START_MARKER;
 __attribute__((used, section(".limine_requests_end")))
@@ -143,7 +146,7 @@ static u64 run_workers(u32 n) {
 
 // ================= Programas de usuario (etapa 6) =================
 #define USERBIN(n) extern const u8 user_##n##_start[], user_##n##_end[];
-USERBIN(hola) USERBIN(mudo) USERBIN(intruso) USERBIN(bench) USERBIN(fpu) USERBIN(privilegiado) USERBIN(eco) USERBIN(cliente) USERBIN(teclas)
+USERBIN(hola) USERBIN(mudo) USERBIN(intruso) USERBIN(bench) USERBIN(fpu) USERBIN(privilegiado) USERBIN(eco) USERBIN(cliente) USERBIN(teclas) USERBIN(ui)
 #define ELF(n) user_##n##_start, (u64)(user_##n##_end - user_##n##_start)
 
 static void launch_programs(void) {
@@ -193,6 +196,32 @@ static void launch_programs(void) {
 
 }
 
+// ================= Interfaz gráfica =================
+u32 display_w, display_h, display_pitch;
+extern volatile struct limine_framebuffer_request fb_request;
+void ui_tick_start(void);
+
+static void launch_ui(void) {
+    struct limine_framebuffer *f = fb_request.response->framebuffers[0];
+    display_w = (u32)f->width; display_h = (u32)f->height; display_pitch = (u32)f->pitch;
+    // La pantalla es un VMO: memoria que la interfaz mapea y pinta directamente
+    struct object *disp = vmo_from_phys((u64)f->address - hhdm_offset, f->pitch * f->height);
+    struct object *mem = obj_new(OBJ_MEMORY);
+    mem->quota = 128ull << 20;
+    // Lo ÚNICO que recibe la interfaz antes del login:
+    struct handle give[] = {
+        { disp, R_MAP | R_WRITE },          // 0: pantalla
+        { input_connect(), R_READ },        // 1: teclado y ratón
+        { mem, R_ALLOC },                   // 2: memoria (con cuota)
+        { session_keyring(), R_READ | R_WRITE },   // 3: canal con el llavero (login)
+        { &console_object, R_WRITE },       // 4: registro (puerto serie)
+    };
+    session_mark_ui_start();
+    proc_spawn("bega-ui", ELF(ui), give, 5, 0xFFFFFF);
+    for (int i = 0; i < 4; i++) obj_put(give[i].obj);
+    ui_tick_start();
+}
+
 static void bench(void *arg) {
     (void)arg;
     // 1) cambio de contexto: bench y eco fijados en el núcleo 0
@@ -222,6 +251,12 @@ __attribute__((no_stack_protector)) void kmain(void) {
     arch_init();
     if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision)) arch_halt();
     console_init();
+    // Modo detallado: textos técnicos + todas las pruebas. Normal: pantalla de inicio.
+    bool verbose = false;
+    if (cmdline_request.response && cmdline_request.response->cmdline)
+        for (const char *c = cmdline_request.response->cmdline; *c; c++)
+            if (!memcmp(c, "detallado", 9)) verbose = true;
+    if (!verbose) { console_set_quiet(true); splash_init(); }
 
     console_set_color(0x60A5FA);
     for (unsigned i = 0; i < sizeof logo / sizeof *logo; i++) kprintf("  %s\n", logo[i]);
@@ -240,6 +275,7 @@ __attribute__((no_stack_protector)) void kmain(void) {
     if (why) kpanic(why);
     pmm_init(memmap_request.response);
     vmm_init_kernel_half();
+    splash_progress(20);
     ok(""); kprintf("Memoria fisica: %u MiB libres de %u MiB\n",
                     pmm_free_pages() * PAGE_SIZE >> 20, pmm_total_pages() * PAGE_SIZE >> 20);
 
@@ -249,14 +285,17 @@ __attribute__((no_stack_protector)) void kmain(void) {
     __stack_chk_guard = arch_random();          // secreto distinto en cada arranque
     heap_init();
     memory_selftest();
+    splash_progress(35);
     sched_init_cpu(&cpus[0]);
     arch_breakpoint();
 
     // ---- Interrupciones, reloj y resto de núcleos ----
     if (rsdp_request.response) acpi_init((u64)rsdp_request.response->address);
     bool timer = arch_timer_init();
+    splash_progress(50);
     if (!timer) kprintf("[ !! ] Sin controlador de interrupciones: un solo nucleo, cooperativo\n");
     if (timer) smp_init(mp_request.response);
+    splash_progress(70);
     input_init();                               // virtio-input (PCI) + tarea de entrada
     arch_input_init();                          // PS/2 en x86
     { extern int virtio_input_count(void);
@@ -267,11 +306,15 @@ __attribute__((no_stack_protector)) void kmain(void) {
     ok(""); kprintf("Protecciones: %s, canario de pila, pilas con guarda, heap verificado\n",
                     arch_security_report());
 
-    task_create("monitor", monitor, NULL, 0, ANY_CPU);
+    splash_progress(90);
     if (BEGA_TEST) task_create("test", security_test, NULL, 1, ANY_CPU);
-    else {
+    else if (verbose) {
+        task_create("monitor", monitor, NULL, 0, ANY_CPU);
         task_create("bench", bench, NULL, 2, 0);
         task_create("eco", echo, NULL, 2, 0);
+    } else {
+        splash_progress(100);
+        launch_ui();
     }
     sched_start();                              // kmain pasa a ser la tarea ociosa del núcleo 0
 }
