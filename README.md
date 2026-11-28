@@ -436,6 +436,12 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Cookies** por dominio (solo en memoria, se borran al apagar), con la regla de seguridad de que una web no puede poner cookies a otra.
 - **Formularios completos:** se envían también los campos ocultos, y los formularios `POST` mandan sus datos en el cuerpo de la petición.
 
+### Versión 0.22 — JavaScript propio: BegaScript ✅
+- **Intérprete de JavaScript escrito desde cero** (`user/ui/js.c`): analizador léxico, árbol sintáctico y evaluador. Entiende `var/let/const`, funciones (también anónimas y flecha) con clausuras, `if/else`, `while`, `do`, `for`, `for...of/in`, `switch`, `try/catch/finally`, `throw`, objetos, arrays, plantillas `` `${}` ``, operadores, `typeof`, `new Date()` y una librería básica (console, Math, JSON.stringify, métodos de cadenas y arrays, Object.keys...).
+- **En Bega Web:** se ejecutan los `<script>` de la página en orden. `document.write` escribe en su sitio, `getElementById(...).innerHTML/textContent` cambia la página y `document.title` el título. La barra muestra cuántos scripts se ejecutaron (p. ej. «JS 2/10»).
+- **En la Terminal:** `js <código>` evalúa JavaScript al momento (p. ej. `js [1,2,3].map(x => x*10)`).
+- **Límites honestos:** los números son enteros (los programas aún no pueden usar la coma flotante), no hay clases, prototipos, eventos ni temporizadores reales, los scripts externos (`src=`) no se descargan todavía y hay un tope de pasos para que un bucle infinito no congele la interfaz. Webs como YouTube, Gmail o los resultados de Google necesitan un motor completo (años de trabajo); para esas, Bega Web sigue ofreciendo alternativas.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
