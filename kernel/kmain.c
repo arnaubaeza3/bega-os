@@ -221,10 +221,11 @@ static void launch_ui(void) {
         { &console_object, R_WRITE },       // 4: registro (puerto serie)
         { obj_new(OBJ_NET), R_READ | R_WRITE },    // 5: red (navegador)
         { obj_new(OBJ_DISK), R_READ | R_WRITE },   // 6: disco (archivos y ajustes)
+        { obj_new(OBJ_AUDIO), R_READ | R_WRITE },  // 7: sonido
     };
     session_mark_ui_start();
-    spawnp("bega-ui", "ui", give, 7, 0xFFFFFF);
-    obj_put(give[5].obj); obj_put(give[6].obj);
+    spawnp("bega-ui", "ui", give, 8, 0xFFFFFF);
+    obj_put(give[5].obj); obj_put(give[6].obj); obj_put(give[7].obj);
     for (int i = 0; i < 4; i++) obj_put(give[i].obj);
     ui_tick_start();
 }
@@ -314,6 +315,7 @@ __attribute__((no_stack_protector)) void kmain(void) {
       ok(""); kprintf("Entrada: %u virtio-input, %u USB (xHCI)%s\n", (u64)virtio_input_count(),
                       (u64)xhci_count(), arch_name()[0] == 'x' ? " + PS/2" : ""); }
     disk_init();                                // disco NVMe
+    audio_init();                               // sonido HD Audio
     net_init();                                 // tarjeta de red + pila TCP/IP
     if (net_nic_name()) { ok(""); kprintf("Red: %s, pila TCP/IP propia (DHCP, DNS, TCP)\n", net_nic_name()); }
     else kprintf("[ -- ] Red: no hay tarjeta compatible (e1000/e1000e)\n");
