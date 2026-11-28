@@ -825,7 +825,17 @@ static int js_poll(void) {
     if (J.ready) bjs_tick();
     // 3) peticiones de red de la página (fetch / XMLHttpRequest), de una en una
     if (!J.req_busy) {
-        if (bjs_take_request(&J.req_id, J.req_url, sizeof J.req_url)) {
+        static char rq[10240];
+        if (bjs_take_request(&J.req_id, rq, sizeof rq)) {
+            // "MÉTODO\nURL\nCabeceras (Nombre: valor\r\n...)\x01CUERPO"
+            char *m = rq, *u = m; while (*u && *u != '\n') u++; if (*u) *u++ = 0;
+            char *h = u; while (*h && *h != '\n') h++; if (*h) *h++ = 0;
+            char *b = h; while (*b && *b != 1) b++; if (*b) *b++ = 0;
+            ustrcpy(J.req_url, u, sizeof J.req_url);
+            static char jbody[8192]; int bl = ustrlen(b); if (bl > 8191) bl = 8191; mcpy(jbody, b, bl); jbody[bl] = 0;
+            ustrcpy(J.rf.method, (m[0] && m[0] != 'G') ? m : "", 8);
+            J.rf.pbody = J.rf.method[0] ? jbody : 0; J.rf.pblen = J.rf.method[0] ? bl : 0;
+            ustrcpy(J.rf.xhdr, h, sizeof J.rf.xhdr);
             if (fetch_start(&J.rf, J.req_url) == 0) J.req_busy = 1; else bjs_request_done(J.req_id, 0, 0, 0, J.req_url);
         }
     } else if (!fetch_poll(&J.rf)) {
@@ -1411,7 +1421,6 @@ int web_shortcut(int code) {                    // atajos con Ctrl en el navegad
         set_status(r == 1 ? "Guardada en marcadores" : r == 0 ? "Quitada de marcadores" : "Esta página no se puede guardar");
         return 1;
     }
-    if (code == 38 || code == 33) { start_edit(); wdamage(); return 1; }       // Ctrl+L / Ctrl+F: barra de direcciones
     return 0;
 }
 static void start_edit(void);
@@ -1616,39 +1625,95 @@ static int flush_out(void) {                         // enviar lo que TLS tenga 
     }
     return 0;
 }
-// ---- Cookies: lo que la web pide recordar, por dominio (solo mientras Bega esté encendido) ----
-#define NCK 64
-static struct ck { char dom[64], name[48], val[240]; } jar[NCK]; static int njar;
+// ---- Cookies: lo que la web pide recordar, por dominio ----
+// Las que traen fecha de caducidad (Expires / Max-Age) se guardan en tu carpeta y
+// sobreviven a los reinicios, como en Chrome; las de sesión se olvidan al apagar.
+#define NCK 160
+static struct ck { char dom[64], name[48], val[240]; u8 persist; } jar[NCK]; static int njar, jar_loaded;
 static int dom_match(const char *host, const char *dom) {
     int hl = ustrlen(host), dl = ustrlen(dom);
     if (dl > hl) return 0;
     if (!ustrcmp_(host + hl - dl, dom)) return dl == hl || host[hl - dl - 1] == '.';
     return 0;
 }
-static void set_cookie(const char *v) {                 // "nombre=valor; Domain=.x.com; Path=/; ..."
-    char name[48], val[240], dom[64]; int i = 0, k = 0;
+static int data_file(const char *name, int create) {          // ~/.datos-web/<name>
+    int h = fs_home(), err; int d = fs_lookup(h, ".datos-web");
+    if (d < 0) { if (!create) return -1; d = fs_create(h, ".datos-web", 1, &err); if (d < 0) return -1; }
+    int f = fs_lookup(d, name);
+    if (f < 0 && create) f = fs_create(d, name, 0, &err);
+    return f;
+}
+static void jar_save(void) {
+    static char b[NCK * 360]; int o = 0;
+    for (int c = 0; c < njar; c++) if (jar[c].persist) {
+        int a = ustrlen(jar[c].dom), n = ustrlen(jar[c].name), v = ustrlen(jar[c].val);
+        if (o + a + n + v + 4 >= (int)sizeof b) break;
+        mcpy(b + o, jar[c].dom, a); o += a; b[o++] = '\t'; mcpy(b + o, jar[c].name, n); o += n; b[o++] = '\t'; mcpy(b + o, jar[c].val, v); o += v; b[o++] = '\n';
+    }
+    int f = data_file("cookies", 1); if (f >= 0) { fs_write(f, b, o, 0); fs_mark_dirty(); }
+}
+static void jar_load(void) {
+    if (jar_loaded) return; jar_loaded = 1;
+    int f = data_file("cookies", 0); struct fnode *fn = f >= 0 ? fs_node(f) : 0;
+    if (!fn || !fn->data) return;
+    const char *d = fn->data; int len = fn->size, i = 0;
+    while (i < len && njar < NCK) {
+        struct ck *c = &jar[njar]; char *dst[3] = { c->dom, c->name, c->val }; int mx[3] = { 63, 47, 239 };
+        for (int k = 0; k < 3; k++) { int m = 0; while (i < len && d[i] != '\t' && d[i] != '\n') { if (m < mx[k]) dst[k][m++] = d[i]; i++; } dst[k][m] = 0; if (i < len && d[i] == '\t') i++; }
+        if (i < len && d[i] == '\n') i++;
+        if (c->dom[0] && c->name[0]) { c->persist = 1; njar++; }
+    }
+}
+static void set_cookie_for(const char *host, const char *v) {   // "nombre=valor; Domain=.x.com; Path=/; ..."
+    jar_load();
+    char name[48], val[240], dom[64]; int i = 0, k = 0, persist = 0, gone = 0;
+    while (v[i] == ' ') i++;
     while (v[i] && v[i] != '=' && v[i] != ';' && k < 47) name[k++] = v[i++]; name[k] = 0;
     if (v[i] != '=' || !k) return;
     i++; k = 0; while (v[i] && v[i] != ';' && k < 239) val[k++] = v[i++]; val[k] = 0;
-    ustrcpy(dom, W->host, 64);
-    for (; v[i]; i++) if (v[i] == ';') { int j = i + 1; while (v[j] == ' ') j++; if (ieq(v + j, "domain=", 7)) { j += 7; if (v[j] == '.') j++; int m = 0; while (v[j] && v[j] != ';' && m < 63) dom[m++] = (char)lower(v[j++]); dom[m] = 0; } }
-    if (!dom_match(W->host, dom)) return;                // una web no puede poner cookies a otra
+    ustrcpy(dom, host, 64);
+    for (; v[i]; i++) if (v[i] == ';') { int j = i + 1; while (v[j] == ' ') j++;
+        if (ieq(v + j, "domain=", 7)) { j += 7; if (v[j] == '.') j++; int m = 0; while (v[j] && v[j] != ';' && m < 63) dom[m++] = (char)lower(v[j++]); dom[m] = 0; }
+        else if (ieq(v + j, "expires=", 8)) persist = 1;
+        else if (ieq(v + j, "max-age=", 8)) { persist = 1; if (v[j + 8] == '0' || v[j + 8] == '-') gone = 1; } }
+    if (!dom_match(host, dom)) return;                // una web no puede poner cookies a otra
     int slot = -1;
     for (int c = 0; c < njar; c++) if (!ustrcmp_(jar[c].dom, dom) && !ustrcmp_(jar[c].name, name)) slot = c;
+    if (gone) { if (slot >= 0) { int was = jar[slot].persist; jar[slot] = jar[--njar]; if (was) jar_save(); } return; }
     if (slot < 0) { if (njar < NCK) slot = njar++; else slot = 0; }
-    ustrcpy(jar[slot].dom, dom, 64); ustrcpy(jar[slot].name, name, 48); ustrcpy(jar[slot].val, val, 240);
+    int was = slot < njar && jar[slot].persist;
+    ustrcpy(jar[slot].dom, dom, 64); ustrcpy(jar[slot].name, name, 48); ustrcpy(jar[slot].val, val, 240); jar[slot].persist = (u8)persist;
+    if (persist || was) jar_save();
+}
+static void set_cookie(const char *v) { set_cookie_for(W->host, v); }
+static void cookies_for(const char *host, char *out, int max) {
+    jar_load(); out[0] = 0;
+    if (has_sub(host, "youtube.com")) ustrcat(out, "SOCS=CAI", max);       // rechazar cookies opcionales (sin muro de consentimiento)
+    for (int c = 0; c < njar; c++) if (dom_match(host, jar[c].dom) && ustrlen(out) + ustrlen(jar[c].name) + ustrlen(jar[c].val) + 4 < max) {
+        if (out[0]) ustrcat(out, "; ", max); ustrcat(out, jar[c].name, max); ustrcat(out, "=", max); ustrcat(out, jar[c].val, max);
+    }
+}
+// Para el JavaScript de la página (document.cookie) y para fetch.c
+void web_cookie_get(char *out, int max) { if (W) cookies_for(W->host, out, max); else out[0] = 0; }
+void web_cookie_set(const char *v) { if (W && W->host[0]) set_cookie_for(W->host, v); }
+// localStorage: un archivo por web en ~/.datos-web (se guarda solo)
+int web_ls_load(const char *origin, char *out, int max) {
+    char nm[90] = "ls-"; int k = 3; for (const char *p = origin; *p && k < 88; p++) nm[k++] = (*p == '/' || *p == ':') ? '_' : *p; nm[k] = 0;
+    int f = data_file(nm, 0); struct fnode *fn = f >= 0 ? fs_node(f) : 0;
+    if (!fn || !fn->data || fn->size <= 0 || fn->size >= max) { out[0] = 0; return 0; }
+    mcpy(out, fn->data, fn->size); out[fn->size] = 0; return fn->size;
+}
+void web_ls_save(const char *origin, const char *json, int len) {
+    char nm[90] = "ls-"; int k = 3; for (const char *p = origin; *p && k < 88; p++) nm[k++] = (*p == '/' || *p == ':') ? '_' : *p; nm[k] = 0;
+    if (len > 512 * 1024) return;                                   // como mucho 512 KB por web
+    int f = data_file(nm, 1); if (f >= 0) { fs_write(f, json, len, 0); fs_mark_dirty(); }
 }
 static void build_req(void) {
     char *q = W->req; int M = sizeof W->req;
     ustrcpy(q, W->postlen ? "POST " : "GET ", M); ustrcat(q, W->path, M); ustrcat(q, " HTTP/1.1\r\nHost: ", M); ustrcat(q, W->host, M);
     ustrcat(q, "\r\nUser-Agent: Mozilla/5.0 (Bega OS) BegaWeb/0.21\r\nAccept: text/html,text/plain;q=0.9,*/*;q=0.5\r\n"
                "Accept-Language: es-ES,es;q=0.9,en;q=0.7\r\nAccept-Encoding: gzip\r\nConnection: close\r\n", M);
-    int first = 1;
-    if (has_sub(W->host, "youtube.com")) { ustrcat(q, "Cookie: SOCS=CAI", M); first = 0; }   // rechazar cookies opcionales (sin muro de consentimiento)
-    for (int c = 0; c < njar; c++) if (dom_match(W->host, jar[c].dom) && ustrlen(q) + ustrlen(jar[c].val) + 80 < M) {
-        ustrcat(q, first ? "Cookie: " : "; ", M); ustrcat(q, jar[c].name, M); ustrcat(q, "=", M); ustrcat(q, jar[c].val, M); first = 0;
-    }
-    if (!first) ustrcat(q, "\r\n", M);
+    { char ck[1600]; cookies_for(W->host, ck, sizeof ck); if (ck[0] && ustrlen(q) + ustrlen(ck) + 16 < M) { ustrcat(q, "Cookie: ", M); ustrcat(q, ck, M); ustrcat(q, "\r\n", M); } }
     if (W->postlen) {
         char n[12]; ustrcat(q, "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: ", M); ustrcat(q, itoa_u(n, (u64)W->postlen), M);
         ustrcat(q, "\r\n\r\n", M); ustrcat(q, W->post, M);
@@ -2020,6 +2085,7 @@ void web_open(struct win *w) {
         W->it = ui_alloc(sizeof(struct item) * NITEMS); W->hrefs = ui_alloc(HREFMAX);
         W->w = w; W->width = w->w - 2; W->vh = w->h - 45; W->sock = -1; W->reader = 0;
         lists_init();
+        fetch_cookies = cookies_for; fetch_setcookie = set_cookie_for;
         go("bega:inicio", 1);
         W->editing = 1; W->url[0] = 0; W->urllen = 0;
     }

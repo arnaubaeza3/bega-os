@@ -321,7 +321,7 @@ void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     } else {
         text(s, &F16, px, py, "Cada app solo tiene los permisos que necesita (botón «permisos»", C_TXT2);
         text(s, &F16, px, py + 22, "en cada ventana). Bega Web no puede leer tus archivos.", C_TXT2);
-        text(s, &F16, px, py + 56, "Bega Web: sin anuncios ni rastreadores; las cookies se borran al apagar.", C_TXT2);
+        text(s, &F16, px, py + 56, "Bega Web: sin anuncios ni rastreadores; las cookies de sesión se borran al apagar.", C_TXT2);
         text(s, &F16, px, py + 78, "Mei funciona en tu equipo: no envía nada a internet.", C_TXT2);
         text(s, &F16, px, py + 112, "Contraseña de fábrica: bega.", C_TXT3);
     }

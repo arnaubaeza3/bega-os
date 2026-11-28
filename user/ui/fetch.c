@@ -48,12 +48,24 @@ static void park(struct fetch *f) {                  // guardar la conexión al 
     ustrcpy(p->host, f->host, 80); p->port = f->port; p->https = f->https; p->sock = f->sock; p->t = bega_time() / 1000000;
     f->sock = -1;
 }
+void (*fetch_cookies)(const char *host, char *out, int max);
+void (*fetch_setcookie)(const char *host, const char *v);
+#define REQMAX 12288
+static char reqbuf[REQMAX];
 static void build(struct fetch *f, char *q, int *rl) {
+    const int M = REQMAX - 1;
     q[0] = 0;
-    ustrcpy(q, "GET ", 1500); ustrcat(q, f->path, 1500); ustrcat(q, " HTTP/1.1\r\nHost: ", 1500); ustrcat(q, f->host, 1500);
-    ustrcat(q, "\r\nUser-Agent: Mozilla/5.0 (Bega OS) BegaWeb/0.29\r\nAccept: image/png,image/jpeg,image/gif,text/css,*/*;q=0.5\r\n"
-               "Accept-Encoding: gzip\r\nConnection: keep-alive\r\n\r\n", 1500);
-    *rl = ustrlen(q);
+    ustrcpy(q, f->method[0] ? f->method : "GET", M); ustrcat(q, " ", M); ustrcat(q, f->path, M); ustrcat(q, " HTTP/1.1\r\nHost: ", M); ustrcat(q, f->host, M);
+    ustrcat(q, "\r\nUser-Agent: Mozilla/5.0 (Bega OS) BegaWeb/0.34\r\nAccept: */*\r\n"
+               "Accept-Encoding: gzip\r\nConnection: keep-alive\r\n", M);
+    if (fetch_cookies) { char ck[1600]; ck[0] = 0; fetch_cookies(f->host, ck, sizeof ck); if (ck[0]) { ustrcat(q, "Cookie: ", M); ustrcat(q, ck, M); ustrcat(q, "\r\n", M); } }
+    ustrcat(q, f->xhdr, M);
+    int bl = f->pbody ? f->pblen : 0;
+    if (f->method[0] && f->method[0] != 'G' && f->method[0] != 'H') { char n[16]; ustrcat(q, "Content-Length: ", M); ustrcat(q, itoa_u(n, (u64)bl), M); ustrcat(q, "\r\n", M); }
+    ustrcat(q, "\r\n", M);
+    int l = ustrlen(q);
+    if (bl > 0) { if (l + bl > M) bl = M - l; for (int i = 0; i < bl; i++) q[l + i] = f->pbody[i]; l += bl; q[l] = 0; }
+    *rl = l;
 }
 static int flush(struct fetch *f);
 static int unpark(struct fetch *f) {                 // ¿hay una conexión abierta con ese servidor?
@@ -65,7 +77,7 @@ static int unpark(struct fetch *f) {                 // ¿hay una conexión abie
         if (now - p->t > 12000 || bega_net_state(H_NET, p->sock) != 1) { bega_net_close(H_NET, p->sock); p->sock = -1; continue; }
         struct tls *tmp = p->t_; p->t_ = f->tls; f->tls = tmp;
         f->sock = p->sock; p->sock = -1;
-        char req[1500]; int rl; build(f, req, &rl);
+        char *req = reqbuf; int rl; build(f, req, &rl);
         if (f->https) { tls_write(f->tls, req, rl); if (flush(f) < 0) { close_sock(f); return 0; } }
         else if (bega_net_send(H_NET, f->sock, req, (u64)rl) < 0) { close_sock(f); return 0; }
         f->state = F_RECV; f->reused = 1;
@@ -127,6 +139,11 @@ static void finish(struct fetch *f) {
       if (!closing && f->sock >= 0) park(f); else close_sock(f); }
     if (he < 12) { f->state = F_ERR; return; }
     f->code = (f->buf[9] - '0') * 100 + (f->buf[10] - '0') * 10 + (f->buf[11] - '0');
+    if (fetch_setcookie)                                        // todas las Set-Cookie
+        for (int i = 0; i < he; i++) if (f->buf[i] == '\n' && ieq((char *)f->buf + i + 1, "set-cookie:", 11)) {
+            char cv[400]; int k = i + 12, m = 0; while (k < he && f->buf[k] == ' ') k++;
+            while (k < he && f->buf[k] != '\r' && m < 399) cv[m++] = (char)f->buf[k++]; cv[m] = 0; fetch_setcookie(f->host, cv);
+        }
     char v[300];
     if (f->code >= 300 && f->code < 400 && hdr(f, he, "location:", v, 300)) {
         if (++f->redirects > 4) { f->state = F_ERR; return; }
@@ -141,6 +158,7 @@ static void finish(struct fetch *f) {
             abs[k] = 0;
         }
         int rd = f->redirects;
+        if (f->code != 307 && f->code != 308) { f->method[0] = 0; f->pbody = 0; f->pblen = 0; }   // tras un POST, la redirección va con GET
         fetch_start(f, abs); f->redirects = rd;
         return;
     }
@@ -187,18 +205,18 @@ int fetch_poll(struct fetch *f) {
         if (s < 0) { fail(f); return 0; }
         f->sock = (int)s; f->state = F_CONNECT; return 1;
     }
-    char req[1500]; int rl; build(f, req, &rl);
+    char *req = reqbuf; int rl = 0;
     if (f->state == F_CONNECT) {
         i64 st = bega_net_state(H_NET, f->sock);
         if (st == 0) return 1;
         if (st < 0) { fail(f); return 0; }
         if (f->https) { u8 rnd[64]; bega_net_random(H_NET, rnd, 64); tls_start(f->tls, f->host, rnd); f->state = F_TLS; flush(f); return 1; }
-        bega_net_send(H_NET, f->sock, req, (u64)rl); f->state = F_RECV; return 1;
+        build(f, req, &rl); bega_net_send(H_NET, f->sock, req, (u64)rl); f->state = F_RECV; return 1;
     }
     u8 b[4096];
     for (int k = 0; k < 64; k++) {
         if (f->https && flush(f) < 0) { fail(f); return 0; }
-        if (f->state == F_TLS && tls_ready(f->tls)) { tls_write(f->tls, req, rl); flush(f); f->state = F_RECV; }
+        if (f->state == F_TLS && tls_ready(f->tls)) { build(f, req, &rl); tls_write(f->tls, req, rl); flush(f); f->state = F_RECV; }
         if (f->https && f->state == F_RECV) {
             f->len += tls_take_app(f->tls, f->buf + f->len, f->cap - f->len);
             if (f->tls->closed) break;

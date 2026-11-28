@@ -11,7 +11,13 @@ struct fetch {
     unsigned char *body; int blen;              // cuerpo ya listo (sin trozos ni gzip)
     struct tls *tls;
     int reused;                                 // conexión reaprovechada (keep-alive)
+    char method[8];                             // "" = GET
+    char *pbody; int pblen;                     // cuerpo para POST/PUT (lo guarda quien llama)
+    char xhdr[600];                             // cabeceras extra ("Nombre: valor\r\n...")
 };
+// Las cookies las lleva el navegador: estas dos funciones las pone web.c
+extern void (*fetch_cookies)(const char *host, char *out, int max);
+extern void (*fetch_setcookie)(const char *host, const char *v);
 int  fetch_start(struct fetch *f, const char *url);
 int  fetch_poll(struct fetch *f);             // 1 = sigue trabajando
 int  fetch_busy(struct fetch *f);
