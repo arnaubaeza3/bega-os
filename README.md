@@ -313,11 +313,43 @@ Hasta aquí todo corría **dentro** del kernel. Ahora hay **programas**: código
 
 **Probado** pulsando teclas y moviendo el ratón desde el monitor de QEMU: PS/2 en x86, y virtio (teclado y tableta) en x86 y ARM.
 
+### Etapa 9 — Interfaz gráfica propia: inicio, login, escritorio y Brisa ✅
+**Al arrancar ya no ves texto: ves Bega.** Pantalla de carga con barra de progreso → **login** con reloj y fecha → **escritorio**. El modo texto con todas las pruebas sigue en el menú de arranque: *"Bega OS (modo detallado y pruebas)"*.
+
+**Lenguaje de diseño propio** (inspirado en la limpieza de macOS, pero no es una copia):
+- **La Isla:** en lugar de un Dock y una barra de menús, una única "píldora" de cristal abajo con el logo, las apps, el uso de **cada núcleo** en directo, la RAM y la hora. Todo lo importante, en un solo sitio.
+- **Fondo "aurora"** y efecto **cristal** (fondo desenfocado detrás de los paneles).
+- **Ventanas** con los controles a la derecha (– ×) y una etiqueta **"llaves"**: te enseña exactamente qué permisos (handles) tiene esa app. La seguridad de Bega, visible.
+- **Lanzador** (Ctrl+Espacio o la tecla Super): busca apps, comandos (Bloquear, Reiniciar, Apagar) o pregúntale a Brisa.
+
+**El login "entrega las llaves":** la interfaz arranca **sin** permiso para leer el sistema ni para apagarlo. Solo cuando la contraseña es correcta, el **llavero** del núcleo le envía esos dos handles por un canal. Sin login, esas capacidades no existen para ella.
+- La contraseña **nunca** se guarda: solo su huella (SHA-256 con sal y 20.000 iteraciones). La comparación es en tiempo constante y cada fallo seguido **duplica la espera** (0,5 s, 1 s, 2 s… hasta 8 s): adivinarla por fuerza bruta es inviable.
+- Contraseña por defecto: `bega`. Para cambiarla: `make BEGA_PASSWORD=tu_clave BEGA_USER=TuNombre`. El archivo generado (`build/credentials.h`) no se sube a GitHub.
+
+**Apps incluidas:** Terminal (comandos propios: `ayuda`, `info`, `cpu`, `memoria`, `hora`, `procesos`, `permisos`, `abrir`, `brisa`…), Monitor (uso por núcleo, historial de 60 s, memoria), **Brisa** y Acerca de.
+
+**Brisa, el asistente:** funciona **en tu equipo y sin internet**, así que nada de lo que le preguntas sale de él. Entiende frases en español buscando la intención: *"¿qué hora es?"*, *"¿cuánta memoria queda?"*, *"abre el monitor"*, *"cierra el monitor"*, *"¿cuánto es 12 por 7?"*, *"apaga"* (pide confirmación)… y responde con datos reales del sistema. Siendo honestos: no es un modelo de lenguaje como ChatGPT (eso necesita gigas de memoria y una GPU). Es la base sobre la que crecerá.
+
+**Optimizaciones del dibujo:**
+- Todo se pinta en un búfer en RAM y solo se copia a la pantalla **la zona que cambia**.
+- El cursor va directamente sobre la pantalla: moverlo repinta 2 rectángulos minúsculos.
+- El fondo y su versión desenfocada se calculan **una vez**: el cristal no cuesta nada por fotograma.
+- La memoria de vídeo se mapea en modo **write-combining** (PAT en x86, MAIR en ARM): las escrituras se agrupan y copiar a la pantalla es mucho más rápido.
+- Esquinas redondeadas con antialiasing mediante una tabla de cobertura precalculada.
+
+**Fallos encontrados en las pruebas:** (1) la interfaz borraba la respuesta del llavero *antes* de leerla, y el login siempre fallaba; (2) con un núcleo sin tick, un núcleo dormido no actualizaba su tiempo ocioso hasta despertar, y el Monitor marcaba 100 % en núcleos parados. Ahora se suma también el sueño en curso.
+
+| Login | Escritorio | Brisa |
+|---|---|---|
+| ![login](docs/login.png) | ![escritorio](docs/escritorio.png) | ![brisa](docs/brisa.png) |
+
+**Probado** en x86 (BIOS) y ARM64 (UEFI), con 4 núcleos: login, contraseña incorrecta (sacudida y espera), lanzador, ventanas, Terminal, Monitor y Brisa.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
 | 7 | ~~Mensajes (IPC)~~ ✅ | |
 | 8 | ~~Teclado y ratón~~ ✅ | |
-| 9 | **Interfaz gráfica propia** | compositor, pantalla de inicio, login, escritorio, apps, asistente |
-| 8 | **Shell de Bega** | comandos propios, nada de POSIX |
-| 9 | Almacenamiento | objetos persistentes en disco |
+| 9 | ~~Interfaz gráfica propia~~ ✅ | |
+| 10 | Programas fuera del núcleo | módulos de Limine, initrd |
+| 11 | Almacenamiento | objetos persistentes en disco |

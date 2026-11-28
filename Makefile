@@ -26,9 +26,16 @@ endif
 #  -fno-pic                    código directo, sin indirecciones
 #  -ffunction-sections + --gc-sections   eliminar código no usado
 TEST ?= 0
+# Usuario y contraseña de la sesión (se guarda solo su HUELLA, nunca la clave)
+BEGA_USER ?= Arnau
+BEGA_PASSWORD ?= bega
+BEGA_TZ_MIN ?= 60
+# Entrada del menú por defecto (2 = modo detallado y pruebas)
+ISO_DEFAULT ?= 1
 CFLAGS := -O2 -std=c11 -ffreestanding -fno-builtin -nostdlib \
           -fstack-protector-strong -mstack-protector-guard=global \
           -fno-omit-frame-pointer -fno-stack-check -fno-pic -DBEGA_TEST=$(TEST) \
+          -DBEGA_TZ_MIN=$(BEGA_TZ_MIN) -Ibuild \
           -ffunction-sections -fdata-sections \
           -Wall -Wextra -Ikernel
 
@@ -48,7 +55,8 @@ LDFLAGS := -T linker.ld -nostdlib -static --gc-sections --no-pie -z max-page-siz
 USER_CFLAGS := -O2 -std=c11 -ffreestanding -fno-builtin -nostdlib -fno-stack-protector -fno-pic -Wall
 USER_x86_64  := --target=x86_64-unknown-none -mno-mmx -mno-sse -mno-sse2 -mno-80387
 USER_aarch64 := --target=aarch64-unknown-none -mgeneral-regs-only
-UPROGS  := hola mudo intruso bench fpu privilegiado eco cliente teclas
+UPROGS  := hola mudo intruso bench fpu privilegiado eco cliente teclas ui
+UI_SRC  := $(wildcard user/ui/*.c)
 
 ARCHS   := x86_64 aarch64
 KSRC    := $(wildcard kernel/*.c)
@@ -57,7 +65,7 @@ all: build/bega.iso
 
 # Kernel por arquitectura: build/bega-<arch>
 define KERNEL_RULES
-build/$(1)/%.o: kernel/%.c kernel/*.h
+build/$(1)/%.o: kernel/%.c kernel/*.h build/credentials.h
 	@mkdir -p $$(@D)
 	$$(CC) $$(CFLAGS) $$(CFLAGS_$(1)) -flto -c $$< -o $$@
 build/$(1)/arch-%.o: arch/$(1)/%.c kernel/*.h
@@ -66,6 +74,10 @@ build/$(1)/arch-%.o: arch/$(1)/%.c kernel/*.h
 build/$(1)/arch-%.S.o: arch/$(1)/%.S
 	@mkdir -p $$(@D)
 	$$(CC) $$(CFLAGS_$(1)) -c $$< -o $$@
+build/$(1)/user/ui.elf: $$(UI_SRC) user/ui/*.h user/bega.h user/user.ld
+	@mkdir -p $$(@D)/ui
+	for f in $$(UI_SRC); do $$(CC) $$(USER_CFLAGS) $$(USER_$(1)) -Iuser -c $$$$f -o $$(@D)/ui/$$$$(basename $$$$f).o || exit 1; done
+	$$(LD) -T user/user.ld -nostdlib -static --no-pie -z max-page-size=0x1000 $$(@D)/ui/*.o -o $$@
 build/$(1)/user/%.elf: user/%.c user/bega.h user/user.ld
 	@mkdir -p $$(@D)
 	$$(CC) $$(USER_CFLAGS) $$(USER_$(1)) -c $$< -o $$@.o
@@ -78,6 +90,11 @@ build/bega-$(1): build/$(1)/userbins.o $$(patsubst kernel/%.c,build/$(1)/%.o,$$(
 	$$(LD) $$(LDFLAGS) $$(filter %.o,$$^) -o $$@
 endef
 $(foreach a,$(ARCHS),$(eval $(call KERNEL_RULES,$(a))))
+
+# Huella de la contraseña (no se sube al repositorio: build/ está ignorado)
+build/credentials.h: Makefile tools/mkpasswd.py
+	@mkdir -p build
+	python3 tools/mkpasswd.py "$(BEGA_USER)" "$(BEGA_PASSWORD)" 20000 > $@
 
 # La fuente se genera una vez y queda en el repo (kernel/font.c)
 kernel/font.c:
@@ -92,7 +109,8 @@ build/bega.iso: $(foreach a,$(ARCHS),build/bega-$(a)) limine.conf build/limine-t
 	rm -rf build/iso && mkdir -p build/iso/boot/limine build/iso/EFI/BOOT
 	cp build/bega-x86_64 build/iso/boot/bega-x86-64
 	cp build/bega-aarch64 build/iso/boot/bega-aarch64
-	cp limine.conf vendor/limine/limine-bios.sys vendor/limine/limine-bios-cd.bin \
+	sed 's/^default_entry: .*/default_entry: $(ISO_DEFAULT)/' limine.conf > build/limine.conf
+	cp build/limine.conf vendor/limine/limine-bios.sys vendor/limine/limine-bios-cd.bin \
 	   vendor/limine/limine-uefi-cd.bin build/iso/boot/limine/
 	cp vendor/limine/BOOTX64.EFI vendor/limine/BOOTAA64.EFI \
 	   vendor/limine/BOOTRISCV64.EFI build/iso/EFI/BOOT/
