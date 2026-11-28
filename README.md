@@ -498,6 +498,19 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Bega Buscar** con diseño nuevo (barra redondeada, resultados como en un buscador moderno).
 - **Límites honestos:** sin `@font-face` (las fuentes web se sustituyen por sus genéricas), sin vídeo ni sonido todavía, `:hover` aún no cambia nada, y los vídeos de YouTube no se reproducen (YouTube los protege para que solo los abra su propio reproductor).
 
+### Versión 0.30 — Vídeo ✅
+- **Reproductor de vídeo MP4** en Bega Web: lector de MP4 propio (`user/ext/video.c`: cajas moov/trak/stbl, tiempos y posiciones de cada fotograma) + decodificador **H.264** h264bsd (Android Open Source Project, Apache 2.0, en `user/h264`).
+- Las etiquetas `<video>` de las páginas se pulsan para reproducir, pausar y volver a empezar; barra de progreso roja abajo. Abrir un `.mp4` directamente lo reproduce a pantalla completa en la ventana.
+- Descarga de hasta 96 MB por vídeo, con su propio tiempo de espera (4 minutos).
+- **Límites honestos:** sin sonido todavía (llega en la 0.31); solo H.264 *Baseline* (el perfil de muchos vídeos sencillos y de móvil). Los vídeos Main/High, WebM/VP9 y el streaming por fragmentos (YouTube, Netflix) aún no; Bega avisa de por qué no puede.
+
+### Versión 0.31 — Sonido ✅
+- **Controlador Intel High Definition Audio propio** (`kernel/audio.c`): colas CORB/RIRB para hablar con el códec, búsqueda en su grafo de una salida (auriculares, altavoz o línea) hasta un DAC, amplificadores sin silencio, y un flujo DMA en anillo de 64 KiB a 48 o 44,1 kHz, 16 bits estéreo. Es el sonido de casi todos los PC, de QEMU y de VMware.
+- Llamada al sistema `SYS_AUDIO` (información, empezar, escribir, parar, volumen); solo la interfaz tiene el permiso.
+- **Sonido de bienvenida** al entrar en el escritorio.
+- **MP3** con minimp3 (dominio público): abrir un `.mp3` en Bega Web muestra un reproductor; las etiquetas `<audio controls>` de las páginas también suenan (reproducir, pausa, volver a empezar, tiempo y barra de progreso).
+- **Límites honestos:** los vídeos MP4 siguen sin sonido (su audio va en AAC, que aún no decodifica); no hay control de volumen en Ajustes todavía.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|

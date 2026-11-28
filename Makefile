@@ -63,9 +63,9 @@ UPROGS  := hola mudo intruso bench fpu privilegiado eco cliente teclas ui
 UI_SRC  := $(wildcard user/ui/*.c)
 # QuickJS (motor de JavaScript completo, MIT) + biblioteca C mínima de Bega + matemáticas de musl (MIT)
 QJS_SRC := user/qjs/bega_js.c user/qjs/quickjs.c user/qjs/libregexp.c user/qjs/libunicode.c user/qjs/cutils.c user/qjs/dtoa.c \
-           user/ext/ext.c user/libc/libc.c $(wildcard user/libc/math/*.c)
+           user/ext/ext.c user/ext/video.c user/ext/mp3.c $(wildcard user/h264/*.c) user/libc/libc.c $(wildcard user/libc/math/*.c)
 QJS_CFLAGS := -O2 -ffreestanding -fno-builtin -nostdlib -fno-stack-protector -fno-pic -isystem user/libc/include \
-              -Iuser/libc/math -Iuser/ext -D__BEGA__ -D_GNU_SOURCE -DCONFIG_VERSION=\"2026-06-04\" -w
+              -Iuser/libc/math -Iuser/ext -Iuser/h264 -D__BEGA__ -D_GNU_SOURCE -DCONFIG_VERSION=\"2026-06-04\" -w
 
 ARCHS   := x86_64 aarch64
 KSRC    := $(wildcard kernel/*.c)
@@ -83,7 +83,7 @@ build/$(1)/arch-%.o: arch/$(1)/%.c kernel/*.h
 build/$(1)/arch-%.S.o: arch/$(1)/%.S
 	@mkdir -p $$(@D)
 	$$(CC) $$(CFLAGS_$(1)) -c $$< -o $$@
-build/$(1)/qjs.o: $$(QJS_SRC) user/libc/include/*.h user/qjs/*.h user/qjs/dom_js.h user/ext/*.h
+build/$(1)/qjs.o: $$(QJS_SRC) user/libc/include/*.h user/qjs/*.h user/qjs/dom_js.h user/ext/*.h user/ext/*.c
 	@rm -rf $$(@D)/qjs; mkdir -p $$(@D)/qjs
 	for f in $$(QJS_SRC); do $$(CC) $$(QJS_CFLAGS) $$(USER_$(1)) -c $$$$f -o $$(@D)/qjs/$$$$(basename $$$$f).o || exit 1; done
 	$$(LD) -r $$(@D)/qjs/*.o -o $$@
