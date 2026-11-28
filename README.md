@@ -407,6 +407,14 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Honestidad:** todavía no hay **HTTPS** (cifrado TLS), así que las webs que lo exigen muestran un aviso con la opción de leerlas a través de FrogFind. Tampoco hay imágenes, CSS ni JavaScript. El Monitor muestra la tarjeta y la IP.
 - **VMware Fusion:** si no aparece la red, en Configuración > Adaptador de red elige NAT y, con la VM apagada, pon `ethernet0.virtualDev = "e1000e"` en el archivo `.vmx`.
 
+### Versión 0.17 — HTTPS propio, navegador renovado, widgets y fluidez ✅
+- **TLS 1.3 escrito desde cero** (`user/ui/tls.c`): acuerdo de claves **X25519**, cifrado **ChaCha20-Poly1305**, huellas **SHA-256**, **HMAC** y **HKDF**. Bega Web ya abre webs `https://` como Wikipedia, DuckDuckGo o la portada de Google. Las primitivas se comprobaron contra una biblioteca de referencia y el saludo completo contra OpenSSL. **Límite honesto:** todavía no se verifica la cadena de certificados, así que la conexión va cifrada pero no se garantiza la identidad del servidor (no uses Bega Web para contraseñas).
+- **Aleatoriedad para las claves:** el núcleo mezcla con SHA-256 la entropía del hardware, el reloj de alta resolución y la llegada de paquetes (`NET_RANDOM`).
+- **Bega Web renovado:** inicio propio con saludo, búsqueda grande y accesos directos; **modo Lectura** (solo el contenido principal, sin menús ni barras laterales); **índice** de apartados para saltar dentro de la página; tiempo de lectura; candado de seguridad; dominio destacado en la barra; atrás, adelante, recargar y parar; título de la página en la ventana.
+- **Búsqueda:** las palabras sueltas se buscan en DuckDuckGo. La búsqueda de Google ya solo da resultados con JavaScript, así que Bega Web hace la misma búsqueda en DuckDuckGo y lo avisa.
+- **Widgets en el escritorio:** *Tiempo* (de donde estás, por la red propia), *Calendario* del mes, *Sistema* (procesador con su último minuto, memoria, red y fotogramas por segundo) y *Mei* (avisos con cuenta atrás y notas; clic para abrir Mei).
+- **Fluidez:** como mucho un fotograma cada 16 ms y los eventos del touchpad se agrupan; hasta 8 zonas de redibujo separadas (antes el reloj y la barra obligaban a repintar media pantalla cada segundo); sombras calculadas solo en el borde (antes, ~13 capas semitransparentes del tamaño de la ventana por fotograma); el navegador solo dibuja lo que se ve.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
@@ -416,5 +424,5 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 | 10 | ~~Programas fuera del núcleo + USB~~ ✅ | |
 | 11 | Almacenamiento | objetos persistentes en disco |
 | 12 | ~~Red y navegador (HTTP)~~ ✅ | |
-| 13 | HTTPS en el navegador | TLS 1.3, X25519, AES-GCM, certificados |
+| 13 | ~~HTTPS en el navegador~~ ✅ (cifrado) | falta: verificar certificados (RSA/ECDSA, raíces), AES-GCM |
 | 14 | Más tarjetas de red | virtio-net, vmxnet3 |
