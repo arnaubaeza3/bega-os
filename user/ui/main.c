@@ -17,14 +17,23 @@ u32 accent = C_TXT;
 static Surf fb, back, wall, glass, login_bg;
 static enum { ST_LOGIN, ST_DESKTOP, ST_SLEEP, ST_OFF } state = ST_LOGIN;
 static int mx, my, buttons;
-static int dmg_x0, dmg_y0, dmg_x1, dmg_y1, dmg_any;
+// Zonas a redibujar: hasta 8 rectángulos separados. Antes era uno solo que
+// abarcaba todo lo cambiado: el reloj (arriba a la izquierda) y la barra (abajo
+// en el centro) obligaban a repintar media pantalla cada segundo.
+#define NDMG 8
+static struct { int x0, y0, x1, y1; } dr[NDMG]; static int ndr;
+#define dmg_any (ndr > 0)
+int ui_fps, ui_ms;                                   // fotogramas por segundo y coste del más lento
+static int frames, worst;
 
 // ---------- Utilidades del sistema ----------
 void logmsg(const char *s) { bega_write(H_LOG, s, (u64)ustrlen(s)); }
 void *ui_alloc(u64 size) { i64 a = bega_mem_alloc(H_MEM, size); return a > 0 ? (void *)a : 0; }
 void info_refresh(void) { sc(SYS_INFO, h_sysinfo >= 0 ? h_sysinfo : H_DISPLAY, (i64)&info, 0); }
 
-static u64 now_secs(void) {
+u64 ui_now_secs(void);
+static u64 now_secs(void) { return ui_now_secs(); }
+u64 ui_now_secs(void) {
     if (!info.epoch) return 0;
     return info.epoch + bega_time() / 1000000000ull + (i64)info.tz_min * 60;
 }
@@ -53,13 +62,26 @@ void date_str(char *out) {
 }
 
 // ---------- Daño (zonas a redibujar) ----------
+static long area(int x0, int y0, int x1, int y1) { return (long)(x1 - x0) * (y1 - y0); }
 void damage(int x, int y, int w, int h) {
-    if (w <= 0 || h <= 0) return;
-    if (!dmg_any) { dmg_x0 = x; dmg_y0 = y; dmg_x1 = x + w; dmg_y1 = y + h; dmg_any = 1; return; }
-    if (x < dmg_x0) dmg_x0 = x;
-    if (y < dmg_y0) dmg_y0 = y;
-    if (x + w > dmg_x1) dmg_x1 = x + w;
-    if (y + h > dmg_y1) dmg_y1 = y + h;
+    int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y, x1 = x + w > screen_w ? screen_w : x + w, y1 = y + h > screen_h ? screen_h : y + h;
+    if (x0 >= x1 || y0 >= y1) return;
+    // unir con un rectángulo existente si la unión no desperdicia mucho
+    int best = -1; long bcost = 0;
+    for (int i = 0; i < ndr; i++) {
+        int ux0 = dr[i].x0 < x0 ? dr[i].x0 : x0, uy0 = dr[i].y0 < y0 ? dr[i].y0 : y0;
+        int ux1 = dr[i].x1 > x1 ? dr[i].x1 : x1, uy1 = dr[i].y1 > y1 ? dr[i].y1 : y1;
+        long extra = area(ux0, uy0, ux1, uy1) - area(dr[i].x0, dr[i].y0, dr[i].x1, dr[i].y1) - area(x0, y0, x1, y1);
+        if (best < 0 || extra < bcost) { best = i; bcost = extra; }
+    }
+    if (best >= 0 && (bcost <= 20000 || ndr == NDMG)) {
+        if (x0 < dr[best].x0) dr[best].x0 = x0;
+        if (y0 < dr[best].y0) dr[best].y0 = y0;
+        if (x1 > dr[best].x1) dr[best].x1 = x1;
+        if (y1 > dr[best].y1) dr[best].y1 = y1;
+        return;
+    }
+    dr[ndr].x0 = x0; dr[ndr].y0 = y0; dr[ndr].x1 = x1; dr[ndr].y1 = y1; ndr++;
 }
 static void damage_all(void) { damage(0, 0, screen_w, screen_h); }
 
@@ -285,7 +307,10 @@ static void draw_window_raw(Surf *s, struct win *w) {
     rrect(s, x, y, W, H, 12, C_PANEL, 255);
     fill(s, x + 1, y + TITLE_H, W - 2, 1, C_LINE);
     rrect_line(s, x, y, W, H, 12, 0xFFFFFF, act ? 26 : 14);
-    text(s, &B16, x + 16, y + 10, apps[w->app].name, act ? C_TXT : C_TXT3);
+    { const char *t = w->app == APP_WEB ? web_title() : apps[w->app].name;   // el navegador muestra el título de la página
+      char tt[96]; ustrcpy(tt, t, 96); int kx0, kw0; perm_pill(w, &kx0, &kw0);
+      while (ustrlen(tt) > 4 && x + 16 + text_w(&B16, tt) > kx0 - 16) { int l = ustrlen(tt); tt[l - 4] = 0; ustrcat(tt, "...", 96); }
+      text(s, &B16, x + 16, y + 10, tt, act ? C_TXT : C_TXT3); }
     // Permisos: la app solo puede tocar lo que dice esta lista
     int kx, kw; perm_pill(w, &kx, &kw);
     rrect(s, kx, y + 9, kw, 20, 10, w->show_perms ? C_TXT : C_PANEL2, 255);
@@ -533,7 +558,7 @@ static void draw_launcher_anim(Surf *s) {
 static void draw_desktop(Surf *s) {
     blit(s, 0, 0, &wall, 0, 0, screen_w, screen_h);
     int v = anim_vis(&ian);                                    // entrada: el escritorio aparece suave
-    if (fade_begin(s, 0, 0, 420, 170)) { draw_widget(s); fade_end(s, v * 255 / 256); }
+    if (fade_begin(s, 0, 0, 420, screen_h - ISLA_H - 40)) { draw_widget(s); widgets_draw(s); fade_end(s, v * 255 / 256); }
     for (int i = 0; i < nz; i++) if (!wins[zorder[i]].minimized) draw_window(s, &wins[zorder[i]]);
     if (v >= 256) draw_isla(s);
     else if (fade_begin(s, isla_x - 30, isla_y - 30, isla_w + 60, ISLA_H + 120)) {
@@ -581,9 +606,8 @@ static void draw_off(Surf *s, int reboot_msg) {
 // ================= Presentar en pantalla =================
 static int cur_x = -100, cur_y = -100;
 void present(void) {
-    if (dmg_any) {
-        int x0 = dmg_x0 < 0 ? 0 : dmg_x0, y0 = dmg_y0 < 0 ? 0 : dmg_y0;
-        int x1 = dmg_x1 > screen_w ? screen_w : dmg_x1, y1 = dmg_y1 > screen_h ? screen_h : dmg_y1;
+    for (int r = 0; r < ndr; r++) {
+        int x0 = dr[r].x0, y0 = dr[r].y0, x1 = dr[r].x1, y1 = dr[r].y1;
         if (x0 < x1 && y0 < y1) {
             s_clip(&back, x0, y0, x1, y1);
             if (state == ST_LOGIN) draw_login(&back);
@@ -595,8 +619,8 @@ void present(void) {
             s_noclip(&fb);
             if (cur_x < x1 && cur_x + CURSOR_W > x0 && cur_y < y1 && cur_y + CURSOR_H > y0) cursor_draw(&fb, cur_x, cur_y);
         }
-        dmg_any = 0;
     }
+    ndr = 0;
     if (cur_x != mx || cur_y != my) {                // mover el cursor: 2 rectángulos pequeños
         blit(&fb, cur_x, cur_y, &back, cur_x < 0 ? 0 : cur_x, cur_y < 0 ? 0 : cur_y, CURSOR_W, CURSOR_H);
         cur_x = mx; cur_y = my;
@@ -681,6 +705,7 @@ static void on_click(int x, int y) {
         return;
     }
     if (hi != -2) return;
+    if (!win_at(x, y) && widgets_click(x, y)) return;      // tarjetas del escritorio
     for (int i = nz - 1; i >= 0; i--) {                     // de arriba a abajo
         struct win *w = &wins[zorder[i]];
         if (w->minimized || w->closing || x < w->x || x >= w->x + w->w || y < w->y || y >= w->y + w->h) continue;
@@ -750,6 +775,8 @@ static void on_tick(void) {
     damage(isla_x, isla_y, isla_w, ISLA_H);
     mei_tick();
     damage(WG_X - 20, WG_Y - 20, WG_W + 40, WG_H + 40);     // el widget: reloj y cuenta atrás
+    widgets_tick();
+    ui_fps = frames; ui_ms = worst; frames = 0; worst = 0;
     if (toast_ttl > 0 && --toast_ttl == 0) anim_start(&tan, -1, 220);
     for (int a = 0; a < APP_COUNT; a++) if (wins[a].open && !wins[a].minimized && apps[a].tick) apps[a].tick(&wins[a]);
 }
@@ -797,21 +824,29 @@ int main(void) {
     logmsg("bega-ui: lista\n");
 
     struct { u16 type, code; i32 value; } ev[32];
-    u64 last_frame = 0;
+    u64 last_present = 0;
     for (;;) {
+        // Un fotograma como mucho cada 16 ms (60 fps): los eventos que lleguen mientras
+        // tanto (el touchpad manda cientos por segundo) se juntan en el mismo dibujo.
         frame_now = now_ms();
-        int animating = anims_step();
-        if (web_poll()) animating = 1;                 // el navegador está cargando: no esperar eventos
-        // Animando: recoger lo que haya SIN esperar, dibujar y dormir hasta el
-        // siguiente fotograma (16 ms = 60 fps). Si no, esperar al próximo evento.
-        i64 r = animating ? bega_recv_now(H_INPUT, ev, sizeof ev) : bega_recv(H_INPUT, ev, sizeof ev);
-        if (r == E_AGAIN) {
-            present();
-            u64 spent = now_ms() - frame_now;
-            if (spent < 16) bega_sleep(16 - spent);
-            last_frame = frame_now;
-            continue;
+        int busy = anims_step();
+        if (web_poll()) busy = 1;                       // el navegador está cargando
+        if (state == ST_DESKTOP && widgets_poll()) busy = 1;
+        int dirty = busy || dmg_any || cur_x != mx || cur_y != my;
+        if (dirty && frame_now - last_present >= 16) {
+            present(); last_present = frame_now; frames++;
+            int cost = (int)(now_ms() - frame_now); if (cost > worst) worst = cost;
+            dirty = busy;
         }
+        i64 r;
+        if (dirty || dmg_any || cur_x != mx || cur_y != my) {
+            r = bega_recv_now(H_INPUT, ev, sizeof ev);
+            if (r == E_AGAIN) {
+                u64 spent = now_ms() - last_present;
+                bega_sleep(spent < 16 ? 16 - spent : 1);
+                continue;
+            }
+        } else r = bega_recv(H_INPUT, ev, sizeof ev);
         if (r < 0) return 1;
         frame_now = now_ms();
         int n = (int)(recv_len(r) / 8);
@@ -847,8 +882,6 @@ int main(void) {
             if (ny < 0) ny = 0;
             if (nx != w->x || ny != w->y) { damage_win(w); w->x = nx; w->y = ny; damage_win(w); }
         }
-        present();
-        (void)last_frame;
     }
 }
 

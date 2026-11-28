@@ -116,6 +116,16 @@ int mei_next(char *out, int max) {
     ustrcpy(out, timers[bi].label, max); ustrcat(out, " - en ", max); ustrcat(out, d, max);
     return 2;
 }
+// Para el widget «Mei»: elemento i de la lista (primero avisos, luego notas).
+// Devuelve 1 aviso (con *left en segundos), 2 nota, 0 fin.
+int mei_item(int i, char *out, int max, u64 *left) {
+    u64 t = now_ns();
+    for (int k = 0; k < NT; k++) if (timers[k].due) {
+        if (i-- == 0) { ustrcpy(out, timers[k].label, max); *left = timers[k].due > t ? (timers[k].due - t + 999999999) / 1000000000 : 0; return 1; }
+    }
+    for (int k = nnotes - 1; k >= 0; k--) if (i-- == 0) { ustrcpy(out, notes[k], max); return 2; }
+    return 0;
+}
 static const char *skipw(const char *a) {
     while (*a == ' ') a++;
     static const char *fill_w[] = { "para ", "que ", "de ", "y ", 0 };

@@ -141,6 +141,11 @@ void web_click(struct win *w, int x, int y);
 void web_scroll(struct win *w, int d);
 void web_hover(struct win *w, int x, int y);
 int  web_poll(void);
+const char *web_title(void);
+void widgets_draw(Surf *s);
+void widgets_tick(void);
+int  widgets_poll(void);
+int  widgets_click(int x, int y);
 
 // Teclas (códigos estándar de Linux)
 #define K_ESC 1

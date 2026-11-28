@@ -13,8 +13,8 @@ const struct app apps[APP_COUNT] = {
                        480, 440, mei_open, mei_draw, mei_key, 0 },
     [APP_ABOUT]    = { "Acerca de Bega", "Leer la versión y el hardware",
                        420, 340, 0, about_draw, 0, 0 },
-    [APP_WEB]      = { "Bega Web", "Usar la red: conectarse a webs (HTTP)\nNo puede leer tus archivos ni tus contraseñas",
-                       900, 640, web_open, web_draw, web_key, 0, web_click, web_scroll },
+    [APP_WEB]      = { "Bega Web", "Usar la red: conectarse a webs (HTTP y HTTPS)\nNo puede leer tus archivos ni tus contraseñas",
+                       1100, 760, web_open, web_draw, web_key, 0, web_click, web_scroll },
 };
 
 // =================== Terminal ===================

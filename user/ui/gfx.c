@@ -114,9 +114,40 @@ void rrect_line(Surf *s, int x, int y, int w, int h, int r, u32 c, int a) {
 }
 
 // Sombra suave: capas que se van ensanchando con muy poca opacidad
+// Sombra suave con forma de rectángulo redondeado. Solo se pinta el ANILLO de
+// fuera: lo de dentro lo tapa la ventana. Antes se apilaban ~13 rectángulos
+// semitransparentes del tamaño de la ventana (millones de mezclas por fotograma);
+// ahora cada píxel del borde se calcula una vez, según su distancia a la forma.
+static int isq(int v) { if (v <= 0) return 0; int r = v < 64 ? 4 : v < 1024 ? 16 : 64; for (int i = 0; i < 6; i++) r = (r + v / r) / 2; while (r * r > v) r--; while ((r + 1) * (r + 1) <= v) r++; return r; }
 void shadow(Surf *s, int x, int y, int w, int h, int r, int size, int a) {
-    for (int i = size; i > 0; i -= 2)
-        rrect(s, x - i, y - i + size / 3, w + 2 * i, h + 2 * i, r + i, 0x000000, a * (size - i + 2) / (size * 4));
+    if (size <= 0 || a <= 0) return;
+    if (size > 96) size = 96;
+    int oy = size / 3, sy = y + oy;                       // la sombra cae un poco hacia abajo
+    int X0 = x - size, Y0 = sy - size, X1 = x + w + size, Y1 = sy + h + size;
+    if (X0 < s->cx0) X0 = s->cx0;
+    if (Y0 < s->cy0) Y0 = s->cy0;
+    if (X1 > s->cx1) X1 = s->cx1;
+    if (Y1 > s->cy1) Y1 = s->cy1;
+    if (X0 >= X1 || Y0 >= Y1) return;
+    int lut[97];
+    for (int d = 0; d <= size; d++) { int q = size - d; lut[d] = a * q * q / (size * size) * 7 / 10; }
+    for (int yy = Y0; yy < Y1; yy++) {
+        int py = yy - sy;
+        int dy = py < r ? r - py : py >= h - r ? py - (h - r - 1) : 0;
+        int covered = yy >= y + r && yy < y + h - r;          // filas donde la ventana tapa todo su ancho
+        u32 *row = P(s, 0, yy);
+        for (int xx = X0; xx < X1; xx++) {
+            if (covered && xx >= x && xx < x + w) { xx = x + w - 1; continue; }
+            int px = xx - x;
+            int dx = px < r ? r - px : px >= w - r ? px - (w - r - 1) : 0;
+            int d = (dx && dy) ? isq(dx * dx + dy * dy) - r : (dx > dy ? dx : dy) - r;
+            if (d >= size) continue;
+            int al = lut[d < 0 ? 0 : d];
+            if (al <= 0) continue;
+            u32 c = row[xx], k = (u32)(256 - al);
+            row[xx] = ((c & 0xFF00FF) * k >> 8 & 0xFF00FF) | ((c & 0x00FF00) * k >> 8 & 0x00FF00);
+        }
+    }
 }
 
 void vgrad(Surf *s, int x, int y, int w, int h, u32 c0, u32 c1) {
