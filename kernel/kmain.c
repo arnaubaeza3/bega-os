@@ -145,9 +145,13 @@ static u64 run_workers(u32 n) {
 }
 
 // ================= Programas de usuario (etapa 6) =================
-#define USERBIN(n) extern const u8 user_##n##_start[], user_##n##_end[];
-USERBIN(hola) USERBIN(mudo) USERBIN(intruso) USERBIN(bench) USERBIN(fpu) USERBIN(privilegiado) USERBIN(eco) USERBIN(cliente) USERBIN(teclas) USERBIN(ui)
-#define ELF(n) user_##n##_start, (u64)(user_##n##_end - user_##n##_start)
+// Los programas viven FUERA del núcleo, en el paquete que trae el cargador.
+static struct proc *spawnp(const char *name, const char *prog, struct handle *give, int n, u32 color) {
+    u64 len;
+    const u8 *elf = pkg_find(prog, &len);
+    if (!elf) { kprintf("[FALLO] Falta el programa '%s' en el paquete\n", prog); return NULL; }
+    return proc_spawn(name, elf, len, give, n, color);
+}
 
 static void launch_programs(void) {
     kprintf("\n[ -- ] Programas en MODO USUARIO (cada uno solo ve los handles que se le dan):\n");
@@ -158,18 +162,18 @@ static void launch_programs(void) {
     struct handle give_intruso[] = { con, { mem, R_ALLOC } };
     struct handle give_bench[] = { con };
 
-    proc_spawn("hola", ELF(hola), give_hola, 1, 0x67E8F9);
+    spawnp("hola", "hola", give_hola, 1, 0x67E8F9);
     task_sleep(1100);
-    proc_spawn("mudo", ELF(mudo), NULL, 0, 0xFFFFFF);         // SIN ningun handle
+    spawnp("mudo", "mudo", NULL, 0, 0xFFFFFF);         // SIN ningun handle
     task_sleep(300);
-    proc_spawn("intruso", ELF(intruso), give_intruso, 2, 0xFBBF24);
+    spawnp("intruso", "intruso", give_intruso, 2, 0xFBBF24);
     obj_put(mem);                                             // ya solo lo tiene el intruso
     task_sleep(800);
-    proc_spawn("fpu", ELF(fpu), give_bench, 1, 0xFBBF24);
+    spawnp("fpu", "fpu", give_bench, 1, 0xFBBF24);
     task_sleep(400);
-    proc_spawn("privilegiado", ELF(privilegiado), give_bench, 1, 0xFBBF24);
+    spawnp("privilegiado", "privilegiado", give_bench, 1, 0xFBBF24);
     task_sleep(400);
-    proc_spawn("bench", ELF(bench), give_bench, 1, 0xA78BFA);
+    spawnp("bench", "bench", give_bench, 1, 0xA78BFA);
     task_sleep(1500);
 
     // ---- Etapa 7: dos programas que se hablan por un canal ----
@@ -180,18 +184,18 @@ static void launch_programs(void) {
     struct handle give_eco[] = { { end_b, R_READ | R_WRITE } };
     struct handle give_cli[] = { { &console_object, R_WRITE | R_DUP | R_XFER }, { mem2, R_ALLOC },
                                  { end_a, R_READ | R_WRITE } };
-    proc_spawn("eco", ELF(eco), give_eco, 1, 0x34D399);
-    proc_spawn("cliente", ELF(cliente), give_cli, 3, 0x67E8F9);
+    spawnp("eco", "eco", give_eco, 1, 0x34D399);
+    spawnp("cliente", "cliente", give_cli, 3, 0x67E8F9);
     obj_put(end_a); obj_put(end_b); obj_put(mem2);           // ya solo los tienen ellos
     task_sleep(3000);
     ok(""); kprintf("Traspasos directos de CPU en el IPC: %u\n", sched_total(3));
     kprintf("\n  Etapa 7 completada: canales, permisos que viajan en mensajes y memoria compartida.\n");
     // ---- Etapa 8: teclado y ratón ----
     { extern int virtio_input_count(void);
-      kprintf("\n[ -- ] Entrada (%u virtio): pulsa teclas o mueve el raton (programa 'teclas'):\n",
-              (u64)virtio_input_count()); }
+      kprintf("\n[ -- ] Entrada (%u virtio, %u USB): pulsa teclas o mueve el raton (programa 'teclas'):\n",
+              (u64)virtio_input_count(), (u64)xhci_count()); }
     struct handle give_teclas[] = { { input_connect(), R_READ }, { &console_object, R_WRITE } };
-    proc_spawn("teclas", ELF(teclas), give_teclas, 2, 0xF0ABFC);
+    spawnp("teclas", "teclas", give_teclas, 2, 0xF0ABFC);
     obj_put(give_teclas[0].obj);
 
 }
@@ -215,9 +219,11 @@ static void launch_ui(void) {
         { mem, R_ALLOC },                   // 2: memoria (con cuota)
         { session_keyring(), R_READ | R_WRITE },   // 3: canal con el llavero (login)
         { &console_object, R_WRITE },       // 4: registro (puerto serie)
+        { obj_new(OBJ_NET), R_READ | R_WRITE },    // 5: red (navegador)
     };
     session_mark_ui_start();
-    proc_spawn("bega-ui", ELF(ui), give, 5, 0xFFFFFF);
+    spawnp("bega-ui", "ui", give, 6, 0xFFFFFF);
+    obj_put(give[5].obj);
     for (int i = 0; i < 4; i++) obj_put(give[i].obj);
     ui_tick_start();
 }
@@ -285,6 +291,11 @@ __attribute__((no_stack_protector)) void kmain(void) {
     __stack_chk_guard = arch_random();          // secreto distinto en cada arranque
     heap_init();
     memory_selftest();
+    {
+        u32 n = pkg_init();
+        if (n) kprintf("[ OK ] Paquete de programas: %u programas (%u KiB), fuera del nucleo\n", n, (u32)(pkg_bytes() >> 10));
+        else kprintf("[ !! ] No se encontro el paquete de programas (bega-*.pkg)\n");
+    }
     splash_progress(35);
     sched_init_cpu(&cpus[0]);
     arch_breakpoint();
@@ -299,8 +310,11 @@ __attribute__((no_stack_protector)) void kmain(void) {
     input_init();                               // virtio-input (PCI) + tarea de entrada
     arch_input_init();                          // PS/2 en x86
     { extern int virtio_input_count(void);
-      ok(""); kprintf("Entrada: %u dispositivos virtio-input%s\n", (u64)virtio_input_count(),
-                      arch_name()[0] == 'x' ? " + PS/2" : ""); }
+      ok(""); kprintf("Entrada: %u virtio-input, %u USB (xHCI)%s\n", (u64)virtio_input_count(),
+                      (u64)xhci_count(), arch_name()[0] == 'x' ? " + PS/2" : ""); }
+    net_init();                                 // tarjeta de red + pila TCP/IP
+    if (net_nic_name()) { ok(""); kprintf("Red: %s, pila TCP/IP propia (DHCP, DNS, TCP)\n", net_nic_name()); }
+    else kprintf("[ -- ] Red: no hay tarjeta compatible (e1000/e1000e)\n");
     ok(""); kprintf("%u nucleos en marcha, colas por nucleo + robo de trabajo, sin tick\n",
                     (u64)cpu_count);
     ok(""); kprintf("Protecciones: %s, canario de pila, pilas con guarda, heap verificado\n",

@@ -281,6 +281,7 @@ long syscall_dispatch(u64 num, u64 a0, u64 a1, u64 a2, u64 a3) {
     case SYS_VMO_MAP:      return sys_vmo_map(p, a0, a1);
     case SYS_INFO:         return sys_info(p, a0, a1);
     case SYS_POWER:        return sys_power(p, a0, a1);
+    case SYS_NET:          return sys_net(p, a0, a1, a2, a3);
     default:               return E_NOSYS;
     }
 }
