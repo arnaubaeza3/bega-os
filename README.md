@@ -577,7 +577,7 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Límites honestos:** sin `@font-face` (las fuentes web se sustituyen por sus genéricas), sin vídeo ni sonido todavía, `:hover` aún no cambia nada, y los vídeos de YouTube no se reproducen (YouTube los protege para que solo los abra su propio reproductor).
 
 ### Versión 0.30 — Vídeo ✅
-- **Reproductor de vídeo MP4** en Bega Web: lector de MP4 propio (`user/ext/video.c`: cajas moov/trak/stbl, tiempos y posiciones de cada fotograma) + decodificador **H.264** h264bsd (Android Open Source Project, Apache 2.0, en `user/h264`).
+- **Reproductor de vídeo MP4** en Bega Web: lector de MP4 propio (`user/ext/video.c`: cajas moov/trak/stbl, tiempos y posiciones de cada fotograma) + decodificador **H.264** h264bsd (en versiones anteriores; desde la 1.1 el decodificador es propio, `user/ext/avc*.c`).
 - Las etiquetas `<video>` de las páginas se pulsan para reproducir, pausar y volver a empezar; barra de progreso roja abajo. Abrir un `.mp4` directamente lo reproduce a pantalla completa en la ventana.
 - Descarga de hasta 96 MB por vídeo, con su propio tiempo de espera (4 minutos).
 - **Límites honestos:** sin sonido todavía (llega en la 0.31); solo H.264 *Baseline* (el perfil de muchos vídeos sencillos y de móvil). Los vídeos Main/High, WebM/VP9 y el streaming por fragmentos (YouTube, Netflix) aún no; Bega avisa de por qué no puede.
@@ -1125,6 +1125,17 @@ Tercera versión de **pulido**, a partir de un fallo de las pruebas de la 0.97:
 - **Fotos que no salían**: Bega guardaba cada foto a su tamaño original y tenía un límite de 200 MB por página. Una portada con 80 fotos de 1600×900 pasaba de 450 MB y las últimas se quedaban en blanco. Ahora cada foto se guarda al tamaño al que se ve en pantalla (reducida con media, sin dientes de sierra).
 - **Descargas más ligeras**: si la web ofrece varias versiones de una foto (`srcset` y `sizes`), Bega baja la del tamaño justo en vez de la grande. En webs como arnauserver.me, unas 10 veces menos datos.
 - **Estilos que se perdían**: si el servidor cortaba la conexión a mitad de un CSS, Bega lo daba por bueno y la parte final de la página salía sin estilo (enlaces azules, letra Times). Ahora una descarga incompleta cuenta como fallo y se reintenta: hasta 3 veces las hojas de estilo y 2 las imágenes.
+
+### Versión 1.1 — Vídeo H.264 y audio AAC propios ✅
+
+**Vídeo de verdad: decodificador H.264 completo y audio AAC, escritos desde cero.**
+
+- **H.264 propio** (`user/ext/avc*.c`): perfiles Baseline, Main y High (CAVLC y CABAC, fotogramas B con modo direct espacial y temporal, transformada 8x8, matrices de escala, predicción ponderada explícita e implícita, varias rebanadas y hasta 16 referencias). Sustituye a h264bsd, que solo entendía Baseline, así que ya se ven casi todos los MP4 de la web, que suelen ser High.
+  - Probado contra ffmpeg con 30 vídeos de x264 de todos los perfiles y opciones, hasta 1080p: idéntico píxel a píxel.
+  - En 1080p va a unos 20 fotogramas por segundo en un solo núcleo, sin ensamblador.
+- **Audio AAC propio** (`user/ext/aac.c`): AAC-LC con estéreo M/S y de intensidad, ruido (PNS), TNS y ventanas cortas. Idéntico a ffmpeg salvo redondeo (1/32768).
+- **Los MP4 suenan**: el reproductor de Bega Web lee la pista de sonido, la decodifica y sincroniza las imágenes con el reloj de la tarjeta de sonido.
+- **Lector de MP4 nuevo**: entiende también los MP4 por fragmentos (los del streaming), las listas de edición y el orden de presentación con fotogramas B. Es la base para Media Source Extensions, el siguiente paso hacia YouTube.
 
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
