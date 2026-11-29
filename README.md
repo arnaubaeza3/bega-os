@@ -603,6 +603,13 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Contador de fps honesto**: el Monitor cuenta solo los fotogramas que pintan algo; con todo quieto marca 1 fps (el reloj), no 60.
 - Arreglado: el nombre que sale al pasar el ratón por el dock se colocaba mal cuando había juegos sin instalar.
 
+### Versión 0.49 — Estabilidad: el guardián ✅
+- **Si la interfaz se cae, Bega se levanta sola.** El núcleo sigue vivo cuando un programa falla (eso ya era así); ahora además un **guardián** del núcleo ve que la interfaz ha muerto y la **vuelve a arrancar** en la pantalla de inicio, con el aviso «Bega se ha recuperado de un fallo. Tus archivos están a salvo.»
+- Por seguridad la sesión **no se hereda**: hay que volver a poner la contraseña. Los usuarios extra siguen ahí (el llavero confirma los que ya conocía).
+- Si falla 4 veces en un minuto, deja de insistir (para no entrar en bucle).
+- La memoria de la interfaz caída se libera entera (tras relanzarla, el Monitor marca lo mismo que al arrancar).
+- Para probarlo: en la Terminal, `simular-fallo`.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
