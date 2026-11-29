@@ -16,6 +16,16 @@ int  bv_open(const unsigned char *d, long n, int *w, int *h, int *nframes, int *
 const unsigned *bv_at(int t_ms, int *done);       // imagen del instante t (avanza en orden)
 void bv_close(void);
 const char *bv_error(void);
+int  bv_audio(const short **pcm, int *frames, int *rate);   // sonido del MP4 (estéreo), si lo tiene
+// MSE (Media Source Extensions): kind 1 vídeo, 2 audio
+void bv_mse_open(void); int bv_mse_active(void);
+int  bv_mse_append(int kind, const unsigned char *data, long n);
+void bv_mse_remove(int kind, double s, double e); void bv_mse_abort(int kind); void bv_mse_offset(int kind, double sec);
+int  bv_mse_buffered(int kind, int *ms_pairs, int max);
+void bv_mse_eos(int on); void bv_mse_set_duration(double sec); void bv_mse_seek(double sec);
+int  bv_mse_waiting(void); int bv_mse_eos_on(void); int bv_mse_size(int *w, int *h); int bv_mse_has(int kind);
+int  bv_mse_audio(const short **pcm, int *frames, int *rate, double *t0); void bv_mse_audio_trim(int frames);
+int  bv_duration(void);
 #endif
 // Audio MP3 (minimp3)
 int bm_decode(const unsigned char *d, int len, const short **out, int *frames, int *rate);
