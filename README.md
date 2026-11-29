@@ -710,6 +710,13 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Retroceso** borra la última cifra (antes lo borraba todo); Esc o la tecla C limpian.
 - **Ctrl+C** copia el número de la pantalla para pegarlo en cualquier sitio.
 
+### Versión 0.68 — Reloj: vueltas y alarmas ✅
+
+- **Cronómetro con vueltas**: «Vuelta» guarda el parcial y el total (hasta 20). Teclado: Espacio empieza/para, V marca vuelta, R reinicia.
+- **Nueva alarma sin escribir**: selector de hora y minutos con − / + y botón «Poner».
+- **Avisos y alarmas** en una columna propia, con el tiempo que falta y una × para cancelarlos.
+- El Reloj es más ancho (860×560) para que quepa todo.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
