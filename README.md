@@ -731,6 +731,13 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Teclado**: flechas para elegir, Intro para entrar en una carpeta o abrir el archivo en el Editor y Retroceso para subir.
 - Arreglo: copiar una carpeta dentro de sí misma ya no se queda colgado; ahora avisa.
 
+### Versión 0.71 — Editor: reemplazar, ir a línea y más ✅
+
+- **Reemplazar** (Ctrl+H): escribe qué buscar, Tab y por qué cambiarlo. Intro reemplaza uno y salta al siguiente; Mayús+Intro los reemplaza todos.
+- **Ir a la línea** (Ctrl+G) y **duplicar la línea** (Ctrl+D).
+- Los paréntesis, corchetes, llaves y comillas **se cierran solos**; si escribes el de cierre, salta el que ya está.
+- Terminal: `editar <archivo>` (o `nano`) lo abre en el Editor, y lo crea si no existe.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
