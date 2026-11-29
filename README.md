@@ -668,6 +668,13 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Mei sabe el tiempo**: «¿qué tiempo hace?» te dice temperatura, cielo, sensación térmica y humedad; «¿llueve?» o «¿cojo paraguas?» además te dice si hace falta.
 - Admite nombres con espacios y acentos (se envían bien codificados).
 
+### Versión 0.60 — Bienvenida ✅
+- **Una guía de 6 pasos la primera vez que entras** (`user/ui/welcome.c`): qué es Bega, el lanzador y Mei, ventanas y escritorios, Bega Web, tus cosas y los ajustes, con los atajos de teclado más útiles. Flechas, Intro o los botones para avanzar; Esc para cerrarla.
+- Solo sale una vez por usuario (se apunta en tu carpeta, `.bienvenida`); después la puedes abrir cuando quieras desde el lanzador escribiendo «Bienvenida». No ocupa sitio en el dock.
+
+### Resumen de 0.51 a 0.60
+Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
+
 ### Resumen de 0.30 a 0.50
 Vídeo y sonido de verdad (HD Audio), pestañas, formularios completos y JavaScript con cookies, descargas, fuentes web, ventanas que se encajan y 4 escritorios, centro de control, varios usuarios, archivos, editor, música, agenda, Mei 2, Tienda con juegos, Terminal con pestañas, rendimiento, el guardián que relanza la interfaz y la identidad de las webs.
 
