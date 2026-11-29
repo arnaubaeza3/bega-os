@@ -837,6 +837,29 @@ static void cc_tile(Surf *s, int x, int y, int w, const char *t, const char *sub
     text(s, &B16, x + 14, y + 12, t, on ? C_BG : C_TXT);
     text(s, &F16, x + 14, y + 33, sub, on ? 0x44444A : C_TXT3);
 }
+// ---- Selector de ventanas (Alt+Tab / Ctrl+Tab): iconos grandes; se cambia al soltar la tecla ----
+static int sw_on, sw_sel, sw_n, sw_list[APP_COUNT], sw_mod;    // sw_mod: 1 Alt, 2 Ctrl
+static void sw_rect(int *x, int *y, int *w, int *h) { int cw = 132; *w = sw_n * cw + 40; *h = 168; *x = (screen_w - *w) / 2; *y = screen_h / 2 - 84; }
+static void draw_switcher(Surf *s) {
+    if (!sw_on) return;
+    int x, y, w, h; sw_rect(&x, &y, &w, &h);
+    rrect(s, x + 4, y + 8, w, h, 26, 0x000000, 110); rrect(s, x, y, w, h, 26, C_PANEL, 245); rrect_line(s, x, y, w, h, 26, 0xFFFFFF, 30);
+    for (int i = 0; i < sw_n; i++) {
+        int cx = x + 20 + i * 132, a = sw_list[i];
+        if (i == sw_sel) rrect(s, cx + 6, y + 16, 120, 136, 18, C_HOVER, 255);
+        icon_ex(s, a + 1, cx + 30, y + 30, 72, i == sw_sel);
+        char nm[24]; ustrcpy(nm, apps[a].name, 14); if (ustrlen(apps[a].name) > 12) ustrcat(nm, "…", 24);
+        text_c(s, &F16, cx + 66, y + 116, nm, i == sw_sel ? C_TXT : C_TXT2);
+    }
+}
+static void sw_damage(void) { int x, y, w, h; sw_rect(&x, &y, &w, &h); damage(x - 20, y - 20, w + 50, h + 50); }
+static int sw_step(int mod, int back) {                       // otra pulsación de Tab
+    extern int ui_open_apps(int *, int);
+    if (!sw_on) { sw_n = ui_open_apps(sw_list, APP_COUNT); if (sw_n < 2) return 0; sw_on = 1; sw_mod = mod; sw_sel = back ? sw_n - 1 : 1; }
+    else sw_sel = (sw_sel + (back ? sw_n - 1 : 1)) % sw_n;
+    sw_damage(); return 1;
+}
+static void sw_finish(int go) { if (!sw_on) return; sw_damage(); sw_on = 0; if (go && sw_sel < sw_n) win_open(sw_list[sw_sel]); }
 static void draw_ccen(Surf *s) {
     if (!ccen) return;
     int x, y, h; cc_rect(&x, &y, &h);
@@ -940,6 +963,7 @@ static void draw_desktop(Surf *s) {
     draw_toast(s);
     draw_smenu(s);
     draw_ccen(s);
+    draw_switcher(s);
     draw_launcher_anim(s);
     if (shot_sel) {                                              // captura de una zona: oscurecer todo menos lo elegido
         int x, y, w, h;
@@ -1174,9 +1198,11 @@ static void on_key(int code, int val) {
     }
     if (super_down && val) { super_used = 1; if (code != 42 && code != 54 && code != 29 && code != 97) return; }
     if (code == 42 || code == 54) { shift = val != 0; ui_shift = shift; return; }
-    if (code == 29 || code == 97) { ctrl = val != 0; ui_ctrl = ctrl; return; }
+    if (code == 29 || code == 97) { ctrl = val != 0; ui_ctrl = ctrl; if (!val && sw_on && sw_mod == 2) sw_finish(1); return; }
     if (code == 100) { altgr = val != 0; return; }
-    if (code == 56) { alt = val != 0; return; }
+    if (code == 56) { alt = val != 0; if (!val && sw_on && sw_mod == 1) sw_finish(1); return; }
+    if (val && sw_on && code == K_ESC) { sw_finish(0); return; }
+    if (val && alt && code == 15 && state == ST_DESKTOP && !launcher) { sw_step(1, shift); return; }   // Alt+Tab
     if (!val) return;
     if (code == 58) { caps = !caps; return; }
     int cp = keymap(code);
@@ -1223,7 +1249,7 @@ static void on_key(int code, int val) {
         if (code == 50) { win_open(APP_MEI); return; }                     // Ctrl+M: Mei
         if (code == 20) { win_open(APP_TERMINAL); return; }                // Ctrl+T: Terminal
         if (code == 17 && focus >= 0) { win_close(focus); return; }        // Ctrl+W: cerrar ventana
-        if (code == 15 && nz > 1) { win_open(zorder[0]); return; }  // Ctrl+Tab
+        if (code == 15 && nz > 1) { sw_step(2, shift); return; }   // Ctrl+Tab: selector de ventanas
     }
     if (launcher) {
         if (code == K_ESC) launcher_toggle(0);

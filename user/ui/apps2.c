@@ -561,7 +561,7 @@ void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         text(s, &F16, px, py + 6, "Widgets del escritorio (tiempo, calendario, sistema, Mei)", C_TXT2);
         button(s, px, py + 36, 150, 36, ui_widgets_on ? "Activados" : "Desactivados", ui_widgets_on);
         text(s, &F16, px, py + 96, "Atajos: Ctrl+Espacio buscar · Ctrl+T Terminal · Ctrl+M Mei", C_TXT3);
-        text(s, &F16, px, py + 118, "Ctrl+W cerrar ventana · Ctrl+Tab cambiar · Ctrl+L bloquear", C_TXT3);
+        text(s, &F16, px, py + 118, "Ctrl+W cerrar ventana · Alt+Tab cambiar · Ctrl+L bloquear", C_TXT3);
         extern int ui_autolock; static const int LM[4] = { 0, 5, 15, 30 }; static const char *LN[4] = { "Nunca", "5 min", "15 min", "30 min" };
         text(s, &B16, px, py + 160, "Bloquear la pantalla si no la usas", C_TXT);
         for (int i = 0; i < 4; i++) button(s, px + i * 100, py + 190, 90, 34, LN[i], ui_autolock == LM[i]);
