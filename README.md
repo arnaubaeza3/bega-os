@@ -629,6 +629,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Al elegir uno**: si es texto o código se abre en el Editor; si es una imagen, una canción u otra cosa, se abre Archivos con él seleccionado y su vista previa.
 - **Cuentas al momento**: escribe «12*7» o «(3+4)/2» y el resultado aparece directamente, sin pulsar Intro.
 
+### Versión 0.53 — Tu foto de fondo ✅
+- **«Usar como fondo»** en Archivos, junto a la vista previa de cualquier imagen (PNG, JPEG, GIF o BMP): esa foto pasa a ser el fondo del escritorio y de la pantalla de inicio.
+- Se ajusta a la pantalla **llenándola sin deformarse** (recorta lo que sobra, centrada) y se oscurece un poco para que el reloj y los widgets se lean bien.
+- Se guarda una copia en tu carpeta (`.fondo`), así que sigue ahí aunque borres o muevas la original. En Ajustes puedes volver a los fondos de Bega cuando quieras.
+
 ### Resumen de 0.30 a 0.50
 Vídeo y sonido de verdad (HD Audio), pestañas, formularios completos y JavaScript con cookies, descargas, fuentes web, ventanas que se encajan y 4 escritorios, centro de control, varios usuarios, archivos, editor, música, agenda, Mei 2, Tienda con juegos, Terminal con pestañas, rendimiento, el guardián que relanza la interfaz y la identidad de las webs.
 
