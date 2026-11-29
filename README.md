@@ -783,6 +783,18 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - El candado enseña ahora la cadena comprobada (web ← intermedia ← ...).
 - Probado con una intermedia falsa: mismo nombre que la buena pero otra clave. Bega la rechaza y la buena sigue funcionando.
 
+### Versión 0.78 — Raíces de confianza ✅
+
+- **120 autoridades raíz de confianza** incluidas en el sistema (`roots.c`): las del almacén de Mozilla con claves RSA o EC P-256/P-384, como ISRG (Let's Encrypt), Google Trust Services, DigiCert, GlobalSign, Amazon, Sectigo y Microsoft.
+- La cadena se sigue **hasta una raíz**. Lo que el servidor mande de más por encima (raíces viejas, firmas cruzadas caducadas) no cuenta, para no romper webs bien configuradas.
+- **Raíces propias**: los certificados (.crt, .der o .pem) que pongas en `~/.raices` cuentan como de confianza. Sirve para tu propia autoridad o para pruebas.
+- **Candado de tres colores**:
+  - verde: verificada por una raíz;
+  - ámbar: cifrada, pero sin verificar;
+  - rojo: sin cifrar.
+  Al pulsarlo dice quién la verifica.
+- Probado con una raíz de pruebas en `~/.raices` (cadena web ← intermedia P-384 ← raíz RSA).
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
