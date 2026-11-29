@@ -658,6 +658,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Tamaños legibles**: 93 B, 120 KB, 3,4 MB. Retroceso sube a la carpeta de arriba.
 - La ventana es algo más ancha y la ruta se recorta si no cabe.
 
+### Versión 0.58 — Editor: deshacer y buscar ✅
+- **Ctrl+Z deshace** en el Editor: escribir, borrar, pegar y cortar. Las letras seguidas cuentan como una sola palabra, así que deshacer va palabra a palabra (hasta 256 pasos).
+- **Ctrl+F busca** sin distinguir mayúsculas: escribe lo que buscas, Intro salta a la siguiente coincidencia (y vuelve al principio al llegar al final) y la deja seleccionada. Si tenías algo seleccionado, se busca eso. Esc cierra la búsqueda.
+- La barra de abajo recuerda los atajos: Ctrl+S, Ctrl+Z y Ctrl+F.
+
 ### Resumen de 0.30 a 0.50
 Vídeo y sonido de verdad (HD Audio), pestañas, formularios completos y JavaScript con cookies, descargas, fuentes web, ventanas que se encajan y 4 escritorios, centro de control, varios usuarios, archivos, editor, música, agenda, Mei 2, Tienda con juegos, Terminal con pestañas, rendimiento, el guardián que relanza la interfaz y la identidad de las webs.
 
