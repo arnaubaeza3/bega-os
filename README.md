@@ -15,6 +15,41 @@ No arranca nativo en Macs con Apple Silicon: Apple no documenta su hardware.
 
 ---
 
+## Bega OS 1.0 de un vistazo
+
+La **1.0** es la primera versión completa: un sistema que se puede usar a diario para lo básico, hecho entero a mano.
+
+**El sistema por dentro**
+- Micronúcleo propio en C para **x86_64 y ARM64**: memoria virtual de 4 niveles, multinúcleo con colas por núcleo y robo de trabajo, sin tick.
+- Todo es un **objeto con permisos** (capabilities): cada app ve solo lo que le dieron; el botón «permisos» de cada ventana lo enseña.
+- Drivers propios: teclado y ratón (PS/2, USB xHCI, virtio), disco NVMe, sonido HD Audio, red Intel e1000e.
+- **Pila de red propia**: DHCP, DNS, TCP y **TLS 1.3** con criptografía hecha desde cero (SHA-2, RSA, ECDSA P-256/P-384) y comprobación de la cadena de certificados hasta las 116 raíces de Mozilla.
+- Protecciones: NX, WP, canario de pila, pilas con guarda, heap verificado; si la interfaz se cae, se vuelve a levantar sola sin perder tus archivos.
+
+**El escritorio**
+- Ventanas con animaciones, encaje a media pantalla, 4 escritorios, **Alt+Tab** y **menú del clic derecho**.
+- **Buscador** (Ctrl+Espacio): apps recientes, archivos, cuentas, instalar juegos y preguntar a Mei.
+- Centro de control, notificaciones, no molestar, luz nocturna, capturas de una zona.
+- **Pantalla de bloqueo** con reloj, avisos que llegan mientras no estás y control de la música.
+- Tema claro y oscuro, colores de acento, **fondo dinámico** que sigue al cielo y fondos con tus fotos.
+- **Accesibilidad**: alto contraste, menos movimiento y cursor grande.
+- Varios usuarios con contraseña, bloqueo automático.
+
+**Las apps**
+- **Bega Web**: navegador propio con pestañas, HTML y CSS, JavaScript (QuickJS), vídeo, marcadores, historial, buscar en la página y candado con el certificado.
+- **Mei**: asistente sin internet: avisos, agenda, música, cuentas, conversiones de unidades, notas, y **recuerda cosas de ti**.
+- **Archivos** (Papelera que restaura, copiar y pegar, ocultos con Ctrl+H), **Fotos**, **Notas**, **Editor**, **Terminal** (con tuberías y redirección), **Música**, **Agenda**, **Reloj**, **Calculadora**, **Monitor** y **Ajustes**.
+- **Tienda** con cinco juegos: Serpiente, 2048, Buscaminas, Bloques y Solitario.
+
+**Lo que aún no hace** (para ser honestos)
+- No tiene IPv6 ni Wi-Fi; la red es por cable (Intel e1000e) o la de la máquina virtual.
+- El navegador comprueba el certificado de la web principal, pero no el de cada recurso que carga, y no descarga intermedios que falten.
+- Solo claves RSA, P-256 y P-384 (no Ed25519 ni P-521).
+- El disco guardado es pequeño (4 MB) y no hay copia de seguridad fuera del equipo.
+- No arranca nativo en Macs con Apple Silicon (sí en máquina virtual).
+
+---
+
 ## Qué es Bega (y qué no es)
 
 Bega **no es Linux ni Windows**, ni una copia de ninguno. No lleva código de ellos y tiene un diseño propio:
@@ -992,6 +1027,25 @@ Tercera versión de **pulido**, a partir de un fallo de las pruebas de la 0.97:
 
 - **Esquinas redondeadas** en las miniaturas de Fotos y en la muestra del fondo «Dinámico» de Ajustes (antes eran cuadradas y desentonaban con el resto). Hay una función nueva en la librería gráfica, `round_corners`, que redondea cualquier cosa ya pintada con un borde suavizado.
 - Todo lo de la 0.87 a la 0.98, comprobado de nuevo en esta imagen.
+
+### Versión 1.0 — Bega OS 1.0 ✅
+
+**La primera versión completa.** Después de 99 versiones, Bega pasa a la 1.0: el sistema, el escritorio y las apps de arriba, todo probado junto en una misma imagen.
+
+- Arriba del todo de este README hay un resumen nuevo, **«Bega OS 1.0 de un vistazo»**, con lo que hace, cómo está hecho y lo que aún no hace.
+- La versión que enseñan la pantalla de inicio, «Acerca de Bega» y el arranque pasa a ser **1.0**.
+- Esta imagen es la 0.99 confirmada: no hay cambios de código desde la candidata más allá del número de versión, para que la 1.0 sea exactamente lo que se probó.
+
+### Resumen de 0.81 a 1.0
+
+- **Navegador**: buscar en la página (Ctrl+F).
+- **Escritorio**: Alt+Tab, menú del clic derecho, pantalla de bloqueo con avisos y música, buscador con apps recientes y con «Instalar…» para los juegos, fondo dinámico.
+- **Apps nuevas**: Solitario y **Fotos**.
+- **Mei**: conversiones de unidades y porcentajes, recuerda cosas de ti («recuerda que…», «¿qué sabes de mí?»), y ya no te quita el foco al poner música o instalar juegos.
+- **Archivos**: Papelera que restaura, archivos ocultos escondidos (Ctrl+H, `ls -a`).
+- **Terminal**: tuberías (`|`) y redirección (`>`, `>>`).
+- **Accesibilidad**: alto contraste, menos movimiento y cursor grande.
+- **Pulido**: guía de Bienvenida al día, tipografía «…» y comillas bien dibujadas, esquinas redondeadas, y una ronda de pruebas que cazó y arregló un cierre de la interfaz y dos sitios donde se perdía lo que escribías.
 
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
