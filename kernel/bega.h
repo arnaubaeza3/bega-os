@@ -15,7 +15,7 @@ typedef uint64_t u64;
 typedef int32_t  i32;
 typedef int64_t  i64;
 
-#define BEGA_VERSION "0.68"
+#define BEGA_VERSION "0.69"
 #define BEGA_AUTHOR  "Arnau"
 
 #define MAX_CPUS     64
