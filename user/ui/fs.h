@@ -32,4 +32,6 @@ int  fs_disk_status(char *out, int max);
 int  fs_save(void);
 void fs_mark_dirty(void);
 void fs_tick(void);
+int  cfg_get(const char *key, int def);     // ajustes con nombre en ~/.ajustes
+void cfg_set(const char *key, int v);
 #endif

@@ -297,3 +297,32 @@ int fs_save(void) {
 }
 void fs_mark_dirty(void) { dirty = 1; }
 void fs_tick(void) { if (dirty && root >= 0) fs_save(); }
+
+// ---- Ajustes con nombre: ~/.ajustes, una línea «clave=número» por ajuste ----
+static int cfg_file(int create) { int h = fs_home(), e, f = fs_lookup(h, ".ajustes"); if (f < 0 && create) f = fs_create(h, ".ajustes", 0, &e); return f; }
+static int cfg_find(struct fnode *f, const char *key, int *ls, int *le) {
+    int kl = 0; while (key[kl]) kl++;
+    for (int i = 0; i < f->size; ) { int j = i; while (j < f->size && f->data[j] != '\n') j++;
+        if (j - i > kl && f->data[i + kl] == '=') { int k = 0; while (k < kl && f->data[i + k] == key[k]) k++; if (k == kl) { *ls = i; *le = j; return 1; } }
+        i = j + 1; }
+    return 0;
+}
+int cfg_get(const char *key, int def) {
+    int fn = cfg_file(0); if (fn < 0) return def; struct fnode *f = &N[fn]; int a, b;
+    if (!f->data || !cfg_find(f, key, &a, &b)) return def;
+    int i = a; while (f->data[i] != '=') i++; i++; int neg = 0, v = 0; if (f->data[i] == '-') { neg = 1; i++; }
+    while (i < b && f->data[i] >= '0' && f->data[i] <= '9') v = v * 10 + f->data[i++] - '0';
+    return neg ? -v : v;
+}
+void cfg_set(const char *key, int v) {
+    int fn = cfg_file(1); if (fn < 0) return; struct fnode *f = &N[fn];
+    static char buf[2048]; int n = 0, a = -1, b = -1;
+    if (f->data && cfg_find(f, key, &a, &b)) { for (int i = 0; i < a && n < 1900; i++) buf[n++] = f->data[i]; }
+    else { for (int i = 0; f->data && i < f->size && n < 1900; i++) buf[n++] = f->data[i]; if (n && buf[n - 1] != '\n') buf[n++] = '\n'; }
+    for (int i = 0; key[i] && n < 1950; i++) buf[n++] = key[i];
+    buf[n++] = '='; if (v < 0) { buf[n++] = '-'; v = -v; }
+    char d[12]; int k = 0; do { d[k++] = (char)('0' + v % 10); v /= 10; } while (v); while (k) buf[n++] = d[--k];
+    if (a >= 0) { buf[n++] = '\n'; for (int i = b + 1; i < f->size && n < 2040; i++) buf[n++] = f->data[i]; }
+    else buf[n++] = '\n';
+    fs_write(fn, buf, n, 0); fs_mark_dirty();
+}
