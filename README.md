@@ -870,6 +870,13 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - Dentro de una tubería, `ls` saca un nombre por línea.
 - **Teclado**: Alt/Opción + tecla escribe los mismos símbolos que AltGr (en el Mac, Opción+1 es «|» y Opción+2 «@»).
 
+### Versión 0.86 — Solitario ✅
+
+- **Solitario** nuevo en la Tienda: el Klondike de siempre, robando de una en una, sobre un tapete verde con cartas y palos dibujados a mano.
+- Un clic elige una carta (o una escalera) y otro clic la pone donde quieras. Si pulsas otra vez la misma carta, se va sola a su montón de palo.
+- Cuenta los movimientos y te avisa al ganar con el tiempo que has tardado; N empieza otra partida.
+- Se instala desde la Tienda o diciéndole a Mei «instala solitario». Tiene su propio icono.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
