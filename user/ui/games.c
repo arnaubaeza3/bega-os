@@ -14,8 +14,9 @@ static const struct item CAT[] = {
     { APP_SNAKE, "Serpiente", "El clásico: come, crece y no te muerdas. Flechas para moverte, espacio para pausar.", "9 KB" },
     { APP_2048,  "2048", "Desliza las fichas con las flechas y junta números iguales hasta llegar a 2048.", "7 KB" },
     { APP_MINES, "Buscaminas", "Descubre las casillas sin pisar ninguna de las 10 minas. Marca con banderas.", "8 KB" },
+    { APP_BLOCKS, "Bloques", "Encaja las piezas que caen y completa líneas. Flechas para mover y girar, espacio para soltar.", "9 KB" },
 };
-#define NCAT 3
+#define NCAT 4
 static int bit_of(int a) { for (int i = 0; i < NCAT; i++) if (CAT[i].app == a) return 1 << i; return 0; }
 int app_installed(int a) { int b = bit_of(a); return !b || (fs_set[5] & b); }
 static void set_installed(int a, int on) {
@@ -70,8 +71,13 @@ int store_install_by_name(const char *n) {
     return -1;
 }
 
-static int best_get(int slot) { return fs_set[6] >> (slot * 16) & 0xFFFF; }
-static void best_put(int slot, int v) { if (v > 0xFFFF) v = 0xFFFF; if (v <= best_get(slot)) return; fs_set[6] = (fs_set[6] & ~(0xFFFF << (slot * 16))) | (v << (slot * 16)); fs_mark_dirty(); }
+// Récords: Serpiente y 2048 en fs_set[6]; Bloques en la mitad alta de fs_set[5] (la baja: apps instaladas)
+static int best_get(int slot) { u32 v = slot < 2 ? (u32)fs_set[6] : (u32)fs_set[5]; int sh = slot == 1 ? 16 : slot == 2 ? 16 : 0; return (int)(v >> sh & 0xFFFF); }
+static void best_put(int slot, int v) {
+    if (v > 0xFFFF) v = 0xFFFF; if (v <= best_get(slot)) return;
+    int *f = slot < 2 ? &fs_set[6] : &fs_set[5]; int sh = slot == 0 ? 0 : 16;
+    *f = (int)(((u32)*f & ~(0xFFFFu << sh)) | ((u32)v << sh)); fs_mark_dirty();
+}
 
 #define MN 9
 #define NMINES 10
@@ -105,8 +111,11 @@ static void sn_step(struct snake *g) {
     if (grow) { g->len++; g->score += 10; sn_food(g); }
 }
 static u64 mines_sec;
+int blocks_poll(void);
 int games_poll(void) {                                    // desde el bucle principal: avanzar la serpiente
     struct snake *g = SN; extern int win_visible(int a);
+    int bb = blocks_poll();
+    if (bb && (!g || g->dead || g->paused || !win_visible(APP_SNAKE))) return 1;
     if (MW && MW->state && win_visible(APP_MINES)) { struct mines *m = MW->state; if (m->started && !m->lost && !m->won && ms() / 1000 != mines_sec) { mines_sec = ms() / 1000; damage_win(MW); } }
     if (!g || g->dead || g->paused || !win_visible(APP_SNAKE)) return 0;
     int speed = 130 - g->len * 2; if (speed < 60) speed = 60;
@@ -243,5 +252,96 @@ void mines_click(struct win *w, int x, int y) {
     }
     if (g->mine[i]) { g->lost = 1; g->t1 = ms(); }
     else { mi_open(g, i); if (g->left == 0) { g->won = 1; g->t1 = ms(); int t = (int)((g->t1 - g->t0) / 1000); (void)t; } }
+    damage_win(w);
+}
+
+// ---------------- Bloques (piezas que caen) ----------------
+#define BW 10
+#define BH 20
+#define BC 26
+static const u16 SHAPES[7][4] = {                         // 4x4 en 16 bits, las 4 rotaciones
+    { 0x0F00, 0x2222, 0x00F0, 0x4444 },                   // I
+    { 0x8E00, 0x6440, 0x0E20, 0x44C0 },                   // J
+    { 0x2E00, 0x4460, 0x0E80, 0xC440 },                   // L
+    { 0x6600, 0x6600, 0x6600, 0x6600 },                   // O
+    { 0x6C00, 0x4620, 0x06C0, 0x8C40 },                   // S
+    { 0x4E00, 0x4640, 0x0E40, 0x4C40 },                   // T
+    { 0xC600, 0x2640, 0x0C60, 0x4C80 },                   // Z
+};
+static const u32 BCOL[8] = { 0, 0x4FC3F7, 0x5C6BC0, 0xFFA726, 0xFFEE58, 0x66BB6A, 0xAB47BC, 0xEF5350 };
+struct blocks { u8 b[BH][BW]; int p, r, x, y, next, score, lines, level, over, paused, started; u64 last; struct win *w; };
+static struct blocks *BK;
+static int bk_fits(struct blocks *g, int p, int r, int x, int y) {
+    u16 m = SHAPES[p][r];
+    for (int i = 0; i < 16; i++) if (m & (0x8000 >> i)) { int cx = x + (i & 3), cy = y + (i >> 2);
+        if (cx < 0 || cx >= BW || cy >= BH) return 0; if (cy >= 0 && g->b[cy][cx]) return 0; }
+    return 1;
+}
+static void bk_spawn(struct blocks *g) {
+    g->p = g->next; g->next = (int)(rnd() % 7); g->r = 0; g->x = 3; g->y = -1;
+    if (!bk_fits(g, g->p, g->r, g->x, g->y)) { g->over = 1; best_put(2, g->score / 10); }
+}
+static void bk_reset(struct blocks *g) {
+    for (int y = 0; y < BH; y++) for (int x = 0; x < BW; x++) g->b[y][x] = 0;
+    g->score = g->lines = 0; g->level = 1; g->over = 0; g->paused = 0; g->started = 0;
+    g->next = (int)(rnd() % 7); bk_spawn(g); g->last = ms();
+}
+void blocks_open(struct win *w) { if (!w->state) { BK = w->state = ui_alloc(sizeof(struct blocks)); bk_reset(BK); } BK = w->state; BK->w = w; }
+static void bk_lock(struct blocks *g) {
+    u16 m = SHAPES[g->p][g->r];
+    for (int i = 0; i < 16; i++) if (m & (0x8000 >> i)) { int cx = g->x + (i & 3), cy = g->y + (i >> 2); if (cy < 0) { g->over = 1; best_put(2, g->score / 10); return; } g->b[cy][cx] = (u8)(g->p + 1); }
+    int cleared = 0;
+    for (int y = BH - 1; y >= 0; y--) {
+        int full = 1; for (int x = 0; x < BW; x++) if (!g->b[y][x]) full = 0;
+        if (full) { cleared++; for (int k = y; k > 0; k--) for (int x = 0; x < BW; x++) g->b[k][x] = g->b[k - 1][x]; for (int x = 0; x < BW; x++) g->b[0][x] = 0; y++; }
+    }
+    static const int PTS[5] = { 0, 100, 300, 500, 800 };
+    g->score += PTS[cleared] * g->level; g->lines += cleared; g->level = 1 + g->lines / 10;
+    bk_spawn(g);
+}
+static void bk_down(struct blocks *g) { if (bk_fits(g, g->p, g->r, g->x, g->y + 1)) g->y++; else bk_lock(g); }
+int blocks_poll(void) {
+    struct blocks *g = BK; extern int win_visible(int a);
+    if (!g || g->over || g->paused || !g->started || !win_visible(APP_BLOCKS)) return 0;
+    int speed = 700 - (g->level - 1) * 60; if (speed < 90) speed = 90;
+    u64 t = ms(); if (t - g->last < (u64)speed) return 1;
+    g->last = t; bk_down(g); damage_win(g->w); return 1;
+}
+static void bk_cell(Surf *s, int x, int y, int sz, u32 c) { rrect(s, x + 1, y + 1, sz - 2, sz - 2, 5, c, 255); fill(s, x + 4, y + 3, sz - 8, 2, 0xFFFFFF); }
+void blocks_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
+    struct blocks *g = w->state; if (!g) return; (void)hh;
+    fill(s, x, y, ww, hh, C_PANEL);
+    int ox = x + 20, oy = y + 16;
+    rrect(s, ox - 4, oy - 4, BW * BC + 8, BH * BC + 8, 10, C_BG, 255);
+    for (int yy = 0; yy < BH; yy++) for (int xx = 0; xx < BW; xx++) if (g->b[yy][xx]) bk_cell(s, ox + xx * BC, oy + yy * BC, BC, BCOL[g->b[yy][xx]]);
+    if (!g->over) {
+        int gy = g->y; while (bk_fits(g, g->p, g->r, g->x, gy + 1)) gy++;            // sombra: dónde caerá
+        u16 m = SHAPES[g->p][g->r];
+        for (int i = 0; i < 16; i++) if (m & (0x8000 >> i)) { int cx = g->x + (i & 3), cy = gy + (i >> 2); if (cy >= 0) rrect_line(s, ox + cx * BC + 2, oy + cy * BC + 2, BC - 4, BC - 4, 5, BCOL[g->p + 1], 120); }
+        for (int i = 0; i < 16; i++) if (m & (0x8000 >> i)) { int cx = g->x + (i & 3), cy = g->y + (i >> 2); if (cy >= 0) bk_cell(s, ox + cx * BC, oy + cy * BC, BC, BCOL[g->p + 1]); }
+    }
+    int sx = ox + BW * BC + 28; char b[48], n[16];
+    text(s, &F16, sx, oy, "Siguiente", C_TXT3);
+    u16 nm = SHAPES[g->next][0]; for (int i = 0; i < 16; i++) if (nm & (0x8000 >> i)) bk_cell(s, sx + (i & 3) * 20, oy + 26 + (i >> 2) * 20, 20, BCOL[g->next + 1]);
+    text(s, &F16, sx, oy + 120, "Puntos", C_TXT3); text(s, &B24, sx, oy + 142, itoa_u(n, (u64)g->score), C_TXT);
+    text(s, &F16, sx, oy + 190, "Líneas", C_TXT3); text(s, &B16, sx, oy + 212, itoa_u(n, (u64)g->lines), C_TXT);
+    text(s, &F16, sx, oy + 246, "Nivel", C_TXT3); text(s, &B16, sx, oy + 268, itoa_u(n, (u64)g->level), C_TXT);
+    ustrcpy(b, "Récord ", 48); ustrcat(b, itoa_u(n, (u64)best_get(2) * 10), 48); text(s, &F16, sx, oy + 310, b, C_TXT3);
+    text(s, &F16, sx, oy + 360, "Izq./Der.: mover", C_TXT3); text(s, &F16, sx, oy + 382, "Arriba: girar", C_TXT3); text(s, &F16, sx, oy + 404 - 0, "Abajo: bajar", C_TXT3); text(s, &F16, sx, oy + 426, "Espacio: soltar", C_TXT3); text(s, &F16, sx, oy + 448, "P: pausa", C_TXT3);
+    const char *msg = g->over ? "Fin. Intro para otra partida." : !g->started ? "Pulsa una tecla para empezar." : g->paused ? "En pausa (P)." : 0;
+    if (msg) { int tw = text_w(&B16, msg) + 30; rrect(s, ox + BW * BC / 2 - tw / 2, oy + BH * BC / 2 - 22, tw, 44, 12, C_PANEL2, 240); text_c(s, &B16, ox + BW * BC / 2, oy + BH * BC / 2 - 9, msg, C_TXT); }
+}
+void blocks_key(struct win *w, int cp, int code) {
+    struct blocks *g = w->state; if (!g) return;
+    if (g->over) { if (code == K_ENTER) { bk_reset(g); g->started = 1; } damage_win(w); return; }
+    if (!g->started) { g->started = 1; g->last = ms(); damage_win(w); return; }
+    if (cp == 'p' || cp == 'P') { g->paused = !g->paused; g->last = ms(); damage_win(w); return; }
+    if (g->paused) return;
+    if (code == K_LEFT && bk_fits(g, g->p, g->r, g->x - 1, g->y)) g->x--;
+    else if (code == K_RIGHT && bk_fits(g, g->p, g->r, g->x + 1, g->y)) g->x++;
+    else if (code == K_DOWN) { bk_down(g); g->score++; g->last = ms(); }
+    else if (code == K_UP) { int nr = (g->r + 1) & 3; static const int kick[4] = { 0, -1, 1, 2 };
+        for (int k = 0; k < 4; k++) if (bk_fits(g, g->p, nr, g->x + kick[k], g->y)) { g->r = nr; g->x += kick[k]; break; } }
+    else if (cp == ' ') { int d = 0; while (bk_fits(g, g->p, g->r, g->x, g->y + 1)) { g->y++; d++; } g->score += d * 2; bk_lock(g); g->last = ms(); }
     damage_win(w);
 }

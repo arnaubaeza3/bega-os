@@ -362,6 +362,10 @@ void icon_ex(Surf *s, int kind, int x, int y, int n, int active) {
     case 16: {                                            // buscaminas: una mina
         int R = n / 7; rrect(s, x + m - R, y + m - R, 2 * R + 1, 2 * R + 1, R, w, 255);
         fill(s, x + m - R * 3 / 2, y + m, R * 3 + 1, u + 1, w); fill(s, x + m, y + m - R * 3 / 2, u + 1, R * 3 + 1, w); } break;
+    case 17: {                                            // bloques: una T y una pieza
+        int b = n / 7; for (int i = 0; i < 3; i++) rrect(s, x + m - b * 3 / 2 + i * (b + 1) - b / 2, y + m - b, b, b, b / 4, w, 255);
+        rrect(s, x + m - b / 2, y + m + 1, b, b, b / 4, w, 255);
+        rrect(s, x + m - b / 2 + b + 1, y + m + b + 2, b, b, b / 4, 0x4FC3F7, 255); } break;
     case 12: {                                            // agenda: hoja de calendario
         int L = n * 30 / 100; rrect_line(s, x + m - L, y + m - L + u, 2 * L, 2 * L - u, u * 2, w, 255);
         fill(s, x + m - L, y + m - L + u, 2 * L, n / 10, w);

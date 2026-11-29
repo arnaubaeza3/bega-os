@@ -23,10 +23,11 @@ const struct app apps[APP_COUNT] = {
     [APP_EDITOR]   = { "Editor", "Leer y escribir tus archivos de texto\nSin red", 900, 620, editor_open, editor_draw, editor_key, 0, editor_click, editor_scroll },
     [APP_MUSIC]    = { "Música", "Leer tus archivos MP3\nUsar el sonido\nSin red", 640, 560, music_open, music_draw, 0, music_tick, music_click, music_scroll },
     [APP_CALENDAR] = { "Agenda", "Leer y escribir tu agenda\nAvisarte a la hora de cada cita\nSin red", 820, 460, cal_open, cal_draw, cal_key, 0, cal_click, 0 },
-    [APP_STORE]    = { "Tienda", "Instalar y quitar apps de Bega\nSin red", 760, 430, store_open, store_draw, 0, 0, store_click, 0 },
+    [APP_STORE]    = { "Tienda", "Instalar y quitar apps de Bega\nSin red", 760, 540, store_open, store_draw, 0, 0, store_click, 0 },
     [APP_SNAKE]    = { "Serpiente", "Nada: es un juego", 620, 500, snake_open, snake_draw, snake_key, 0 },
     [APP_2048]     = { "2048", "Nada: es un juego", 460, 540, g2048_open, g2048_draw, g2048_key, 0 },
     [APP_MINES]    = { "Buscaminas", "Nada: es un juego", 420, 530, mines_open, mines_draw, mines_key, 0, mines_click, 0 },
+    [APP_BLOCKS]   = { "Bloques", "Nada: es un juego", 560, 600, blocks_open, blocks_draw, blocks_key, 0 },
     [APP_CLOCK]    = { "Reloj", "Leer la hora\nPoner avisos con Mei", 520, 470, clock_open, clock_draw, 0, clock_tick, clock_click, 0 },
 };
 

@@ -267,6 +267,7 @@ static int app_in(const char *q) {
     if (has(q, "serpiente") && app_installed(APP_SNAKE)) return APP_SNAKE;
     if (has(q, "2048") && app_installed(APP_2048)) return APP_2048;
     if (has(q, "buscaminas") && app_installed(APP_MINES)) return APP_MINES;
+    if (has(q, "bloques") && app_installed(APP_BLOCKS)) return APP_BLOCKS;
     if (has(q, "acerca") || has(q, "informacion")) return APP_ABOUT;
     if (has(q, "mei")) return APP_MEI;
     return -1;
@@ -287,7 +288,8 @@ static int actions(const char *q, char *out, int max) {
     // tienda: «instala el buscaminas»
     const char *ins = after_word(q, "instala");
     if (ins) {
-        while (!memcmp_s(ins, "el ") || !memcmp_s(ins, "la ") || !memcmp_s(ins, "un ")) ins += 3;
+        for (int r = 0; r < 3; r++) { static const char *art[] = { "el ", "la ", "los ", "las ", "un ", "una ", "juego ", "de ", 0 };
+            for (int k = 0; art[k]; k++) if (!memcmp_s(ins, art[k])) { ins += ustrlen(art[k]); break; } }
         int a = store_install_by_name(ins);
         if (a >= 0) { win_open(a); ustrcpy(out, "Instalado. Ya lo tienes en el dock: ", max); ustrcat(out, apps[a].name, max); ustrcat(out, ".", max); }
         else { win_open(APP_STORE); ustrcpy(out, "Eso no está en la Tienda. Te la abro para que veas lo que hay.", max); }
