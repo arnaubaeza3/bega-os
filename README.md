@@ -548,6 +548,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Centro de control** al pulsar el reloj del dock: **No molestar**, sonido activado/silenciado, **volumen** con barra deslizante (lo aplica el controlador HD Audio), cambiar de escritorio y mostrar u ocultar los widgets. Los ajustes se guardan.
 - **Centro de notificaciones**: las últimas 24 (Mei, temporizadores, descargas completadas, bienvenida...) con "hace 3 min"; punto en el reloj cuando hay alguna sin ver; "Borrar todo". Con No molestar, se guardan pero no saltan avisos (luna junto al reloj).
 
+### Versión 0.39 — Varios usuarios ✅
+- **Usuarios nuevos** en Ajustes ▸ Usuarios (hasta 9): nombre y contraseña, autorizado con la contraseña del administrador (el usuario de fábrica). También se pueden borrar.
+- **El llavero del núcleo** comprueba a todos: guarda de cada usuario una **sal aleatoria y la huella** de su contraseña (la misma derivación lenta que la del administrador), nunca la contraseña. La interfaz guarda esas huellas en el disco (`/.usuarios`) y se las devuelve al llavero en cada arranque, **antes** del primer login (después ya no acepta más).
+- **Pantalla de entrada** con los usuarios para elegir (flechas o clic) y **carpeta personal propia** para cada uno (`/home/<nombre>` con Documentos, Descargas e Imágenes). Al cambiar de usuario se cierran las ventanas del anterior.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
