@@ -64,6 +64,7 @@ extern int ui_big_cursor, ui_contrast, ui_reduce_motion;   // accesibilidad
 #define CURSOR_W (ui_big_cursor ? 24 : 12)
 #define CURSOR_H (ui_big_cursor ? 38 : 19)
 void ui_set_access(int contrast, int motion, int cursor);
+void round_corners(Surf *s, int x, int y, int w, int h, int r, u32 bg);
 
 // ---- Utilidades ----
 int  ustrlen(const char *s);

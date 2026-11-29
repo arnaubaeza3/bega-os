@@ -113,6 +113,7 @@ void photos_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
             for (int yy = cy > s->cy0 ? cy : s->cy0, y1 = y + 56 > s->cy0 ? y + 56 : s->cy0; yy < cy + TS && yy < s->cy1; yy++) { if (yy < y1) continue;
                 u32 *dst = s->px + (long)yy * s->stride; const u32 *src = th + (yy - cy) * TS;
                 for (int xx = cx > s->cx0 ? cx : s->cx0; xx < cx + TS && xx < s->cx1; xx++) dst[xx] = src[xx - cx]; }
+            if (cy >= y + 56) round_corners(s, cx, cy, TS, TS, 10, C_PANEL);
         } else { rrect(s, cx, cy, TS, TS, 10, C_PANEL2, 255); text_c(s, &F16, cx + TS / 2, cy + TS / 2 - 9, p->ok[i] < 0 ? "?" : "...", C_TXT3); }
     }
     if (pending) damage_win(w);                                     // quedan miniaturas: se siguen haciendo en el próximo fotograma

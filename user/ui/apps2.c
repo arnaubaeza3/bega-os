@@ -584,7 +584,7 @@ void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         for (int i = 0; i < 7; i++) { if (i == 5) continue;           // 5 es «tu foto» (desde Archivos o Fotos)
             int bx = px + (i == 6 ? 5 : i) * 92;
             if (i == 6) { for (int k = 0; k < 54; k++) { static const u32 G[4] = { 0x4A3020, 0x1E3A6A, 0x5A2A3A, 0x1A1D45 }; int seg = k * 3 / 54, f = (k * 3 % 54) * 255 / 54; extern u32 mix(u32, u32, int);
-                    u32 c = mix(G[seg], G[seg + 1], f); fill(s, bx + 4, py + k, 72, 1, c); } rrect_line(s, bx, py, 80, 54, 10, C_PANEL, 255); rrect_line(s, bx + 1, py + 1, 78, 52, 9, C_PANEL, 255); }
+                    u32 c = mix(G[seg], G[seg + 1], f); fill(s, bx, py + k, 80, 1, c); } round_corners(s, bx, py, 80, 54, 10, C_PANEL); }
             else rrect(s, bx, py, 80, 54, 10, WALLC[i], 255);
             if (ui_wallpaper == i) rrect_line(s, bx - 3, py - 3, 86, 60, 12, C_TXT, 255);
             text_c(s, &F16, bx + 40, py + 62, WALLS[i == 6 ? 5 : i], ui_wallpaper == i ? C_TXT : C_TXT2);

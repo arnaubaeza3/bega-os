@@ -455,3 +455,14 @@ void utf8_backspace(char *buf, int *len) {
 int text_s(Surf *s, const struct font *f, int x, int y, const char *str, u32 c, int k) { (void)k; return text(s, f, x, y, str, c); }
 
 // El compilador puede emitir llamadas a memset/memcpy (p. ej. al inicializar arrays)
+
+// Redondear las esquinas de algo ya pintado (una foto, un degradado): fuera del radio se pinta el fondo
+void round_corners(Surf *s, int x, int y, int w, int h, int r, u32 bg) {
+    for (int j = 0; j < r; j++) for (int i = 0; i < r; i++) {
+        int dx = r - i, dy = r - j; int d2 = dx * dx + dy * dy, R2 = r * r; if (d2 <= R2) continue;
+        int al = d2 >= (r + 1) * (r + 1) ? 255 : 160;           // un poco suave en el borde
+        int px[4] = { x + i, x + w - 1 - i, x + i, x + w - 1 - i }, py[4] = { y + j, y + j, y + h - 1 - j, y + h - 1 - j };
+        for (int k = 0; k < 4; k++) if (px[k] >= s->cx0 && px[k] < s->cx1 && py[k] >= s->cy0 && py[k] < s->cy1) {
+            u32 *p = s->px + (long)py[k] * s->stride + px[k]; *p = al == 255 ? bg : mix(*p, bg, al); }
+    }
+}
