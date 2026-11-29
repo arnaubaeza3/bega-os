@@ -930,6 +930,20 @@ Además, el texto ya dibuja bien la tipografía que la fuente no tenía: los pun
 - **En la barra de título de una ventana**: Minimizar, Pantalla completa (o volver), Mitad izquierda, Mitad derecha y Cerrar.
 - Se resalta al pasar el ratón, se coloca solo para no salirse de la pantalla, y se cierra con Esc o con un clic fuera.
 
+### Versión 0.93 — Bienvenida al día ✅
+
+La guía de **Bienvenida** se pone al día con todo lo nuevo (ahora son 8 pasos):
+
+- **Busca y pregunta**: apps recientes en el buscador y conversiones de unidades con Mei.
+- **Mei te conoce** (paso nuevo): «recuerda que…», «¿qué sabes de mí?», «llámame…», «olvida todo».
+- **Ventanas y escritorios**: Alt+Tab y el menú del clic derecho.
+- **Navega por internet**: buscar en la página (Ctrl+F) y qué significa el candado verde ahora que Bega comprueba los certificados hasta una raíz de confianza.
+- **Tus fotos y tus cosas**: la app Fotos, la Papelera que restaura y el Solitario.
+- **A tu gusto**: Accesibilidad.
+- **Para curiosos** (paso nuevo): tuberías en la Terminal, el Monitor por núcleos y la pantalla de bloqueo con avisos y música.
+
+Se abre sola la primera vez que entras; luego, desde el buscador («Bienvenida») o con `abrir bienvenida` en la Terminal.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
