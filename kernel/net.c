@@ -271,7 +271,7 @@ static void dns_input(const u8 *m, u32 n) {
 }
 
 // ---- TCP ----
-#define NSOCK 8
+#define NSOCK 32                                          // la web abre varias a la vez (página, imágenes, conexiones en reserva)
 #define RXB (64 * 1024)
 #define TXB (16 * 1024)
 enum { T_FREE, T_SYN, T_EST, T_FIN_WAIT, T_CLOSED_PEER, T_DONE, T_ERR };
@@ -281,6 +281,7 @@ struct sock {
     u8 *rxb; u32 rx_head, rx_len;                         // datos recibidos aún no leídos
     u8 *txb; u32 tx_len;                                  // datos enviados aún sin ACK (desde snd_una)
     u64 rto_t; int tries; int fin_sent;
+    u64 used;                                             // última vez que su dueño la tocó (para recuperar las abandonadas)
 };
 static struct sock socks[NSOCK];
 static u16 next_port = 49152;
@@ -484,6 +485,12 @@ long sys_net(struct proc *p, u64 h, u64 opsock, u64 a, u64 b) {
         if (!my_ip) return E_AGAIN;
         long r = E_QUOTA;
         { LOCK();
+          int any = 0; for (int i = 0; i < NSOCK; i++) if (socks[i].st == T_FREE) any = 1;
+          if (!any) {                                     // todas ocupadas: recuperar la que lleva más rato sin que nadie la use (> 2 min),
+              int old = -1; u64 now = now_ms();           // p. ej. las de una interfaz que se cayó y se volvió a levantar
+              for (int i = 0; i < NSOCK; i++) if (now - socks[i].used > 120000 && (old < 0 || socks[i].used < socks[old].used)) old = i;
+              if (old >= 0) { struct sock *o = &socks[old]; if (o->st == T_EST || o->st == T_CLOSED_PEER) tcp_out(o, 0x14, o->snd_nxt, 0, 0); o->st = T_FREE; }   // RST
+          }
           for (int i = 0; i < NSOCK; i++) if (socks[i].st == T_FREE) {
               struct sock *s = &socks[i];
               if (!s->rxb) { s->rxb = kmalloc(RXB); s->txb = kmalloc(TXB); }
@@ -492,7 +499,7 @@ long sys_net(struct proc *p, u64 h, u64 opsock, u64 a, u64 b) {
               if (next_port > 65000) next_port = 49152;
               u32 iss = (u32)arch_random() ^ (u32)arch_time_ns();
               s->snd_una = iss; s->snd_nxt = iss; s->rcv_nxt = 0; s->peer_win = 1400;
-              s->rx_head = s->rx_len = 0; s->tx_len = 0; s->tries = 0; s->fin_sent = 0;
+              s->rx_head = s->rx_len = 0; s->tx_len = 0; s->tries = 0; s->fin_sent = 0; s->used = now_ms();
               tcp_out(s, 0x02, iss, 0, 0);
               s->snd_nxt = iss + 1;                       // el SYN ocupa 1 número de secuencia
               s->rto_t = now_ms() + 1000;
@@ -503,6 +510,7 @@ long sys_net(struct proc *p, u64 h, u64 opsock, u64 a, u64 b) {
     }
     if (si >= NSOCK || socks[si].st == T_FREE) return E_BADHANDLE;
     struct sock *s = &socks[si];
+    s->used = now_ms();
     if (op == NET_STATE) { long r; { LOCK(); r = s->st == T_SYN ? 0 : s->st == T_EST ? 1 : s->st == T_ERR ? s->err : 2; UNLOCK(); } return r; }
     if (op == NET_SEND) {
         u8 tmp[2048]; if (b > sizeof tmp) b = sizeof tmp;
