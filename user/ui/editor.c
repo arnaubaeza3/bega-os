@@ -5,7 +5,22 @@ void *malloc(unsigned long n); void free(void *p);
 extern int ui_ctrl, ui_shift;
 static void mcpy(void *d, const void *s, int n) { for (int i = 0; i < n; i++) ((char *)d)[i] = ((const char *)s)[i]; }
 #define EMAX (512 * 1024)
-struct ed { char *b; int len, cur, top, node, dirty, lang, sel; char name[48], msg[80]; u64 msg_t; };
+struct ed { char *b; int len, cur, top, node, dirty, lang, sel; char name[48], msg[80]; u64 msg_t; int find, fl; char fq[64]; };
+// Deshacer (Ctrl+Z): cada cambio se apunta (insertar o borrar, dónde y qué texto)
+#define NUNDO 256
+#define UPOOL (256 * 1024)
+static struct { int ins, at, n, off; } U[NUNDO]; static int nu, upool_used, undoing; static char *upool;
+static void undo_rec(int ins, int at, const char *t, int n) {
+    if (undoing || n <= 0) return;
+    if (!upool) upool = ui_alloc(UPOOL); if (!upool) return;
+    if (n > UPOOL / 4) { nu = 0; upool_used = 0; return; }                    // cambio enorme: se olvida el historial
+    if (nu > 0 && ins && U[nu - 1].ins && U[nu - 1].at + U[nu - 1].n == at && n == 1 && t[0] != '\n' && t[0] != ' ' && U[nu - 1].off + U[nu - 1].n == upool_used && upool_used < UPOOL) {
+        upool[upool_used++] = t[0]; U[nu - 1].n++; return;                    // letras seguidas: una sola palabra que deshacer
+    }
+    if (nu == NUNDO || upool_used + n > UPOOL) { nu = 0; upool_used = 0; }
+    for (int i = 0; i < n; i++) upool[upool_used + i] = t[i];
+    U[nu].ins = ins; U[nu].at = at; U[nu].n = n; U[nu].off = upool_used; upool_used += n; nu++;
+}
 static struct ed *E_;
 static int lang_of(const char *n) {
     int l = ustrlen(n);
@@ -15,10 +30,27 @@ static int lang_of(const char *n) {
     if (l > 5 && !ustrcmp_(n + l - 5, ".html")) return 4;
     return 0;
 }
+static void ins(struct ed *e, const char *s, int n); static void del(struct ed *e, int at, int n);
+static void undo(struct ed *e) {
+    if (!nu) { ustrcpy(e->msg, "Nada que deshacer", 80); e->msg_t = bega_time() / 1000000; return; }
+    nu--; undoing = 1;
+    if (U[nu].ins) { del(e, U[nu].at, U[nu].n); e->cur = U[nu].at; }
+    else { e->cur = U[nu].at; ins(e, upool + U[nu].off, U[nu].n); }
+    upool_used = U[nu].off; undoing = 0; e->sel = -1;
+}
+static int find_next(struct ed *e) {                    // Ctrl+F: la siguiente vez que aparece (sin distinguir mayúsculas)
+    if (!e->fl) return 0;
+    for (int k = 0; k < e->len; k++) {
+        int p = (e->cur + 1 + k) % e->len, j = 0;
+        while (j < e->fl && p + j < e->len && ((e->b[p + j] | 32) == (e->fq[j] | 32) || e->b[p + j] == e->fq[j])) j++;
+        if (j == e->fl) { e->sel = p; e->cur = p + e->fl; return 1; }
+    }
+    return 0;
+}
 static void load(struct ed *e, int node) {
     struct fnode *n = fs_node(node); e->len = 0; e->cur = 0; e->top = 0; e->dirty = 0; e->node = node;
     if (n && !n->dir) { int l = n->size < EMAX - 1 ? n->size : EMAX - 1; if (n->data) mcpy(e->b, n->data, l); e->len = l; ustrcpy(e->name, n->name, 48); }
-    e->b[e->len] = 0; e->lang = lang_of(e->name); e->sel = -1;
+    e->b[e->len] = 0; e->lang = lang_of(e->name); e->sel = -1; nu = 0; upool_used = 0;
 }
 void editor_open_node(int node);
 void editor_open(struct win *w) {
@@ -47,11 +79,13 @@ static int line_of(struct ed *e, int p) { int n = 0; for (int i = 0; i < p; i++)
 static int pos_of_line(struct ed *e, int ln) { int p = 0; while (ln > 0 && p < e->len) { if (e->b[p] == '\n') ln--; p++; } return p; }
 static void ins(struct ed *e, const char *s, int n) {
     if (e->len + n >= EMAX - 1) return;
+    undo_rec(1, e->cur, s, n);
     for (int i = e->len - 1; i >= e->cur; i--) e->b[i + n] = e->b[i];
     mcpy(e->b + e->cur, s, n); e->len += n; e->cur += n; e->b[e->len] = 0; e->dirty = 1;
 }
 static void del(struct ed *e, int at, int n) {
     if (at < 0 || at + n > e->len) return;
+    undo_rec(0, at, e->b + at, n);
     for (int i = at; i + n < e->len; i++) e->b[i] = e->b[i + n];
     e->len -= n; e->b[e->len] = 0; e->dirty = 1;
 }
@@ -126,18 +160,28 @@ void editor_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     // barra de estado
     int by = y + hh - sb; fill(s, x, by, ww, sb, C_PANEL2);
     char st[160], nb[16]; ustrcpy(st, e->name, 160); if (e->dirty) ustrcat(st, "  ·  sin guardar", 160);
-    text(s, &F16, x + 12, by + 5, st, C_TXT2);
+    if (e->find) { ustrcpy(st, "Buscar: ", 160); ustrcat(st, e->fq, 160); ustrcat(st, "_   (Intro: siguiente · Esc: cerrar)", 160); text(s, &F16, x + 12, by + 5, st, C_TXT); }
+    else text(s, &F16, x + 12, by + 5, st, C_TXT2);
     ustrcpy(st, "Ln ", 160); ustrcat(st, itoa_u(nb, (u64)(cl + 1)), 160); ustrcat(st, ", Col ", 160); ustrcat(st, itoa_u(nb, (u64)(e->cur - line_start(e, e->cur) + 1)), 160);
     static const char *LN[] = { "Texto", "C", "JavaScript", "Python", "HTML" };
-    ustrcat(st, "   ", 160); ustrcat(st, LN[e->lang], 160); ustrcat(st, "   Ctrl+S guardar", 160);
+    ustrcat(st, "   ", 160); ustrcat(st, LN[e->lang], 160); ustrcat(st, "   Ctrl+S guardar · Ctrl+Z deshacer · Ctrl+F buscar", 160);
     if (e->msg[0] && bega_time() / 1000000 - e->msg_t < 2500) { ustrcpy(st, e->msg, 160); }
     text(s, &F16, x + ww - 12 - text_w(&F16, st), by + 5, st, C_TXT3);
 }
 void editor_key(struct win *w, int cp, int code) {
     struct ed *e = w->state; if (!e) return;
+    if (e->find && !ui_ctrl) {                                            // escribiendo lo que se busca
+        if (code == K_ESC) e->find = 0;
+        else if (code == K_ENTER) { if (!find_next(e)) { ustrcpy(e->msg, "No aparece", 80); e->msg_t = bega_time() / 1000000; } }
+        else if (code == K_BACKSPACE) utf8_backspace(e->fq, &e->fl);
+        else if (cp >= 32) utf8_put(e->fq, &e->fl, 60, cp);
+        damage_win(w); return;
+    }
     if (ui_ctrl) {
         if (code == 31) save(e);                                          // Ctrl+S
         else if (code == 30) { e->sel = 0; e->cur = e->len; }             // Ctrl+A: todo
+        else if (code == 44) undo(e);                                     // Ctrl+Z: deshacer
+        else if (code == 33) { e->find = 1; if (e->sel >= 0) { int a = e->sel < e->cur ? e->sel : e->cur, b = e->sel < e->cur ? e->cur : e->sel; if (b - a < 60) { mcpy(e->fq, e->b + a, b - a); e->fq[b - a] = 0; e->fl = b - a; } } }   // Ctrl+F: buscar
         damage_win(w); return;
     }
     int moving = code == K_LEFT || code == K_RIGHT || code == K_UP || code == K_DOWN || code == 104 || code == 109 || code == 102 || code == 107;
