@@ -10,9 +10,9 @@
 //   ClientHello (nuestra clave pública) -> ServerHello (la suya) -> secreto común ->
 //   el resto del saludo ya va cifrado (certificado, firma, Finished) ->
 //   nuestro Finished -> datos de la web cifrados.
-// Límite honesto: aún NO se comprueba la cadena de certificados (identidad del
-// servidor). La conexión va cifrada, pero no se garantiza que el otro extremo sea
-// quien dice ser. Bega Web lo indica junto a la dirección.
+// Identidad del servidor: se lee su certificado (x509.c) y Bega Web comprueba que
+// es para ESTA web y que no ha caducado. Límite honesto: aún NO se comprueba la
+// firma de la cadena hasta una raíz de confianza.
 #include "tls.h"
 
 static void tcpy(void *d, const void *s, int n) { u8 *a = d; const u8 *b = s; while (n-- > 0) *a++ = *b++; }
@@ -378,7 +378,8 @@ static void send_rec(struct tls *t, int type, const u8 *d, int n) {
 
 void tls_start(struct tls *t, const char *host, const u8 rnd[64]) {
     t->suite = 0; t->state = TS_HELLO; t->outlen = t->inlen = t->hslen = t->applen = 0; t->closed = 0; t->err[0] = 0;
-    t->rseq = t->wseq = 0;
+    t->rseq = t->wseq = 0; t->cert_seen = 0; t->cert.parsed = 0;
+    { int i = 0; while (host[i] && i < 127) { t->host[i] = host[i]; i++; } t->host[i] = 0; }
     tcpy(t->priv, rnd, 32);
     static const u8 base[32] = { 9 };
     x25519(t->pub, t->priv, base);
@@ -463,7 +464,11 @@ static void handshake_msg(struct tls *t, const u8 *m, int n) {
         return;
     }
     if (t->state == TS_HANDSHAKE) {
-        if (type == 11) t->cert_seen = 1;
+        if (type == 11 && !t->cert_seen) {                     // Certificate: leer el primero (el de la web)
+            t->cert_seen = 1;
+            if (n > 8) { int cl = m[4], p = 5 + cl + 3;
+                if (p + 3 <= n) { int l = m[p] << 16 | m[p + 1] << 8 | m[p + 2]; if (p + 3 + l <= n) x509_leaf(m + p + 3, l, &t->cert); } }
+        }
         if (type != 20) { sha_add(&t->tr, m, n); return; }
         u8 fk[32], h[32], want[32];                           // Finished del servidor
         hkdf_label(t->shs, "finished", 0, 0, fk, 32);

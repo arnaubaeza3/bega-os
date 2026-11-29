@@ -216,6 +216,7 @@ int fetch_poll(struct fetch *f) {
     u8 b[4096];
     for (int k = 0; k < 64; k++) {
         if (f->https && flush(f) < 0) { fail(f); return 0; }
+        if (f->state == F_TLS && tls_ready(f->tls) && x509_host_ok(&f->tls->cert, f->host) == 0) { fail(f); return 0; }   // certificado de otra web
         if (f->state == F_TLS && tls_ready(f->tls)) { build(f, req, &rl); tls_write(f->tls, req, rl); flush(f); f->state = F_RECV; }
         if (f->https && f->state == F_RECV) {
             f->len += tls_take_app(f->tls, f->buf + f->len, f->cap - f->len);

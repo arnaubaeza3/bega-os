@@ -13,9 +13,12 @@
 #define TLS_OUTMAX (40 * 1024)
 #define TLS_APPMAX (96 * 1024)
 
+#include "x509.h"
 struct sha { u32 h[8]; u8 buf[64]; int n; u64 len; };
 struct tls {
     int state, closed, cert_seen, suite;
+    char host[128];                               // a quién queríamos hablar
+    struct certinfo cert;                         // el certificado que presentó el servidor
     char err[96];
     u8 priv[32], pub[32];
     struct sha tr;                                // huella de todo el saludo

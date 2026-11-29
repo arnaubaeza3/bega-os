@@ -1777,6 +1777,25 @@ static void build_req(void) {
     W->reqlen = ustrlen(q);
 }
 static int fail_load(const char *title, const char *msg) { stop_load(); show_error(title, msg, 0, 0); set_status("Error"); wdamage(); return 0; }
+// Identidad de la web: el certificado tiene que ser para este nombre y estar en sus fechas.
+static struct certinfo page_cert;                      // el de la página mostrada (para el candado)
+static int cert_check(void) {
+    struct certinfo *c = &W->tls->cert;
+    int ok = x509_host_ok(c, W->host);
+    if (ok == 0) {
+        char m[300] = "Has pedido "; ustrcat(m, W->host, 300); ustrcat(m, ", pero el servidor presenta un certificado para ", 300);
+        ustrcat(m, c->nnames ? c->names[0] : c->cn, 300);
+        ustrcat(m, ". Podría ser alguien haciéndose pasar por la web, así que Bega no la abre.", 300);
+        return fail_load("Este certificado no es de esta web", m);
+    }
+    extern u64 ui_wall_secs(void); u64 now = ui_wall_secs();
+    if (ok > 0 && now > 1700000000ull) {                       // solo si conocemos la hora de verdad
+        if (c->not_after && (i64)now > c->not_after) return fail_load("Certificado caducado", "El certificado de esta web ya no es válido (ha caducado). Puede ser un descuido del sitio o un engaño: Bega no la abre.");
+        if (c->not_before && (i64)now + 86400 < c->not_before) return fail_load("Certificado aún no válido", "El certificado de esta web todavía no ha empezado a valer. Revisa la fecha y la hora de tu equipo.");
+    }
+    page_cert = *c;
+    return 1;
+}
 
 // Imagen descargada -> píxeles al tamaño en que se va a mostrar (en la zona de imágenes)
 static void img_ready(int id, struct fetch *f) {
@@ -2087,6 +2106,7 @@ int web_poll(void) {
     for (int k = 0; k < 96; k++) {
         if (W->https && flush_out() < 0) return fail_load("Conexión cortada", "Se ha perdido la conexión con el servidor.");
         if (W->lstate == L_TLS && tls_ready(W->tls)) {
+            if (!cert_check()) return 0;                      // ¿el certificado es de esta web y está vigente?
             tls_write(W->tls, W->req, W->reqlen); flush_out();
             W->lstate = L_RECV; set_status("Descargando...");
         }
@@ -2498,6 +2518,13 @@ void web_click(struct win *w, int x, int y) {
         }
         else if (smw && x >= sx) { if (W->nsum < 0) build_summary(); W->show_sum = !W->show_sum; }
         else if (outw && x >= 118 + bw + 8 + (rdw ? rdw + 8 : 0)) W->show_out = !W->show_out;
+        else if (x >= 126 && x < 158 && !W->editing && !W->home && W->secure_page && page_cert.parsed) {   // candado: ¿de quién es?
+            char t[96] = "Certificado de "; ustrcat(t, page_cert.nnames ? page_cert.names[0] : page_cert.cn, 96);
+            char b[200] = "Emitido por "; ustrcat(b, page_cert.issuer[0] ? page_cert.issuer : "?", 200);
+            if (page_cert.not_after) { i64 d = page_cert.not_after / 86400; extern void civil_date(i64, char *, int); char ds[24]; civil_date(d, ds, 24); ustrcat(b, " · válido hasta el ", 200); ustrcat(b, ds, 200); }
+            ustrcat(b, ". Nombre y fechas comprobados; la cadena hasta la raíz, aún no.", 200);
+            notify(t, b);
+        }
         else if (x >= 118 && !W->editing) start_edit();
         damage_win(w); return;
     }
@@ -2671,3 +2698,10 @@ void web_hover(struct win *w, int x, int y) {
 }
 // Para Mei: abrir una dirección o una búsqueda en Bega Web
 void web_goto(const char *u) { extern void win_open(int a); win_open(APP_WEB); if (W) { go(u, 1); W->editing = 0; } }
+void civil_date(i64 days, char *out, int max) {           // días desde 1970 -> "12/03/2027"
+    i64 z = days + 719468, era = (z >= 0 ? z : z - 146096) / 146097, doe = z - era * 146097;
+    i64 yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365, doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    i64 mp = (5 * doy + 2) / 153; int d = (int)(doy - (153 * mp + 2) / 5 + 1), m = (int)(mp < 10 ? mp + 3 : mp - 9), y = (int)(yoe + era * 400 + (m <= 2));
+    char n[12]; out[0] = 0; if (d < 10) ustrcat(out, "0", max); ustrcat(out, itoa_u(n, (u64)d), max); ustrcat(out, m < 10 ? "/0" : "/", max);
+    ustrcat(out, itoa_u(n, (u64)m), max); ustrcat(out, "/", max); ustrcat(out, itoa_u(n, (u64)y), max);
+}
