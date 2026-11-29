@@ -963,6 +963,14 @@ Nuevo **fondo dinámico** (Ajustes ▸ Apariencia ▸ «Dinámico»): el resplan
 
 Mei también lo pone: «pon el fondo dinámico».
 
+### Versión 0.96 — Pulido: Mei no te quita el foco ✅
+
+Primera versión de **pulido** antes de la 1.0. He pasado una batería de pruebas (30 preguntas seguidas a Mei, abrir y cerrar las 15 apps desde el buscador, Alt+Tab, bloquear y volver a entrar) y un análisis del código con todos los avisos del compilador activados.
+
+- **Mei ya no te quita el foco con la música**: antes, «pon música» o «siguiente» abrían la ventana de Música encima de Mei y lo siguiente que escribías se perdía. Ahora Música se abre detrás y Mei sigue delante; si no hay canciones, la ventana ni se queda abierta.
+- **Arreglado un cierre de la interfaz** en Ajustes ▸ Apariencia (se leía fuera de la lista de fondos; lo encontré probando la 0.95 antes de publicarla y ya salió arreglado, pero lo dejo apuntado aquí).
+- Tras las pruebas: ningún cierre inesperado en el registro del sistema.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
