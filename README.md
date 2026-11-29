@@ -785,7 +785,7 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 
 ### Versión 0.78 — Raíces de confianza ✅
 
-- **120 autoridades raíz de confianza** incluidas en el sistema (`roots.c`): las del almacén de Mozilla con claves RSA o EC P-256/P-384, como ISRG (Let's Encrypt), Google Trust Services, DigiCert, GlobalSign, Amazon, Sectigo y Microsoft.
+- **Autoridades raíz de confianza** incluidas en el sistema (`roots.c`): las del almacén de Mozilla con claves RSA o EC P-256/P-384, como ISRG (Let's Encrypt), Google Trust Services, DigiCert, GlobalSign, Amazon, Sectigo y Microsoft. *(Corregido en la 0.79: la lista de la 0.78 incluía por error 4 certificados del equipo donde se compiló, que no son raíces públicas. Usa la 0.79 o posterior.)*
 - La cadena se sigue **hasta una raíz**. Lo que el servidor mande de más por encima (raíces viejas, firmas cruzadas caducadas) no cuenta, para no romper webs bien configuradas.
 - **Raíces propias**: los certificados (.crt, .der o .pem) que pongas en `~/.raices` cuentan como de confianza. Sirve para tu propia autoridad o para pruebas.
 - **Candado de tres colores**:
@@ -795,6 +795,18 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
   Al pulsarlo dice quién la verifica.
 - Probado con una raíz de pruebas en `~/.raices` (cadena web ← intermedia P-384 ← raíz RSA).
 - La interfaz se enlaza sin símbolos de depuración (`-s`): la imagen ocupa unos 280 KB menos.
+
+### Versión 0.79 — Aviso de web sin verificar y panel del certificado ✅
+
+- **Aviso antes de abrir una web sin verificar**: si ninguna autoridad raíz respalda el certificado, Bega Web enseña «No se puede verificar esta web» con el motivo. Desde ahí puedes volver o pulsar «Continuar de todos modos (no recomendado)», que vale para esa web hasta apagar.
+- **Panel del certificado**: al pulsar el candado sale un panel con:
+  - para qué web es y quién lo emitió;
+  - las fechas de validez;
+  - el tipo de clave (p. ej. ECDSA P-256 o RSA 2048) y si la firma del saludo está comprobada;
+  - la cadena completa y la raíz que la respalda.
+- **Corrección importante**: la lista de raíces de la 0.78 incluía por error 4 certificados del equipo donde se compiló, que no son raíces públicas. Ahora `roots.c` sale solo del almacén de Mozilla: 116 raíces.
+- La imagen ocupa unos 500 KB menos: interfaz sin símbolos y QuickJS compilado para ocupar poco.
+- El título de la pestaña ya no se queda con el de la página anterior cuando la nueva no tiene título.
 
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.

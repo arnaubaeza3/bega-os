@@ -85,7 +85,7 @@ build/$(1)/arch-%.S.o: arch/$(1)/%.S
 	$$(CC) $$(CFLAGS_$(1)) -c $$< -o $$@
 build/$(1)/qjs.o: $$(QJS_SRC) user/libc/include/*.h user/qjs/*.h user/qjs/dom_js.h user/ext/*.h user/ext/*.c
 	@rm -rf $$(@D)/qjs; mkdir -p $$(@D)/qjs
-	for f in $$(QJS_SRC); do $$(CC) $$(QJS_CFLAGS) $$(USER_$(1)) -c $$$$f -o $$(@D)/qjs/$$$$(basename $$$$f).o || exit 1; done
+	for f in $$(QJS_SRC); do o=-O2; case $$$$f in user/qjs/*) o=-Os;; esac; $$(CC) $$(QJS_CFLAGS) $$$$o $$(USER_$(1)) -c $$$$f -o $$(@D)/qjs/$$$$(basename $$$$f).o || exit 1; done   # QuickJS en -Os: la imagen cabe mejor
 	$$(LD) -r $$(@D)/qjs/*.o -o $$@
 build/$(1)/user/ui.elf: $$(UI_SRC) user/ui/*.h user/bega.h user/user.ld build/$(1)/qjs.o
 	@rm -rf $$(@D)/ui; mkdir -p $$(@D)/ui
