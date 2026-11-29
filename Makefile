@@ -90,7 +90,7 @@ build/$(1)/qjs.o: $$(QJS_SRC) user/libc/include/*.h user/qjs/*.h user/qjs/dom_js
 build/$(1)/user/ui.elf: $$(UI_SRC) user/ui/*.h user/bega.h user/user.ld build/$(1)/qjs.o
 	@rm -rf $$(@D)/ui; mkdir -p $$(@D)/ui
 	for f in $$(UI_SRC); do $$(CC) $$(USER_CFLAGS) $$(USER_$(1)) -Iuser -Iuser/qjs -c $$$$f -o $$(@D)/ui/$$$$(basename $$$$f).o || exit 1; done
-	$$(LD) -T user/user.ld -nostdlib -static --no-pie -z max-page-size=0x1000 $$(@D)/ui/*.o build/$(1)/qjs.o -o $$@
+	$$(LD) -T user/user.ld -nostdlib -static --no-pie -s -z max-page-size=0x1000 $$(@D)/ui/*.o build/$(1)/qjs.o -o $$@
 build/$(1)/user/%.elf: user/%.c user/bega.h user/user.ld
 	@mkdir -p $$(@D)
 	$$(CC) $$(USER_CFLAGS) $$(USER_$(1)) -c $$< -o $$@.o

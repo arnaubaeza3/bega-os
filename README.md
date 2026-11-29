@@ -794,6 +794,7 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
   - rojo: sin cifrar.
   Al pulsarlo dice quién la verifica.
 - Probado con una raíz de pruebas en `~/.raices` (cadena web ← intermedia P-384 ← raíz RSA).
+- La interfaz se enlaza sin símbolos de depuración (`-s`): la imagen ocupa unos 280 KB menos.
 
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
