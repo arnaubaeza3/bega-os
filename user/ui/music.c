@@ -163,18 +163,23 @@ void music_tick(struct win *w) {
 }
 void music_scroll(struct win *w, int d) { struct mus *m = w->state; if (m) { m->scroll -= d; damage_win(w); } }
 // Para Mei: 0 reproducir/seguir, 1 pausa, 2 siguiente. Devuelve 0 si no hay canciones.
+int ui_win_open(int a);
 int music_cmd(int c) {
-    extern void win_open(int a);
-    if (!M) win_open(APP_MUSIC);
+    extern void win_open(int a); extern void win_close(int a); extern int ui_focused(void); extern void ui_raise(int a);
+    int prev = ui_focused(), opened = 0;
+    if (!M || !ui_win_open(APP_MUSIC)) { win_open(APP_MUSIC); opened = 1; }   // se abre detrás: quien lo pidió (Mei) sigue delante
     struct mus *m = M; if (!m) return 0;
-    if (c == 1) { if (snd_state() == 1) snd_pause(); return 1; }
-    if (!m->n) rescan(m);
-    if (!m->n) return 0;
-    if (c == 0) { if (snd_state() == 2) snd_resume(); else if (snd_state() != 1) play(m, m->cur < 0 ? 0 : m->cur); }
-    else { int k = next_of(m); play(m, k >= 0 ? k : 0); }
-    return 1;
+    int r = 1;
+    if (c == 1) { if (snd_state() == 1) snd_pause(); }
+    else {
+        if (!m->n) rescan(m);
+        if (!m->n) r = 0;
+        else if (c == 0) { if (snd_state() == 2) snd_resume(); else if (snd_state() != 1) play(m, m->cur < 0 ? 0 : m->cur); }
+        else { int k = next_of(m); play(m, k >= 0 ? k : 0); }
+    }
+    if (opened) { if (!r) win_close(APP_MUSIC); if (prev >= 0 && prev != APP_MUSIC) ui_raise(prev); }
+    return r;
 }
-// Para la pantalla de bloqueo: nombre de la canción (sin .mp3) y estado 1 sonando / 2 en pausa; 0 si nada
 int music_now(char *name, int max, int *pos, int *len) {
     struct mus *m = M; if (!m || m->cur < 0 || m->cur >= m->n) return 0;
     int st = snd_state(); if (st != 1 && st != 2) return 0;

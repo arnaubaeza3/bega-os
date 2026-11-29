@@ -455,6 +455,9 @@ static void raise(int app) {
     for (int i = 0; i < nz; i++) if (zorder[i] != app) zorder[j++] = zorder[i];
     zorder[j++] = app; nz = j; focus = app;
 }
+int ui_focused(void) { return focus; }
+void ui_raise(int app) { if (app >= 0 && app < APP_COUNT && wins[app].open) { raise(app); damage_all(); } }
+int ui_win_open(int a) { return a >= 0 && a < APP_COUNT && wins[a].open; }
 
 // ---- Escritorios virtuales y ventanas encajadas ----
 #define NDESK 4
