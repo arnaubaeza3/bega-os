@@ -698,6 +698,12 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **`primeras <archivo> [n]`** y **`ultimas <archivo> [n]`** (o `head` / `tail`): las primeras o las últimas líneas (10 si no dices cuántas).
 - `ayuda` los muestra.
 
+### Versión 0.66 — Terminal: ordenar y repetir órdenes ✅
+
+- `ordenar <archivo>` muestra las líneas en orden alfabético (sin distinguir mayúsculas); `ordenar <archivo> -r` al revés.
+- `!!` repite la última orden y `!N` la número N de `historial`, como en las terminales de siempre.
+- La ayuda de la Terminal recoge los dos.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
