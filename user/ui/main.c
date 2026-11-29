@@ -1019,6 +1019,7 @@ static int win_covers(struct win *w, Surf *s) {
     return 0;
 }
 int ui_skipped;                                               // estadística: zonas en las que se evitó pintar lo tapado
+static void draw_ctx(Surf *s);
 static void draw_desktop(Surf *s) {
     int v = anim_vis(&ian);                                    // entrada: el escritorio aparece suave
     int from = 0;
@@ -1048,6 +1049,7 @@ static void draw_desktop(Surf *s) {
     draw_ccen(s);
     draw_switcher(s);
     draw_launcher_anim(s);
+    draw_ctx(s);
     if (shot_sel) {                                              // captura de una zona: oscurecer todo menos lo elegido
         int x, y, w, h;
         if (shot_sel == 2) shot_rect(mx, my, &x, &y, &w, &h); else { x = y = w = h = 0; }
@@ -1208,8 +1210,61 @@ static void on_wheel(int d) {                      // rueda / dos dedos en el to
 // ---- Bloqueo automático: tras N minutos sin tocar teclado ni ratón, a la pantalla de inicio ----
 void ui_set_autolock(int min) { ui_autolock = min; fs_set[7] = min + 1; fs_mark_dirty(); }
 void present(void);
+
+// ---- Menú contextual (clic derecho): en el escritorio y en la barra de título de una ventana ----
+static int ctx_on, ctx_x, ctx_y, ctx_win = -1, ctx_hover = -1;
+static const char *CTX_DESK[] = { "Nueva nota", "Abrir Terminal", "Captura de una zona", "Buscar o preguntar a Mei", "Cambiar el fondo", "Bloquear" };
+static const char *CTX_WIN[]  = { "Minimizar", "Pantalla completa", "Mitad izquierda", "Mitad derecha", "Cerrar" };
+static int ctx_n(void) { return ctx_win < 0 ? 6 : 5; }
+static const char *ctx_item(int i) { return ctx_win < 0 ? CTX_DESK[i] : CTX_WIN[i]; }
+#define CTX_W 250
+#define CTX_IH 34
+static void ctx_damage(void) { damage(ctx_x - 20, ctx_y - 20, CTX_W + 40, ctx_n() * CTX_IH + 56); }
+static void draw_ctx(Surf *s) {
+    if (!ctx_on) return;
+    int h = ctx_n() * CTX_IH + 12;
+    glass_panel(s, ctx_x, ctx_y, CTX_W, h, 12, 0);
+    for (int i = 0; i < ctx_n(); i++) {
+        int y = ctx_y + 6 + i * CTX_IH;
+        if (i == ctx_hover) rrect(s, ctx_x + 6, y, CTX_W - 12, CTX_IH, 8, C_HOVER, 255);
+        int red = ctx_win >= 0 && i == 4;
+        text(s, &F16, ctx_x + 18, y + 8, ctx_item(i), red ? C_ERR : C_TXT);
+    }
+}
+static int ctx_hit(int x, int y) { if (!ctx_on || x < ctx_x || x >= ctx_x + CTX_W || y < ctx_y + 6) return -1; int i = (y - ctx_y - 6) / CTX_IH; return i < ctx_n() ? i : -1; }
+static void ctx_close(void) { if (ctx_on) { ctx_damage(); ctx_on = 0; ctx_hover = -1; } }
+static void win_snap(struct win *w, int how);
+static void ctx_run(int i) {
+    int wi = ctx_win; ctx_close();
+    extern void notes_new_ext(struct win *w);
+    if (wi >= 0) {
+        struct win *w = &wins[wi]; if (!w->open) return;
+        if (i == 0) win_minimize(wi); else if (i == 1) win_snap(w, w->snap == 3 ? 0 : 3); else if (i == 2) win_snap(w, 1); else if (i == 3) win_snap(w, 2); else win_close(wi);
+        damage_all(); return;
+    }
+    if (i == 0) { win_open(APP_NOTES); notes_new_ext(&wins[APP_NOTES]); }
+    else if (i == 1) win_open(APP_TERMINAL);
+    else if (i == 2) { shot_sel = 1; damage_all(); }
+    else if (i == 3) launcher_toggle(1);
+    else if (i == 4) win_open(APP_SETTINGS);
+    else sys_action(0);
+}
+static struct win *win_at(int x, int y);
+static void on_rclick(int x, int y) {
+    if (state != ST_DESKTOP || launcher || smenu) return;
+    ctx_close();
+    struct win *w = win_at(x, y);
+    if (w && y >= w->y + TITLE_H) return;                  // dentro de una app: es cosa suya
+    ctx_win = w ? w->app : -1;
+    ctx_x = x; ctx_y = y; ctx_on = 1; ctx_hover = -1;
+    int h = ctx_n() * CTX_IH + 12;
+    if (ctx_x + CTX_W > screen_w - 8) ctx_x = screen_w - 8 - CTX_W;
+    if (ctx_y + h > screen_h - 8) ctx_y = screen_h - 8 - h;
+    ctx_damage();
+}
 static void on_click(int x, int y) {
     if (shot_sel == 1) { shot_sel = 2; shot_x0 = x; shot_y0 = y; damage_all(); return; }
+    if (ctx_on) { int i = ctx_hit(x, y); if (i >= 0) ctx_run(i); else ctx_close(); return; }
     if (state == ST_SLEEP) { state = ST_LOGIN; damage_all(); return; }      // despertar del reposo
     if (state == ST_OFF) return;
     if (state != ST_DESKTOP) {
@@ -1475,7 +1530,8 @@ int main(void) {
                 else { if (drag >= 0 && snap_hint) { win_snap(&wins[drag], snap_hint); snap_hint = 0; damage_all(); } drag = -1;
                        if (shot_sel == 2) { int x, y, w, h; shot_rect(mx, my, &x, &y, &w, &h); shot_sel = 0; damage_all(); present(); save_png(x, y, w, h); } }
                 buttons = ev[i].value;
-            } else if (ev[i].type == 1 && ev[i].code < 0x100) on_key(ev[i].code, ev[i].value);
+            } else if (ev[i].type == 1 && ev[i].code == 0x111) { if (ev[i].value) on_rclick(mx, my); }
+            else if (ev[i].type == 1 && ev[i].code < 0x100) { if (ctx_on && ev[i].value && ev[i].code == K_ESC) { ctx_close(); continue; } on_key(ev[i].code, ev[i].value); }
             else if (ev[i].type == 0x20) on_tick();
         }
         if (mx < 0) mx = 0;
@@ -1488,6 +1544,7 @@ int main(void) {
             if (h < 0) h = -9;
             if (h != isla_hover) { isla_hover = h; damage(isla_x - 80, isla_y - 50, isla_w + 160, ISLA_H + 60); }
             if (smenu) { int sh = sm_hit(mx, my); if (sh != shover) { shover = sh; smenu_damage(); } }
+            if (ctx_on) { int ch = ctx_hit(mx, my); if (ch != ctx_hover) { ctx_hover = ch; ctx_damage(); } }
             struct win *ww = win_at(mx, my);
             if (ww && ww->app == APP_WEB) web_hover(ww, mx - ww->x - 1, my - ww->y - TITLE_H - 1);
         }

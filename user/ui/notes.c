@@ -173,3 +173,6 @@ int notes_copy(void *st, char *out, int max) {                    // Ctrl+C: cop
     struct notes *g = st; if (!g || g->sel < 0) return 0;
     int n = g->len < max - 1 ? g->len : max - 1; for (int i = 0; i < n; i++) out[i] = g->b[i]; out[n] = 0; return n;
 }
+
+// Desde el menú del escritorio (clic derecho ▸ Nueva nota)
+void notes_new_ext(struct win *w) { struct notes *g = w->state; if (!g) return; if (g->sel < 0 || g->len) new_note(g); damage_win(w); }
