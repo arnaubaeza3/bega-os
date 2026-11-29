@@ -289,6 +289,7 @@ static int app_in(const char *q) {
     if (has(q, "buscaminas") && app_installed(APP_MINES)) return APP_MINES;
     if (has(q, "bloques") && app_installed(APP_BLOCKS)) return APP_BLOCKS;
     if (has(q, "solitario") && app_installed(APP_SOLITAIRE)) return APP_SOLITAIRE;
+    if (has(q, "fotos") || has(q, "galeria") || has(q, "imagenes")) return APP_PHOTOS;
     if (has(q, "app de notas") || has(q, "abre notas") || has(q, "abre las notas")) return APP_NOTES;
     if (has(q, "acerca") || has(q, "informacion")) return APP_ABOUT;
     if (has(q, "mei")) return APP_MEI;

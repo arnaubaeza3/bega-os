@@ -366,6 +366,12 @@ void icon_ex(Surf *s, int kind, int x, int y, int n, int active) {
         int b = n / 7; for (int i = 0; i < 3; i++) rrect(s, x + m - b * 3 / 2 + i * (b + 1) - b / 2, y + m - b, b, b, b / 4, w, 255);
         rrect(s, x + m - b / 2, y + m + 1, b, b, b / 4, w, 255);
         rrect(s, x + m - b / 2 + b + 1, y + m + b + 2, b, b, b / 4, 0x4FC3F7, 255); } break;
+    case 21: {                                            // fotos: un marco con una montaña y el sol
+        int L = n * 30 / 100; rrect_line(s, x + m - L, y + m - L + u, 2 * L, 2 * L - 2 * u, u * 2, w, 255);
+        int by = y + m + L - 2 * u;
+        for (int i = 0; i < L; i++) { int hw = i * 9 / 10; fill(s, x + m - L / 3 - hw, by - L + i, 2 * hw + 1, 1, w); }
+        for (int i = 0; i < L * 2 / 3; i++) { int hw = i; fill(s, x + m + L / 3 - hw, by - L * 2 / 3 + i, 2 * hw + 1 > L ? L : 2 * hw + 1, 1, w); }
+        rrect(s, x + m + L / 3, y + m - L / 2, n / 9, n / 9, n / 18, 0xFFD54F, 255); } break;
     case 20: {                                            // solitario: dos cartas, una con un corazón
         int cw = n * 30 / 100, chh = n * 42 / 100;
         rrect_line(s, x + m - cw + n / 12, y + m - chh / 2 - n / 14, cw, chh, n / 16, w, 160);

@@ -31,6 +31,7 @@ const struct app apps[APP_COUNT] = {
     [APP_WELCOME]  = { "Bienvenida", "Nada: solo enseña cómo va Bega", 720, 470, welcome_open, welcome_draw, welcome_key, 0, welcome_click, 0 },
     [APP_NOTES]    = { "Notas", "Archivos: tu carpeta Notas", 900, 560, notes_open, notes_draw, notes_key, 0, notes_click, notes_scroll },
     [APP_SOLITAIRE] = { "Solitario", "Nada: es un juego", 760, 720, sol_open, sol_draw, sol_key, 0, sol_click, 0 },
+    [APP_PHOTOS]   = { "Fotos", "Leer tus imágenes\nCambiar el fondo (si se lo pides)\nSin red", 980, 680, photos_open, photos_draw, photos_key, photos_tick, photos_click, photos_scroll },
     [APP_CLOCK]    = { "Reloj", "Leer la hora\nPoner avisos con Mei", 860, 560, clock_open, clock_draw, clock_key, clock_tick, clock_click, 0 },
 };
 
