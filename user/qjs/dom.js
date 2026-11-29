@@ -592,7 +592,7 @@ class CustomEvent_ extends Event_ { constructor(t, o) { super(t, o); this.detail
 class KeyboardEvent_ extends Event_ { constructor(t, o) { super(t, o); o = o || {}; this.key = o.key || ''; this.code = o.code || ''; this.keyCode = o.keyCode || 0; } }
 class ResizeObserver_ {
   constructor(cb) { this._cb = cb; this._els = new Map(); }
-  observe(el) { if (this._els.has(el)) return; this._els.set(el, null); addTimer(() => this._check(), 0, [], false); if (!this._t) this._t = addTimer(() => this._check(), 500, [], true); }
+  observe(el) { if (this._els.has(el)) return; this._els.set(el, null); addTimer(() => this._check(), 0, [], false); if (!this._t) this._t = addTimer(() => this._check(), 1000, [], true); }
   _check() {
     const ents = [];
     for (const [el, last] of this._els) { const [w, h] = el._box ? el._box() : [0, 0]; if (last && last[0] === w && last[1] === h) continue; this._els.set(el, [w, h]);
@@ -1054,8 +1054,10 @@ G.__bega_ready = function () {
 };
 G.__bega_tick = function (now) {
   let n = 0; if (medias.size) mediaTick();
+  const t0_ = B.now();
   for (const t of timers.slice()) {
     if (t.at > now || n > 200) continue;
+    if (n > 0 && B.now() - t0_ > 12) break;                   // como mucho ~12 ms por fotograma: el resto, en el siguiente
     if (!timers.includes(t)) continue;
     if (t.rep) t.at = now + t.rep; else clearTimer(t.id);
     n++; try { t.f.apply(G, t.args || []); } catch (e) { report(e); }
