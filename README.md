@@ -645,6 +645,13 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - Flechas para mover, girar y bajar; espacio para soltarla de golpe; P para pausar.
 - La Tienda es más alta para que se vean todas las apps, y Mei entiende «instala los bloques» (artículos como «los», «las», «una»).
 
+### Versión 0.56 — Luz nocturna ✅
+- **Luz nocturna**: tonos más cálidos (menos azul) en toda la pantalla, para usar Bega de noche sin cansar la vista.
+- Nuevo botón en el **Centro de control** que pasa por Desactivada → Activada → **Automática** (se enciende sola de 21:00 a 7:00). Se recuerda en el disco.
+- Otro botón nuevo, **Captura**, guarda la pantalla en Imágenes.
+- **Mei**: «activa la luz nocturna», «luz nocturna automática», «quita la luz nocturna».
+- Cómo va por dentro: el filtro se aplica al pintar cada zona que cambia, así que no cuesta nada cuando la pantalla está quieta.
+
 ### Resumen de 0.30 a 0.50
 Vídeo y sonido de verdad (HD Audio), pestañas, formularios completos y JavaScript con cookies, descargas, fuentes web, ventanas que se encajan y 4 escritorios, centro de control, varios usuarios, archivos, editor, música, agenda, Mei 2, Tienda con juegos, Terminal con pestañas, rendimiento, el guardián que relanza la interfaz y la identidad de las webs.
 
