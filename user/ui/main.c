@@ -230,6 +230,60 @@ int ui_user_del(const char *admin, int idx) {
 int ui_users(const char **names) { for (int i = 0; i < nusr; i++) names[i] = unames[i]; return nusr; }
 static void login_layout(int *cx, int *cy, int *cw, int *ch) { *cw = 360; *ch = 280; *cx = (screen_w - *cw) / 2 + shake; *cy = screen_h / 2 - 90; }
 
+#define NNOT 24
+static struct { char t[64], b[96]; u64 at; } nots[NNOT]; static int nnot, unread, dnd;
+static u64 now_ms(void);
+// ---- Pantalla de bloqueo: lo que ha llegado mientras no estabas y la música ----
+static u64 lock_at;
+int music_now(char *name, int max, int *pos, int *len); int music_cmd(int c);
+static void lock_music_rect(int *x, int *y, int *w, int *h) { *w = 440; *h = 72; *x = (screen_w - *w) / 2; *y = screen_h - 150; }
+static void lock_extras(Surf *s) {
+    if (!session_user[0]) return;                                 // primer arranque: aún no hay sesión
+    int k = 0; for (int i = 0; i < nnot && i < NNOT; i++) if (nots[i].at > lock_at) k++;
+    if (k) {                                                      // solo el título: el resto, al entrar
+        int show = k < 3 ? k : 3, x = 40, y = screen_h - 110 - show * 54 - 34;
+        char h[48]; char nb[16]; ustrcpy(h, itoa_u(nb, (u64)k), 48); ustrcat(h, k == 1 ? " notificación mientras no estabas" : " notificaciones mientras no estabas", 48);
+        text(s, &B16, x + 4, y, h, C_TXT); y += 30;
+        for (int i = 0, j = 0; i < nnot && j < show; i++) { if (nots[i].at <= lock_at) continue;
+            rrect(s, x, y, 320, 46, 12, C_PANEL, 230); rrect_line(s, x, y, 320, 46, 12, 0xFFFFFF, 18);
+            char ln[160]; ustrcpy(ln, nots[i].t, 160); if (nots[i].b[0]) { ustrcat(ln, " · ", 160); ustrcat(ln, nots[i].b, 160); }
+            if (text_w(&F16, ln) > 236) { int l = ustrlen(ln);
+                for (;;) { l--; while (l > 0 && ((u8)ln[l] & 0xC0) == 0x80) l--; ln[l] = 0;
+                    char tmp[164]; ustrcpy(tmp, ln, 160); ustrcat(tmp, "...", 164); if (l <= 1 || text_w(&F16, tmp) <= 236) { ustrcpy(ln, tmp, 160); break; } } }
+            text(s, &F16, x + 16, y + 13, ln, C_TXT);
+            u64 ago = (now_ms() - nots[i].at) / 60000; char a[24]; if (!ago) ustrcpy(a, "ahora", 24); else { ustrcpy(a, itoa_u(nb, ago), 24); ustrcat(a, " min", 24); }
+            text(s, &F16, x + 304 - text_w(&F16, a), y + 13, a, C_TXT3);
+            y += 54; j++; }
+    }
+    char nm[64]; int pos, len, st = music_now(nm, 64, &pos, &len);
+    if (st) {
+        int x, y, w, h; lock_music_rect(&x, &y, &w, &h);
+        rrect(s, x, y, w, h, 18, C_PANEL, 235); rrect_line(s, x, y, w, h, 18, 0xFFFFFF, 20);
+        rrect(s, x + 14, y + 14, 44, 44, 10, accent, 255);           // carátula: una nota
+        fill(s, x + 38, y + 22, 3, 22, 0xFFFFFF); rrect(s, x + 29, y + 38, 12, 10, 5, 0xFFFFFF, 255); fill(s, x + 38, y + 22, 9, 3, 0xFFFFFF);
+        char t[64]; ustrcpy(t, nm, 34); if (ustrlen(nm) > 33) ustrcat(t, "...", 64);
+        text(s, &B16, x + 72, y + 16, t, C_TXT);
+        text(s, &F16, x + 72, y + 40, st == 1 ? "Sonando" : "En pausa", C_TXT3);
+        if (len > 0) { int pw2 = 200, px = x + 72, py = y + 64; fill(s, px, py, pw2, 2, C_PANEL2); fill(s, px, py, (int)((long)pw2 * (pos < len ? pos : len) / len), 2, accent); }
+        int bx = x + w - 96, by = y + 18;                            // ⏯ y ⏭
+        rrect(s, bx, by, 36, 36, 18, C_TXT, 255);
+        if (st == 1) { fill(s, bx + 12, by + 11, 4, 14, C_BG); fill(s, bx + 20, by + 11, 4, 14, C_BG); }
+        else for (int i = 0; i < 7; i++) fill(s, bx + 14 + i, by + 11 + i, 1, 14 - 2 * i, C_BG);
+        int nx = bx + 46; rrect(s, nx, by, 36, 36, 18, C_PANEL2, 255);
+        for (int i = 0; i < 6; i++) fill(s, nx + 11 + i, by + 12 + i, 1, 12 - 2 * i, C_TXT);
+        fill(s, nx + 22, by + 12, 3, 12, C_TXT);
+    }
+}
+static int lock_click(int x, int y) {
+    if (!session_user[0]) return 0;
+    char nm[64]; int pos, len, st = music_now(nm, 64, &pos, &len); if (!st) return 0;
+    int mx, my, w, h; lock_music_rect(&mx, &my, &w, &h);
+    int bx = mx + w - 96, by = my + 18;
+    if (y >= by && y < by + 36 && x >= bx && x < bx + 36) { music_cmd(st == 1 ? 1 : 0); damage(mx, my, w, h); return 1; }
+    if (y >= by && y < by + 36 && x >= bx + 46 && x < bx + 82) { music_cmd(2); damage(mx, my, w, h); return 1; }
+    return 0;
+}
+
 static void draw_login(Surf *s) {
     blit(s, 0, 0, &login_bg, 0, 0, screen_w, screen_h);
     char t[16], d[64];
@@ -267,6 +321,7 @@ static void draw_login(Surf *s) {
     for (int i = 0; i < 5; i++) { fill(s, fx + fw - 22 + i, fy + 15 + i, 2, 1, ac); fill(s, fx + fw - 22 + i, fy + 24 - i, 2, 1, ac); }
     fill(s, fx + fw - 26, fy + 19, 9, 2, ac);
     text_c(s, &F16, cx, fy + 56, login_msg[0] ? login_msg : "Pulsa Intro para entrar", login_msg[0] ? login_msg_color : C_TXT3);
+    lock_extras(s);
     char foot[80] = "Bega ";
     ustrcat(foot, info.version, 80); ustrcat(foot, "  ·  ", 80); ustrcat(foot, info.arch, 80);
     text_c(s, &F16, screen_w / 2, screen_h - 40, foot, C_TXT3);
@@ -372,8 +427,6 @@ static void toast(const char *t, const char *b) {
 }
 // Avisos de Mei: con su icono y más tiempo en pantalla
 // ---- Centro de notificaciones ----
-#define NNOT 24
-static struct { char t[64], b[96]; u64 at; } nots[NNOT]; static int nnot, unread, dnd;
 void notify(const char *t, const char *b) {
     for (int i = (nnot < NNOT ? nnot : NNOT - 1); i > 0; i--) nots[i] = nots[i - 1];   // la más nueva arriba
     ustrcpy(nots[0].t, t, 64); ustrcpy(nots[0].b, b, 96); nots[0].at = now_ms(); if (nnot < NNOT) nnot++;
@@ -759,6 +812,7 @@ void ui_set_widgets(int on) { ui_widgets_on = on; damage_all(); fs_set[1] = on ?
 void ui_system(int a) { sys_action(a); }
 static void sys_action(int i) {                      // 0 bloquear, 1 reposo, 2 reiniciar, 3 apagar
     smenu_toggle(0); launcher_toggle(0);
+    if (state == ST_DESKTOP && i <= 1) lock_at = now_ms();
     if (i == 0) { state = ST_LOGIN; damage_all(); }
     else if (i == 1) { state = ST_SLEEP; damage_all(); }
     else power_now(i == 2);
@@ -1131,6 +1185,7 @@ static void on_click(int x, int y) {
     if (state != ST_DESKTOP) {
         int cx, cy, cw, ch; login_layout(&cx, &cy, &cw, &ch);
         int fx = cx + cw / 2 - 130, fy = cy + 136;                     // campo de contraseña y su flecha
+        if (lock_click(x, y)) return;
         if (x >= fx + 226 && x < fx + 260 && y >= fy && y < fy + 40) try_login();
         else if (x >= fx && x < fx + 260 && y >= fy && y < fy + 40) { login_focus = 1; damage(fx - 4, fy - 4, 270, 50); }
         else if (nusr > 1) {                                        // chips de usuario
@@ -1280,7 +1335,15 @@ static void on_tick(void) {
         last_idle[c] = info.idle_ns[c];
     }
     last_up = info.uptime_ns;
-    if (state == ST_LOGIN) { damage(0, 0, screen_w, screen_h / 2 - 100); return; }
+    if (state == ST_LOGIN) {
+        damage(0, 0, screen_w, screen_h / 2 - 100);
+        if (session_user[0]) {                       // bloqueada, pero la sesión sigue viva: avisos, agenda y música
+            damage(0, screen_h - 330, screen_w, 330);
+            mei_tick(); fs_tick(); cal_tick();
+            if (wins[APP_MUSIC].open && apps[APP_MUSIC].tick) apps[APP_MUSIC].tick(&wins[APP_MUSIC]);
+        }
+        return;
+    }
     damage(isla_x, isla_y, isla_w, ISLA_H);
     mei_tick();
     damage(WG_X - 20, WG_Y - 20, WG_W + 40, WG_H + 40);     // el widget: reloj y cuenta atrás

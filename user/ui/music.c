@@ -174,4 +174,13 @@ int music_cmd(int c) {
     else { int k = next_of(m); play(m, k >= 0 ? k : 0); }
     return 1;
 }
+// Para la pantalla de bloqueo: nombre de la canción (sin .mp3) y estado 1 sonando / 2 en pausa; 0 si nada
+int music_now(char *name, int max, int *pos, int *len) {
+    struct mus *m = M; if (!m || m->cur < 0 || m->cur >= m->n) return 0;
+    int st = snd_state(); if (st != 1 && st != 2) return 0;
+    struct fnode *f = fs_node(m->nodes[m->cur]); if (!f) return 0;
+    ustrcpy(name, f->name, max); int l = ustrlen(name); if (l > 4) name[l - 4] = 0;
+    *pos = snd_pos(); *len = m->rate ? (int)((long)m->frames * 1000 / m->rate) : 0;
+    return st;
+}
 int music_shuffle(int on) { if (!M) { extern void win_open(int a); win_open(APP_MUSIC); } if (M) M->shuffle = on; return 1; }
