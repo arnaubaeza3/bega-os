@@ -1118,6 +1118,14 @@ Tercera versión de **pulido**, a partir de un fallo de las pruebas de la 0.97:
   - arreglado el fondo con degradado que salía como barras naranjas en algunas webs;
   - `font`, `background`, `background-size`, `:is()/:not()` vacíos, tablas (`cellspacing`, `cellpadding`, `border-spacing`) y modo «quirks» de páginas antiguas.
 
+### Versión 1.0.3 — Fotos y estilos en páginas largas ✅
+
+**Las fotos de las páginas largas ya cargan todas, y más rápido.**
+
+- **Fotos que no salían**: Bega guardaba cada foto a su tamaño original y tenía un límite de 200 MB por página. Una portada con 80 fotos de 1600×900 pasaba de 450 MB y las últimas se quedaban en blanco. Ahora cada foto se guarda al tamaño al que se ve en pantalla (reducida con media, sin dientes de sierra).
+- **Descargas más ligeras**: si la web ofrece varias versiones de una foto (`srcset` y `sizes`), Bega baja la del tamaño justo en vez de la grande. En webs como arnauserver.me, unas 10 veces menos datos.
+- **Estilos que se perdían**: si el servidor cortaba la conexión a mitad de un CSS, Bega lo daba por bueno y la parte final de la página salía sin estilo (enlaces azules, letra Times). Ahora una descarga incompleta cuenta como fallo y se reintenta: hasta 3 veces las hojas de estilo y 2 las imágenes.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
