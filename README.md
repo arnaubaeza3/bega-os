@@ -750,6 +750,12 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - Pestañas «Todas (n)» y «Favoritas (n)» con el número de canciones.
 - Terminal: `abrir` acepta ya el nombre de cualquier app, sin tildes ni mayúsculas (`abrir musica`, `abrir agenda`, `abrir notas`...).
 
+### Versión 0.74 — Agenda: semana y avisos previos ✅
+
+- **Vista de semana**: «Mes» y «Semana» abajo. La semana enseña de lunes a domingo con las citas de cada día; las flechas avanzan de 7 en 7 días.
+- **Aviso antes de cada cita**: por defecto, 10 minutos antes («Dentro de 10 min: Dentista»), además del aviso a la hora. El botón cambia entre solo a la hora, 5, 10, 15, 30 o 60 minutos.
+- Por dentro: ajustes con nombre en `~/.ajustes` (`clave=número`), para guardar opciones nuevas sin gastar los 8 huecos fijos.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
