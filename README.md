@@ -640,6 +640,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Mei**: «bloquea la pantalla» la bloquea ya; «bloquea tras 10 minutos» cambia el tiempo.
 - Se recuerda en el disco con el resto de ajustes.
 
+### Versión 0.55 — Bloques ✅
+- **Nuevo juego en la Tienda: Bloques**, las piezas que caen. Siete piezas con sus giros (y un pequeño empujón si giras pegado a la pared), sombra que marca dónde caerá, pieza siguiente, puntos por líneas (más si haces varias de golpe), niveles cada 10 líneas que aceleran la caída y récord guardado.
+- Flechas para mover, girar y bajar; espacio para soltarla de golpe; P para pausar.
+- La Tienda es más alta para que se vean todas las apps, y Mei entiende «instala los bloques» (artículos como «los», «las», «una»).
+
 ### Resumen de 0.30 a 0.50
 Vídeo y sonido de verdad (HD Audio), pestañas, formularios completos y JavaScript con cookies, descargas, fuentes web, ventanas que se encajan y 4 escritorios, centro de control, varios usuarios, archivos, editor, música, agenda, Mei 2, Tienda con juegos, Terminal con pestañas, rendimiento, el guardián que relanza la interfaz y la identidad de las webs.
 
