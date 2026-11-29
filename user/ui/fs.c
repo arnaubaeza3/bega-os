@@ -21,7 +21,7 @@ static int cmpn(const char *a, const char *b) {                  // orden sin ma
     return lowc((u8)*a) - lowc((u8)*b);
 }
 static char *palloc(int n) {
-    if (!pool) { pool_max = 4 << 20; pool = ui_alloc((u64)pool_max); if (!pool) return 0; }
+    if (!pool) { pool_max = 96 << 20; pool = ui_alloc((u64)pool_max); if (!pool) return 0; }
     n = (n + 15) & ~15;
     if (pool_used + n > pool_max) return 0;
     char *p = pool + pool_used; pool_used += n; return p;
@@ -184,7 +184,7 @@ int fs_count(int *files, int *dirs, int *bytes) {
 static struct bega_disk_info di; static int disk_state = -1;      // -1 sin mirar, 0 no hay, 1 sí
 static u64 gen; static int slot;
 static u8 *dbuf; static int dbuf_max;
-#define SLOT_BYTES (8u << 20)
+static u32 SLOT_BYTES = 8u << 20;                 // discos de 256 MiB o más: 96 MiB por copia
 static u64 slot_lba(int s) { return (u64)((1u << 20) + (u32)s * SLOT_BYTES) / di.secsize; }
 static u32 fsum(const u8 *p, u32 n) { u32 h = 2166136261u; for (u32 i = 0; i < n; i++) h = (h ^ p[i]) * 16777619u; return h; }
 static void w32(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); p[3] = (u8)(v >> 24); }
@@ -194,7 +194,8 @@ static int disk_ready(void) {
     disk_state = 0;
     if (bega_disk_info(H_DISK, &di) < 0 || !di.present || di.secsize < 512 || di.secsize > 4096) return 0;
     if (di.sectors * di.secsize < (32u << 20)) return 0;                // menos de 32 MiB: no
-    if (!dbuf) { dbuf_max = (int)(SLOT_BYTES < (6u << 20) ? SLOT_BYTES : (6u << 20)); dbuf = ui_alloc((u64)dbuf_max); }
+    if ((u64)di.sectors * di.secsize >= (256ull << 20)) SLOT_BYTES = 96u << 20;
+    if (!dbuf) { dbuf_max = (int)(SLOT_BYTES <= (8u << 20) ? (6u << 20) : SLOT_BYTES - (1u << 20)); dbuf = ui_alloc((u64)dbuf_max); }
     if (!dbuf) return 0;
     disk_state = 1;
     return 1;

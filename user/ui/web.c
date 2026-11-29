@@ -29,6 +29,7 @@
 void *malloc(unsigned long n); void free(void *p);
 void rp_svg_reset(void);
 static void rm_render(const char *h, int n, int level);
+static void dl_start(const char *url, const char *name); static void dl_save(const char *name, const char *data, int len); static void dl_page(void);
 static int dd_node; static void dd_draw(Surf *s, int ox, int oy); static int dd_click(int px, int py); static void dd_open(int node, int x, int y); static int box_scroll(int d);
 static int RM;                                    // la página se dibuja con Bega Render (diseño original)
 static int rm_focus = -1, rm_hold, rm_parsed; static unsigned long rm_hold_t; static int rm_laid_w;
@@ -1503,10 +1504,15 @@ static void finish(void) {
     if (he < 0 || !pfx(r, "HTTP/")) { show_error("Respuesta no válida", "El servidor no ha respondido con HTTP.", 0, 0); set_status("Error"); return; }
     int code = 0; { int i = 5; while (i < he && r[i] != ' ') i++; while (i < he && r[i] == ' ') i++; while (i < he && r[i] >= '0' && r[i] <= '9') code = code * 10 + r[i++] - '0'; }
     int chunked = 0, plain = 0, html = 1, gz = 0; char loc[300]; loc[0] = 0; char ctype[60]; ctype[0] = 0;
+    int attach = 0; char dname[64]; dname[0] = 0;
     for (int i = 0; i < he; i++) {
         if (r[i] != '\n') continue;
         const char *l = r + i + 1; int ll = 0; while (l + ll < r + he && l[ll] != '\r') ll++;
         if (ll > 11 && ieq(l, "set-cookie:", 11)) { char cv[400]; int k = 11, m = 0; while (k < ll && l[k] == ' ') k++; while (k < ll && m < 399) cv[m++] = l[k++]; cv[m] = 0; set_cookie(cv); }
+        if (ll > 20 && ieq(l, "content-disposition:", 20)) {
+            for (int k = 20; k + 10 <= ll; k++) if (ieq(l + k, "attachment", 10)) attach = 1;
+            for (int k = 20; k + 9 <= ll; k++) if (ieq(l + k, "filename=", 9)) { k += 9; if (l[k] == '"') k++; int m = 0; while (k < ll && l[k] != '"' && l[k] != ';' && m < 62) { char c = l[k++]; dname[m++] = (c == '/' || c == '\\') ? '_' : c; } dname[m] = 0; break; }
+        }
         if (ll > 17 && ieq(l, "content-encoding:", 17)) { int k = 17; while (k < ll && l[k] == ' ') k++; if (ieq(l + k, "gzip", 4)) gz = 1; }
         if (ll > 9 && ieq(l, "location:", 9)) { int k = 9; while (k < ll && l[k] == ' ') k++; int m = 0; while (k < ll && m < 298) loc[m++] = l[k++]; loc[m] = 0; }
         if (ll > 18 && ieq(l, "transfer-encoding:", 18)) for (int k = 18; k + 7 <= ll; k++) if (ieq(l + k, "chunked", 7)) chunked = 1;
@@ -1595,9 +1601,23 @@ no_refresh:
         W->raw_body = vp; W->raw_bl = ustrlen(vp); W->raw_plain = 0; layout_page(vp, W->raw_bl, 0);
         for (int i = 0; i < R.nn; i++) if (R.n[i].type == N_ELEM && R.n[i].tag == T_VIDEO && rh_attr(i, "data-bega-auto")) { vid_click(i); break; }
     } else
-    if (!html && !plain && ctype[0]) {
-        char msg[200] = "Bega Web todavía no muestra este tipo de contenido: "; ustrcat(msg, ctype, 200); ustrcat(msg, ".", 200);
-        show_error("Archivo no compatible", msg, 0, 0);
+    if (pfx(ctype, "image/") && !attach) {                     // visor de imágenes
+        char cur[300]; current_url(cur);
+        static char ip[1400]; char *name = cur; for (char *q = cur; *q; q++) if (*q == '/') name = q + 1;
+        ustrcpy(ip, "<html><head><title>", 1400); html_esc(ip, 1400, name);
+        ustrcat(ip, "</title></head><body style=\"margin:0;background:#0e0e10;min-height:100vh;display:flex;align-items:center;justify-content:center\">"
+                    "<img style=\"max-width:100%;max-height:100vh;display:block\" src=\"", 1400);
+        html_esc(ip, 1400, cur); ustrcat(ip, "\"></body></html>", 1400);
+        W->raw_body = ip; W->raw_bl = ustrlen(ip); W->raw_plain = 0; layout_page(ip, W->raw_bl, 0);
+    } else
+    if (attach || (!html && !plain && ctype[0])) {             // descarga: a la carpeta Descargas
+        char cur[300]; current_url(cur);
+        if (!dname[0]) { const char *nm = cur; for (const char *q = cur; *q && *q != '?' && *q != '#'; q++) if (*q == '/') nm = q + 1;
+            int m = 0; while (nm[m] && nm[m] != '?' && nm[m] != '#' && m < 62) { dname[m] = nm[m]; m++; } dname[m] = 0; }
+        if (!dname[0]) ustrcpy(dname, "descarga", 64);
+        if (W->rawlen >= RAWMAX - 1) dl_start(cur, dname);          // no cabía entero: se vuelve a bajar aparte
+        else dl_save(dname, body, bl);
+        dl_page();
     } else { W->raw_body = body; W->raw_bl = bl; W->raw_plain = plain; layout_page(body, bl, plain); }
     if (!W->title[0]) ustrcpy(W->title, W->host, 120);
     { char cu[300]; current_url(cu); if (code < 400) his_add(cu, W->title); }
@@ -1927,12 +1947,70 @@ static int wrap_text(Surf *s, int x, int y, int w, const char *t, u32 col) {
 }
 static int scroll_anim(void);
 static void smooth_by(int px);
+
+// ---------------- Descargas ----------------
+// Lo que Bega Web no muestra (zip, pdf, programas...) va a la carpeta Descargas.
+#define DLMAX (64 << 20)
+static struct { struct fetch f; char name[64], saved[64]; int state, kb; u64 t_end; } DL;      // state: 0 nada, 1 bajando, 2 hecha, 3 error
+static void dl_save(const char *name, const char *data, int len) {
+    int h = fs_home(), err; int d = fs_lookup(h, "Descargas"); if (d < 0) d = fs_create(h, "Descargas", 1, &err);
+    char nm[64]; ustrcpy(nm, name, 64);
+    for (int k = 1; d >= 0 && fs_lookup(d, nm) >= 0 && k < 100; k++) {   // "foto.png" -> "foto (2).png"
+        char base[64], ext[24] = ""; ustrcpy(base, name, 64);
+        int dot = -1; for (int i = 0; base[i]; i++) if (base[i] == '.') dot = i;
+        if (dot > 0) { ustrcpy(ext, base + dot, 24); base[dot] = 0; }
+        char nb[16]; base[40] = 0; ustrcpy(nm, base, 64); ustrcat(nm, " (", 64); ustrcat(nm, itoa_u(nb, (u64)(k + 1)), 64); ustrcat(nm, ")", 64); ustrcat(nm, ext, 64);
+    }
+    int f = d >= 0 ? fs_create(d, nm, 0, &err) : -1;
+    if (f < 0 || fs_write(f, data, len, 0) < 0) { DL.state = 3; ustrcpy(DL.saved, name, 64); }
+    else { DL.state = 2; ustrcpy(DL.saved, nm, 64); DL.kb = len / 1024; fs_mark_dirty(); }
+    DL.t_end = bega_time() / 1000000; wdamage();
+    if (W && !ustrcmp_(W->title, "Descarga") && DL.f.state) dl_page();      // la página de la descarga se actualiza
+}
+static void dl_start(const char *url, const char *name) {
+    fetch_reset(&DL.f);
+    if (!DL.f.buf) { DL.f.buf = ui_alloc((u64)DLMAX + 16); DL.f.cap = DLMAX; }
+    ustrcpy(DL.name, name, 64); DL.kb = 0;
+    if (!DL.f.buf || fetch_start(&DL.f, url)) { DL.state = 3; DL.t_end = bega_time() / 1000000; return; }
+    DL.state = 1;
+}
+static int dl_poll(void) {
+    if (DL.state != 1) { if (DL.state >= 2 && bega_time() / 1000000 - DL.t_end > 9000) { DL.state = 0; wdamage(); } return 0; }
+    if (fetch_poll(&DL.f)) { int kb = DL.f.len / 1024; if (kb / 256 != DL.kb / 256) wdamage(); DL.kb = kb; return 1; }
+    if (fetch_ok(&DL.f) && DL.f.blen > 0) dl_save(DL.name, (const char *)DL.f.body, DL.f.blen);
+    else { DL.state = 3; ustrcpy(DL.saved, DL.name, 64); DL.t_end = bega_time() / 1000000; }
+    wdamage(); return 1;
+}
+static void dl_page(void) {
+    static char b[1200];
+    ustrcpy(b, "<html><head><title>Descarga</title><style>body{background:#f6f7f9;font-family:sans-serif;color:#202124}.c{max-width:520px;margin:18vh auto;background:#fff;border:1px solid #e3e5e8;border-radius:16px;padding:28px;text-align:center}"
+               "h1{font-size:22px;margin:0 0 8px}p{color:#5f6368}</style></head><body><div class=\"c\"><h1>", 1200);
+    ustrcat(b, DL.state == 1 ? "Descargando..." : DL.state == 2 ? "Descargado" : "No se pudo descargar", 1200);
+    ustrcat(b, "</h1><p>", 1200); html_esc(b, 1200, DL.state == 1 ? DL.name : DL.saved);
+    ustrcat(b, "</p><p>Se guarda en tu carpeta <b>Descargas</b> (ábrela con la app Archivos).</p></div></body></html>", 1200);
+    W->raw_body = b; W->raw_bl = ustrlen(b); W->raw_plain = 0; layout_page(b, W->raw_bl, 0);
+}
+static void dl_draw(Surf *s, int x, int y, int ww, int hh) {       // aviso abajo, como en Chrome
+    if (!DL.state) return;
+    char t[140], nb[16];
+    if (DL.state == 1) { ustrcpy(t, "Descargando ", 140); ustrcat(t, DL.name, 140); ustrcat(t, "  ·  ", 140); ustrcat(t, itoa_u(nb, (u64)DL.kb), 140); ustrcat(t, " KB", 140); }
+    else if (DL.state == 2) { ustrcpy(t, DL.saved, 140); ustrcat(t, "  ·  guardado en Descargas", 140); }
+    else { ustrcpy(t, "No se pudo descargar ", 140); ustrcat(t, DL.saved, 140); }
+    int tw = text_w(&F16, t) + 56, bx = x + 16, by = y + hh - 58;
+    if (tw > ww - 32) tw = ww - 32;
+    shadow(s, bx, by, tw, 42, 12, 16, 90);
+    rrect(s, bx, by, tw, 42, 12, 0x2A2A2E, 255);
+    u32 ic = DL.state == 3 ? C_ERR : DL.state == 2 ? 0x4ADE80 : 0x8AB4F8;
+    fill(s, bx + 17, by + 12, 2, 13, ic); for (int k = 0; k < 6; k++) fill(s, bx + 13 + k, by + 20 + k, 10 - 2 * k, 1, ic); fill(s, bx + 12, by + 29, 12, 2, ic);
+    text(s, &F16, bx + 36, by + 12, t, C_TXT);
+}
 int web_poll(void) {
     if (W && pend_scroll >= 0 && W->lstate == L_IDLE && !rm_hold && W->page_h > 0) { W->scroll = pend_scroll; pend_scroll = -1; clamp_scroll(); wdamage(); }
     if (!W) return 0;
     int an = scroll_anim();
-    if (W->lstate == L_IDLE && !W->home) { int jb = js_poll(); int vb = vid_poll(); return imgs_poll() | an | jb | vb; }
-    if (W->lstate == L_IDLE) return 0;
+    int db = dl_poll();
+    if (W->lstate == L_IDLE && !W->home) { int jb = js_poll(); int vb = vid_poll(); return imgs_poll() | an | jb | vb | db; }
+    if (W->lstate == L_IDLE) return db;
     u64 now = bega_time() / 1000000;
     tdamage();                                          // la barra de progreso se mueve
     if (now - W->t0 > 25000) return fail_load("Tiempo agotado", "La web no ha respondido en 25 segundos. Comprueba la red en el Monitor o prueba otra dirección.");
@@ -2133,6 +2211,7 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
                 if (rm_laid_w && ww != rm_laid_w && !rm_hold) { int sc = W->scroll; rm_render(0, 0, 1); W->scroll = sc; clamp_scroll(); }   // ventana con otro ancho
                 if (!rm_hold) rp_draw(s, x, vy0, W->scroll, hh - TOOL_H, W->hover, rm_focus, (bega_time() / 500000000) & 1 ? 1 : 1);
                 dd_draw(s, x, y);
+                dl_draw(s, x, y, ww, hh);
             } else {
             int off = y - W->scroll;
             int top = s->cy0 - off, bot = s->cy1 - off;
