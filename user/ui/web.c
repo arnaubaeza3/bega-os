@@ -1997,7 +1997,7 @@ static void dl_save(const char *name, const char *data, int len) {
     }
     int f = d >= 0 ? fs_create(d, nm, 0, &err) : -1;
     if (f < 0 || fs_write(f, data, len, 0) < 0) { DL.state = 3; ustrcpy(DL.saved, name, 64); }
-    else { DL.state = 2; ustrcpy(DL.saved, nm, 64); DL.kb = len / 1024; fs_mark_dirty(); }
+    else { DL.state = 2; ustrcpy(DL.saved, nm, 64); DL.kb = len / 1024; fs_mark_dirty(); char m[96]; ustrcpy(m, nm, 96); ustrcat(m, " · en Descargas", 96); notify("Descarga completada", m); }
     DL.t_end = bega_time() / 1000000; wdamage();
     if (W && !ustrcmp_(W->title, "Descarga") && DL.f.state) dl_page();      // la página de la descarga se actualiza
 }

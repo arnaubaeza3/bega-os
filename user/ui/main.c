@@ -249,7 +249,15 @@ static void toast(const char *t, const char *b) {
     damage(screen_w - 520, 0, 520, 120);
 }
 // Avisos de Mei: con su icono y más tiempo en pantalla
-void notify(const char *t, const char *b) { toast(t, b); toast_icon = 3; toast_ttl = 10; }
+// ---- Centro de notificaciones ----
+#define NNOT 24
+static struct { char t[64], b[96]; u64 at; } nots[NNOT]; static int nnot, unread, dnd;
+void notify(const char *t, const char *b) {
+    for (int i = (nnot < NNOT ? nnot : NNOT - 1); i > 0; i--) nots[i] = nots[i - 1];   // la más nueva arriba
+    ustrcpy(nots[0].t, t, 64); ustrcpy(nots[0].b, b, 96); nots[0].at = now_ms(); if (nnot < NNOT) nnot++;
+    unread++;
+    if (!dnd) { toast(t, b); toast_icon = 3; toast_ttl = 10; }
+}
 
 void damage_win(struct win *w) { damage(w->x - 40, w->y - 40, w->w + 80, w->h + 96); }
 
@@ -394,6 +402,7 @@ static void draw_window(Surf *s, struct win *w) {
 }
 
 static int isla_hover = -9;
+static int ccen;
 static void draw_isla(Surf *s) {
     int x = isla_x, y = isla_y;
     glass_panel(s, x, y, isla_w, ISLA_H, 16, 0);
@@ -425,6 +434,8 @@ static void draw_isla(Surf *s) {
     }
     clock_str(buf, 0);
     text(s, &B16, x + isla_w - 18 - text_w(&B16, buf), y + 21, buf, C_TXT);
+    if (unread && !ccen) rrect(s, x + isla_w - 14, y + 12, 8, 8, 4, accent, 255);   // notificaciones sin ver
+    if (dnd) { int mx0 = x + isla_w - 30 - text_w(&B16, buf); rrect(s, mx0, y + 24, 10, 10, 5, C_TXT3, 255); rrect(s, mx0 + 3, y + 22, 9, 9, 5, C_PANEL, 255); }   // luna: no molestar
 }
 
 // ---------- Buscador (Ctrl+Espacio o botón de Bega) ----------
@@ -592,6 +603,74 @@ static void draw_launcher_anim(Surf *s) {
         fade_end(s, v * 255 / 256);
     }
 }
+
+// ---- Centro de control (clic en el reloj del dock) ----
+static int ccen, cc_vol = 80, cc_mute, cc_drag;
+#define CC_W 380
+static void cc_rect(int *x, int *y, int *h) {
+    *h = 300 + (nnot ? (nnot < 5 ? nnot : 5) * 58 : 46);
+    *x = isla_x + isla_w - CC_W; if (*x + CC_W > screen_w - 10) *x = screen_w - 10 - CC_W; if (*x < 10) *x = 10;
+    *y = isla_y - 12 - *h;
+}
+static void cc_damage(void) { int x, y, h; cc_rect(&x, &y, &h); damage(x - 30, y - 30, CC_W + 60, h + 60); }
+static void cc_apply_volume(void) { extern void snd_volume(int); snd_volume(cc_mute ? 0 : cc_vol); fs_set[2] = cc_vol + 1; fs_set[3] = (cc_mute ? 2 : 1) | (dnd ? 4 : 0); fs_mark_dirty(); }
+static void cc_toggle(int on) { if (on == ccen) return; cc_damage(); ccen = on; if (on) unread = 0; cc_damage(); damage(isla_x, isla_y, isla_w, ISLA_H); }
+static void ago(char *b, u64 at) {
+    u64 m = (now_ms() - at) / 60000; char n[16];
+    if (m < 1) ustrcpy(b, "ahora", 24); else if (m < 60) { ustrcpy(b, "hace ", 24); ustrcat(b, itoa_u(n, m), 24); ustrcat(b, " min", 24); }
+    else { ustrcpy(b, "hace ", 24); ustrcat(b, itoa_u(n, m / 60), 24); ustrcat(b, " h", 24); }
+}
+static void cc_tile(Surf *s, int x, int y, int w, const char *t, const char *sub, int on) {
+    rrect(s, x, y, w, 60, 14, on ? C_TXT : C_PANEL2, 255);
+    text(s, &B16, x + 14, y + 12, t, on ? C_BG : C_TXT);
+    text(s, &F16, x + 14, y + 33, sub, on ? 0x44444A : C_TXT3);
+}
+static void draw_ccen(Surf *s) {
+    if (!ccen) return;
+    int x, y, h; cc_rect(&x, &y, &h);
+    shadow(s, x, y, CC_W, h, 18, 26, 130);
+    glass_panel(s, x, y, CC_W, h, 18, 1);
+    text(s, &B16, x + 18, y + 16, "Centro de control", C_TXT);
+    int tw = (CC_W - 36 - 10) / 2;
+    cc_tile(s, x + 18, y + 48, tw, "No molestar", dnd ? "Activado" : "Desactivado", dnd);
+    cc_tile(s, x + 28 + tw, y + 48, tw, "Sonido", cc_mute ? "Silenciado" : "Activado", !cc_mute);
+    char b[40], n[16]; ustrcpy(b, "Escritorio ", 40); ustrcat(b, itoa_u(n, (u64)(cur_desk + 1)), 40); ustrcat(b, " de 4", 40);
+    cc_tile(s, x + 18, y + 118, tw, "Escritorios", b, 0);
+    cc_tile(s, x + 28 + tw, y + 118, tw, "Widgets", ui_widgets_on ? "Visibles" : "Ocultos", ui_widgets_on);
+    // volumen
+    int vy = y + 196;
+    text(s, &F16, x + 18, vy, "Volumen", C_TXT2);
+    ustrcpy(b, itoa_u(n, (u64)cc_vol), 40); ustrcat(b, " %", 40); text(s, &F16, x + CC_W - 18 - text_w(&F16, b), vy, b, C_TXT3);
+    int sx = x + 18, sw = CC_W - 36, sy = vy + 30;
+    rrect(s, sx, sy, sw, 8, 4, C_PANEL2, 255);
+    int f = sw * cc_vol / 100; if (f > 0) rrect(s, sx, sy, f, 8, 4, cc_mute ? C_TXT3 : C_TXT, 255);
+    rrect(s, sx + f - 9, sy - 5, 18, 18, 9, 0xFFFFFF, 255);
+    // notificaciones
+    int ny = y + 258;
+    fill(s, x + 18, ny - 8, CC_W - 36, 1, C_LINE);
+    text(s, &B16, x + 18, ny + 4, "Notificaciones", C_TXT);
+    if (nnot) text(s, &F16, x + CC_W - 18 - text_w(&F16, "Borrar todo"), ny + 4, "Borrar todo", accent);
+    ny += 34;
+    if (!nnot) text(s, &F16, x + 18, ny + 4, "No hay notificaciones.", C_TXT3);
+    for (int i = 0; i < nnot && i < 5; i++, ny += 58) {
+        rrect(s, x + 14, ny, CC_W - 28, 52, 12, C_PANEL2, 255);
+        char t2[64]; ustrcpy(t2, nots[i].t, 64); text(s, &B16, x + 28, ny + 7, t2, C_TXT);
+        char a[24]; ago(a, nots[i].at); text(s, &F16, x + CC_W - 28 - text_w(&F16, a), ny + 7, a, C_TXT3);
+        char bb[96]; ustrcpy(bb, nots[i].b, 96);
+        while (ustrlen(bb) > 4 && text_w(&F16, bb) > CC_W - 60) { int l = ustrlen(bb); int c = l - 4; while (c > 0 && (bb[c] & 0xC0) == 0x80) c--; bb[c] = 0; ustrcat(bb, "...", 96); }
+        text(s, &F16, x + 28, ny + 28, bb, C_TXT2);
+    }
+}
+static int cc_click(int px, int py) {                          // 1 si el clic era del panel
+    int x, y, h; cc_rect(&x, &y, &h);
+    if (px < x || px >= x + CC_W || py < y || py >= y + h) return 0;
+    int tw = (CC_W - 36 - 10) / 2, rx = px - x, ry = py - y;
+    if (ry >= 48 && ry < 108) { if (rx < 18 + tw) { dnd = !dnd; cc_apply_volume(); } else { cc_mute = !cc_mute; cc_apply_volume(); } }
+    else if (ry >= 118 && ry < 178) { if (rx < 18 + tw) desk_switch((cur_desk + 1) % NDESK); else ui_set_widgets(!ui_widgets_on); }
+    else if (ry >= 214 && ry < 246) { int v = (rx - 18) * 100 / (CC_W - 36); if (v < 0) v = 0; if (v > 100) v = 100; cc_vol = v; cc_mute = 0; cc_apply_volume(); cc_drag = 1; }
+    else if (ry >= 258 && ry < 290 && nnot && rx > CC_W - 18 - text_w(&F16, "Borrar todo")) { nnot = 0; unread = 0; }
+    cc_damage(); return 1;
+}
 static int snap_hint;
 static void draw_snap_hint(Surf *s) {                         // vista previa al llevar una ventana al borde
     if (!snap_hint || drag < 0) return;
@@ -630,6 +709,7 @@ static void draw_desktop(Surf *s) {
     }
     draw_toast(s);
     draw_smenu(s);
+    draw_ccen(s);
     draw_launcher_anim(s);
 }
 
@@ -640,6 +720,9 @@ static void desktop_enter(void) {
     fs_init(info.user);                                   // archivos (y ajustes) desde el disco, si lo hay
     if (fs_set[0] > 0 && fs_set[0] <= 5 && fs_set[0] - 1 != ui_wallpaper) { ui_wallpaper = fs_set[0] - 1; make_wallpaper(); }
     if (fs_set[1]) ui_widgets_on = fs_set[1] == 1;
+    if (fs_set[2] > 0 && fs_set[2] <= 101) cc_vol = fs_set[2] - 1;
+    if (fs_set[3]) { cc_mute = (fs_set[3] & 3) == 2; dnd = (fs_set[3] & 4) != 0; }
+    { extern void snd_volume(int); snd_volume(cc_mute ? 0 : cc_vol); }
     char b[96] = "Bega lista en ", n[16];
     ustrcat(b, itoa_u(n, info.boot_ns / 1000000), 96); ustrcat(b, " ms", 96);
     char t[96]; mei_answer("hola", t, 96);           // Mei saluda según la hora del día
@@ -762,6 +845,8 @@ static void on_click(int x, int y) {
         if (i >= 0 || hit_isla(x, y) != -1) return;
     }
     int hi = hit_isla(x, y);
+    if (ccen) { if (cc_click(x, y)) return; if (hi == -3) { cc_toggle(0); return; } cc_toggle(0); }
+    if (hi == -3) { cc_toggle(1); return; }                                // reloj del dock: centro de control
     if (hi == -1) { smenu_toggle(!smenu); return; }                       // menú del sistema
     if (hi >= 0) {
         struct win *w = &wins[hi];
@@ -834,6 +919,7 @@ static void on_key(int code, int val) {
     }
     if (ctrl && code == 57) { launcher_toggle(!launcher); return; }   // Ctrl+Espacio (la tecla Super, arriba)
     if (smenu && code == K_ESC) { smenu_toggle(0); return; }
+    if (ccen && code == K_ESC) { cc_toggle(0); return; }
     if (ctrl && code == 38) { sys_action(0); return; }                   // Ctrl+L: bloquear
     if (ctrl && !launcher && focus == APP_WEB && wins[APP_WEB].open) {   // pestañas, marcadores, historial
         extern int web_shortcut(int); if (web_shortcut(code)) { damage_win(&wins[APP_WEB]); return; }
@@ -979,6 +1065,11 @@ int main(void) {
             struct win *ww = win_at(mx, my);
             if (ww && ww->app == APP_WEB) web_hover(ww, mx - ww->x - 1, my - ww->y - TITLE_H - 1);
         }
+        if (ccen && cc_drag && buttons) {                  // arrastrar el volumen
+            int x, y, h; cc_rect(&x, &y, &h); int v = (mx - x - 18) * 100 / (CC_W - 36); if (v < 0) v = 0; if (v > 100) v = 100;
+            if (v != cc_vol) { cc_vol = v; cc_apply_volume(); cc_damage(); }
+        }
+        if (!buttons) cc_drag = 0;
         if (drag >= 0 && buttons) {                        // arrastrar ventana
             struct win *w = &wins[drag];
             if (w->snap && (mx != omx || my != omy)) {        // al despegarla recupera su tamaño, bajo el ratón
