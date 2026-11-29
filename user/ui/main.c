@@ -566,10 +566,25 @@ static int contains(const char *h, const char *n) {
     }
     return 0;
 }
+// Buscar también en tus archivos (por nombre), hasta 4 resultados
+static int lfile[8];
+static void find_files(int dir, int depth, int *nf) {
+    int k[160]; int n = fs_children(dir, k, 160);
+    for (int i = 0; i < n && *nf < 4; i++) { struct fnode *f = fs_node(k[i]); if (!f || f->name[0] == '.') continue;
+        if (contains(f->name, lq)) lfile[(*nf)++] = k[i];
+        if (f->dir && depth < 4) find_files(k[i], depth + 1, nf); }
+}
+static int is_math(const char *q) {                       // «12*7», «(3+4)/2»: Mei lo calcula al momento
+    int d = 0, op = 0; for (int i = 0; q[i]; i++) { char c = q[i];
+        if (c >= '0' && c <= '9') d = 1; else if (c == '+' || c == '-' || c == '*' || c == '/' || c == 'x' || c == '%') op = 1;
+        else if (c != ' ' && c != '(' && c != ')' && c != '.' && c != ',') return 0; }
+    return d && op;
+}
 static void launcher_search(void) {
     nres = 0;
     for (int a = 0; a < APP_COUNT && nres < 12; a++) if (app_installed(a) && contains(apps[a].name, lq)) lres[nres++] = a;
     if (lqlen) for (int c = 0; c < NCMDS; c++) if (contains(cmd_names[c], lq)) lres[nres++] = 100 + c;
+    if (lqlen >= 2 && state == ST_DESKTOP) { int nf = 0; find_files(fs_home(), 0, &nf); for (int i = 0; i < nf && nres < 7; i++) lres[nres++] = 300 + i; }
     if (lqlen) lres[nres++] = 200;
     if (nres > 8) { if (lqlen) lres[7] = 200; nres = 8; }       // como mucho 8 filas
     if (lsel >= nres) lsel = nres ? nres - 1 : 0;
@@ -589,9 +604,12 @@ static void draw_launcher(Surf *s) {
         char lab[120];
         if (id < APP_COUNT) { icon(s, id + 1, x + 20, ry + 8, 28); ustrcpy(lab, apps[id].name, 120); }
         else if (id < 200) { icon(s, 0, x + 20, ry + 8, 28); ustrcpy(lab, cmd_names[id - 100], 120); }
+        else if (id >= 300) { struct fnode *f = fs_node(lfile[id - 300]); icon(s, 6, x + 20, ry + 8, 28); ustrcpy(lab, f ? f->name : "?", 120);
+            if (f && f->parent >= 0) { struct fnode *p = fs_node(f->parent); if (p) { ustrcat(lab, "  ·  ", 120); ustrcat(lab, p->name[0] ? p->name : "/", 120); } } }
+        else if (is_math(lq)) { icon(s, 8, x + 20, ry + 8, 28); char a[96]; mei_answer(lq, a, 96); ustrcpy(lab, a, 120); }
         else { icon(s, 3, x + 20, ry + 8, 28); ustrcpy(lab, "Preguntar a Mei: ", 120); ustrcat(lab, lq, 120); }
         text(s, &F16, x + 60, ry + 13, lab, C_TXT);
-        const char *kind = id < APP_COUNT ? "App" : id < 200 ? "Sistema" : "Mei";
+        const char *kind = id < APP_COUNT ? "App" : id < 200 ? "Sistema" : id >= 300 ? "Archivo" : is_math(lq) ? "Cuenta" : "Mei";
         text(s, &F16, x + w - 24 - text_w(&F16, kind), ry + 13, kind, C_TXT3);
     }
 }
@@ -610,6 +628,12 @@ static void launcher_activate(void) {
     launcher_toggle(0);
     if (id < APP_COUNT) win_open(id);
     else if (id >= 100 && id < 200) sys_action(id - 100);
+    else if (id >= 300) {                                    // archivo: texto al Editor; lo demás, en Archivos
+        int node = lfile[id - 300]; struct fnode *f = fs_node(node);
+        extern void editor_open_node(int), files_reveal(int);
+        int text = f && !f->dir && f->size < 400000; if (text && f->data) for (int i = 0; i < f->size && i < 512; i++) { u8 c = (u8)f->data[i]; if (c < 9 || (c > 13 && c < 32)) { text = 0; break; } }
+        if (text) editor_open_node(node); else files_reveal(node);
+    }
     else { win_open(APP_MEI); mei_ask_from_launcher(q); }
 }
 

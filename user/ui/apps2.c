@@ -18,13 +18,21 @@ static int is_image(const struct fnode *n) {
     const u8 *d = (const u8 *)n->data;
     return (d[0] == 0x89 && d[1] == 'P') || (d[0] == 0xFF && d[1] == 0xD8) || (d[0] == 'G' && d[1] == 'I' && d[2] == 'F') || (d[0] == 'B' && d[1] == 'M');
 }
+static struct win *FW;
 void files_open(struct win *w) {
-    int fresh = !w->state;
+    int fresh = !w->state; FW = w;
     struct files *f = w->state ? w->state : (w->state = ui_alloc(sizeof(struct files)));
     fs_init(info.user);
     if (fresh) { f->dir = fs_home(); f->pv_node = -1; }
     if (!fs_node(f->dir) || !fs_node(f->dir)->dir) f->dir = fs_home();
     f->sel = -1; f->scroll = 0;
+}
+// Desde el lanzador: abrir Archivos con ese archivo seleccionado (y su vista previa)
+void files_reveal(int node) {
+    struct fnode *n = fs_node(node); if (!n) return;
+    win_open(APP_FILES); if (!FW || !FW->state) return;
+    struct files *f = FW->state; f->dir = n->dir ? node : n->parent; f->sel = n->dir ? -1 : node; f->scroll = 0;
+    damage_win(FW);
 }
 static void folder_icon(Surf *s, int x, int y, int dir) {
     if (dir) { rrect(s, x, y + 3, 10, 5, 2, 0x8AB4F8, 255); rrect(s, x, y + 6, 22, 15, 3, 0x8AB4F8, 255); }
