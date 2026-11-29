@@ -216,6 +216,7 @@ static void run(struct win *w, struct term *t, const char *c) {
         tputs(t, "           cat <archivo>  rm [-r] <ruta>  mv <de> <a>  cp <de> <a>  espacio  disco");
         tputs(t, "           Comodines: cat *  rm *.txt  ls doc*   (se guarda solo en el disco)");
         tputs(t, "           eco <texto> > archivo   (>> para añadir al final)");
+        tputs(t, "           buscar <texto> [carpeta]  contar <archivo>  primeras|ultimas <archivo> [n]");
         tputs(t, "Sistema:   info  cpu  memoria  hora  fecha  encendido  procesos  permisos  quien");
         tputs(t, "Utilidades: calc <cuenta>  temporizador <5 min> [motivo]  alarma <07:30> [motivo]");
         tputs(t, "           historial  limpiar  abrir <app>  mei <pregunta>  js <código JavaScript>");
@@ -304,7 +305,61 @@ static int target_for(struct term *t, const char *src, const char *dst, int *np,
 }
 static int has_redirect(const char *c) { for (; *c; c++) if (*c == '>') return 1; return 0; }
 static int has_op(const char *c) { for (; *c; c++) if (*c == '+' || *c == '-' || *c == '*' || *c == '/' || *c == '%' || *c == 'x') return 1; return 0; }
+// buscar <texto> [carpeta]: dentro de los archivos de texto, con el número de línea
+static int grep_n;
+static void grep_dir(struct term *t, int dir, const char *q, int depth) {
+    int k[160]; int n = fs_children(dir, k, 160); int ql = ustrlen(q);
+    for (int i = 0; i < n && grep_n < 40; i++) {
+        struct fnode *f = fs_node(k[i]); if (!f || f->name[0] == '.') continue;
+        if (f->dir) { if (depth < 6) grep_dir(t, k[i], q, depth + 1); continue; }
+        if (!f->data || f->size > 2000000) continue;
+        int bin = 0; for (int j = 0; j < f->size && j < 256; j++) { u8 c = (u8)f->data[j]; if (c < 9 || (c > 13 && c < 32)) { bin = 1; break; } } if (bin) continue;
+        int line = 1, ls = 0;
+        for (int j = 0; j <= f->size - ql && grep_n < 40; j++) {
+            if (f->data[j] == '\n') { line++; ls = j + 1; continue; }
+            int m = 0; while (m < ql && ((f->data[j + m] | 32) == (q[m] | 32))) m++;
+            if (m == ql) {
+                char p[160], b[TC], z[12]; fs_path(k[i], p, 160);
+                ustrcpy(b, p, TC); ustrcat(b, ":", TC); ustrcat(b, itoa_u(z, (u64)line), TC); ustrcat(b, ": ", TC);
+                int bl = ustrlen(b); for (int x = ls; x < f->size && f->data[x] != '\n' && bl < TC - 2; x++) b[bl++] = f->data[x] == '\t' ? ' ' : f->data[x]; b[bl] = 0;
+                tputs(t, b); grep_n++;
+                while (j < f->size && f->data[j] != '\n') j++; line++; ls = j + 1;
+            }
+        }
+    }
+}
 static int fs_cmd(struct win *w, struct term *t, const char *c) {
+    if (starts(c, "buscar ") || starts(c, "grep ")) {
+        const char *q = c + (c[0] == 'b' ? 7 : 5); char qq[64]; int k = 0; while (*q == ' ') q++;
+        int dir = t->cwd; while (q[k] && q[k] != ' ' && k < 63) { qq[k] = q[k]; k++; } qq[k] = 0;
+        if (q[k] == ' ') { int d = fs_lookup(t->cwd, q + k + 1); if (d >= 0) dir = d; else { tputs(t, "No existe esa carpeta."); return 1; } }
+        if (!qq[0]) { tputs(t, "Uso: buscar <texto> [carpeta]"); return 1; }
+        grep_n = 0; grep_dir(t, dir, qq, 0);
+        if (!grep_n) tputs(t, "No aparece en ningún archivo de texto."); else if (grep_n >= 40) tputs(t, "(hay más; se muestran las 40 primeras)");
+        return 1;
+    }
+    if (starts(c, "contar ") || starts(c, "wc ")) {
+        const char *a = c + (c[0] == 'c' ? 7 : 3); while (*a == ' ') a++;
+        int f = fs_lookup(t->cwd, a); struct fnode *n = f >= 0 ? fs_node(f) : 0;
+        if (!n || n->dir) { tputs(t, "No existe ese archivo."); return 1; }
+        int lines = 0, words = 0, inw = 0; for (int i = 0; i < n->size; i++) { char ch = n->data[i]; if (ch == '\n') lines++; if (ch == ' ' || ch == '\n' || ch == '\t') inw = 0; else if (!inw) { inw = 1; words++; } }
+        if (n->size && n->data[n->size - 1] != '\n') lines++;
+        char b[TC], z[16]; ustrcpy(b, itoa_u(z, (u64)lines), TC); ustrcat(b, " líneas · ", TC); ustrcat(b, itoa_u(z, (u64)words), TC); ustrcat(b, " palabras · ", TC); ustrcat(b, itoa_u(z, (u64)n->size), TC); ustrcat(b, " bytes", TC);
+        tputs(t, b); return 1;
+    }
+    if (starts(c, "primeras ") || starts(c, "ultimas ") || starts(c, "head ") || starts(c, "tail ")) {
+        int last = c[0] == 'u' || c[0] == 't'; const char *a = c; while (*a && *a != ' ') a++; while (*a == ' ') a++;
+        int nl = 10; char nm[96]; int k = 0; while (a[k] && a[k] != ' ' && k < 95) { nm[k] = a[k]; k++; } nm[k] = 0;
+        if (a[k] == ' ') { int v = 0; for (const char *p = a + k + 1; *p >= '0' && *p <= '9'; p++) v = v * 10 + *p - '0'; if (v > 0 && v < 200) nl = v; }
+        int f = fs_lookup(t->cwd, nm); struct fnode *n = f >= 0 ? fs_node(f) : 0;
+        if (!n || n->dir) { tputs(t, "No existe ese archivo."); return 1; }
+        int start = 0;
+        if (last) { int cnt = 0; start = n->size; if (start && n->data[start - 1] == '\n') start--; while (start > 0) { if (n->data[start - 1] == '\n' && ++cnt == nl) break; start--; } }
+        int shown = 0; char b[TC]; int bl = 0;
+        for (int i = start; i < n->size && shown < nl; i++) { if (n->data[i] == '\n' || bl >= TC - 2) { b[bl] = 0; tputs(t, b); bl = 0; shown++; if (n->data[i] != '\n') b[bl++] = n->data[i]; } else b[bl++] = n->data[i] == '\t' ? ' ' : n->data[i]; }
+        if (bl && shown < nl) { b[bl] = 0; tputs(t, b); }
+        return 1;
+    }
     char a[TC], b[TC], line[TC + 64], n[24];
     (void)w;
     if (!ustrcmp_(c, "pwd")) { fs_path(t->cwd, line, TC); tputs(t, line); return 1; }
