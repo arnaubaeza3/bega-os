@@ -682,6 +682,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Clic en la barra de progreso** para saltar a ese punto de la canción. Con el teclado: espacio pausa o sigue, flechas izquierda y derecha saltan 10 segundos, arriba y abajo cambian de canción.
 - **El lanzador ya no distingue tildes**: «musica» encuentra Música y «imagenes» la carpeta Imágenes.
 
+### Versión 0.63 — Captura de una zona ✅
+- **Ctrl+Mayús+A**: la pantalla se oscurece y arrastras un rectángulo con el ratón; al soltar, solo esa zona se guarda en Imágenes como PNG. Esc cancela.
+- También con Mei: «haz una captura de una zona».
+- La captura sale limpia, sin el oscurecido ni el rectángulo de selección. La de pantalla completa (Impr Pant, Ctrl+Mayús+S o el Centro de control) sigue igual.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
