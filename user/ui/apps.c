@@ -217,7 +217,7 @@ static void run(struct win *w, struct term *t, const char *c) {
         tputs(t, "           cat <archivo>  rm [-r] <ruta>  mv <de> <a>  cp <de> <a>  espacio  disco");
         tputs(t, "           Comodines: cat *  rm *.txt  ls doc*   (se guarda solo en el disco)");
         tputs(t, "           eco <texto> > archivo   (>> para añadir al final)");
-        tputs(t, "           buscar <texto> [carpeta]  contar <archivo>  primeras|ultimas <archivo> [n]  ordenar <archivo> [-r]");
+        tputs(t, "           buscar <texto> [carpeta]  contar <archivo>  primeras|ultimas <archivo> [n]  ordenar <archivo> [-r]  editar <archivo>");
         tputs(t, "Sistema:   info  cpu  memoria  hora  fecha  encendido  procesos  permisos  quien");
         tputs(t, "Utilidades: calc <cuenta>  temporizador <5 min> [motivo]  alarma <07:30> [motivo]");
         tputs(t, "           historial  !! (repite)  !N  limpiar  abrir <app>  mei <pregunta>  js <código JavaScript>");
@@ -347,6 +347,12 @@ static int fs_cmd(struct win *w, struct term *t, const char *c) {
         if (n->size && n->data[n->size - 1] != '\n') lines++;
         char b[TC], z[16]; ustrcpy(b, itoa_u(z, (u64)lines), TC); ustrcat(b, " líneas · ", TC); ustrcat(b, itoa_u(z, (u64)words), TC); ustrcat(b, " palabras · ", TC); ustrcat(b, itoa_u(z, (u64)n->size), TC); ustrcat(b, " bytes", TC);
         tputs(t, b); return 1;
+    }
+    if (starts(c, "editar ") || starts(c, "nano ")) {             // editar <archivo>: lo abre en el Editor (y lo crea si no existe)
+        const char *a = c + (c[0] == 'e' ? 7 : 5); while (*a == ' ') a++;
+        int e2, f = fs_lookup(t->cwd, a); if (f < 0) f = fs_create(t->cwd, a, 0, &e2);
+        if (f < 0 || fs_node(f)->dir) { tputs(t, "No se puede abrir eso en el Editor."); return 1; }
+        editor_open_node(f); return 1;
     }
     if (starts(c, "ordenar ") || starts(c, "sort ")) {            // ordenar <archivo> [-r]: líneas en orden alfabético
         const char *a = c + (c[0] == 'o' ? 8 : 5); while (*a == ' ') a++;

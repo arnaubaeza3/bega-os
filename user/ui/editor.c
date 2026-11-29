@@ -5,7 +5,7 @@ void *malloc(unsigned long n); void free(void *p);
 extern int ui_ctrl, ui_shift;
 static void mcpy(void *d, const void *s, int n) { for (int i = 0; i < n; i++) ((char *)d)[i] = ((const char *)s)[i]; }
 #define EMAX (512 * 1024)
-struct ed { char *b; int len, cur, top, node, dirty, lang, sel; char name[48], msg[80]; u64 msg_t; int find, fl; char fq[64]; };
+struct ed { char *b; int len, cur, top, node, dirty, lang, sel; char name[48], msg[80]; u64 msg_t; int find, fl; char fq[64]; int rl, rf; char rq[64]; };
 // Deshacer (Ctrl+Z): cada cambio se apunta (insertar o borrar, dónde y qué texto)
 #define NUNDO 256
 #define UPOOL (256 * 1024)
@@ -160,16 +160,44 @@ void editor_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     // barra de estado
     int by = y + hh - sb; fill(s, x, by, ww, sb, C_PANEL2);
     char st[160], nb[16]; ustrcpy(st, e->name, 160); if (e->dirty) ustrcat(st, "  ·  sin guardar", 160);
-    if (e->find) { ustrcpy(st, "Buscar: ", 160); ustrcat(st, e->fq, 160); ustrcat(st, "_   (Intro: siguiente · Esc: cerrar)", 160); text(s, &F16, x + 12, by + 5, st, C_TXT); }
+    if (e->find == 2) { ustrcpy(st, "Ir a la línea: ", 160); ustrcat(st, e->fq, 160); ustrcat(st, "_   (Intro: ir · Esc: cerrar)", 160); text(s, &F16, x + 12, by + 5, st, C_TXT); }
+    else if (e->find == 3) { ustrcpy(st, "Buscar: ", 160); ustrcat(st, e->fq, 160); if (!e->rf) ustrcat(st, "_", 160); ustrcat(st, "   por: ", 160); ustrcat(st, e->rq, 160); if (e->rf) ustrcat(st, "_", 160);
+        ustrcat(st, "   (Tab: cambiar · Intro: uno · Mayús+Intro: todos)", 160); text(s, &F16, x + 12, by + 5, st, C_TXT); }
+    else if (e->find) { ustrcpy(st, "Buscar: ", 160); ustrcat(st, e->fq, 160); ustrcat(st, "_   (Intro: siguiente · Esc: cerrar)", 160); text(s, &F16, x + 12, by + 5, st, C_TXT); }
     else text(s, &F16, x + 12, by + 5, st, C_TXT2);
     ustrcpy(st, "Ln ", 160); ustrcat(st, itoa_u(nb, (u64)(cl + 1)), 160); ustrcat(st, ", Col ", 160); ustrcat(st, itoa_u(nb, (u64)(e->cur - line_start(e, e->cur) + 1)), 160);
     static const char *LN[] = { "Texto", "C", "JavaScript", "Python", "HTML" };
-    ustrcat(st, "   ", 160); ustrcat(st, LN[e->lang], 160); ustrcat(st, "   Ctrl+S guardar · Ctrl+Z deshacer · Ctrl+F buscar", 160);
+    ustrcat(st, "   ", 160); ustrcat(st, LN[e->lang], 160); ustrcat(st, e->find ? "" : "   Ctrl+S guardar · Z deshacer · F buscar · H reemplazar · G línea", 160);
     if (e->msg[0] && bega_time() / 1000000 - e->msg_t < 2500) { ustrcpy(st, e->msg, 160); }
     text(s, &F16, x + ww - 12 - text_w(&F16, st), by + 5, st, C_TXT3);
 }
 void editor_key(struct win *w, int cp, int code) {
     struct ed *e = w->state; if (!e) return;
+    if (e->find == 2 && !ui_ctrl) {                                       // Ctrl+G: ir a la línea
+        if (code == K_ESC) e->find = 0;
+        else if (code == K_ENTER) { int n = 0; for (int i = 0; e->fq[i] >= '0' && e->fq[i] <= '9'; i++) n = n * 10 + e->fq[i] - '0'; if (n > 0) { e->cur = pos_of_line(e, n - 1); e->sel = -1; } e->find = 0; e->fq[0] = 0; e->fl = 0; }
+        else if (code == K_BACKSPACE) utf8_backspace(e->fq, &e->fl);
+        else if (cp >= '0' && cp <= '9') utf8_put(e->fq, &e->fl, 8, cp);
+        damage_win(w); return;
+    }
+    if (e->find == 3 && !ui_ctrl) {                                       // Ctrl+H: reemplazar
+        char *q = e->rf ? e->rq : e->fq; int *ql = e->rf ? &e->rl : &e->fl;
+        if (code == K_ESC) e->find = 0;
+        else if (code == K_TAB) e->rf ^= 1;
+        else if (code == K_ENTER && e->fl) {
+            int cnt = 0;
+            do {
+                int a, b; int match = sel_range(e, &a, &b) && b - a == e->fl;
+                if (match) for (int j = 0; j < e->fl; j++) if ((e->b[a + j] | 32) != (e->fq[j] | 32) && e->b[a + j] != e->fq[j]) match = 0;
+                if (match) { del(e, a, b - a); e->cur = a; ins(e, e->rq, e->rl); e->sel = -1; cnt++; if (!ui_shift) { find_next(e); break; } }
+                else if (!find_next(e)) break;
+            } while (cnt < 5000);
+            char z[16]; ustrcpy(e->msg, cnt ? "Reemplazados: " : "No aparece", 80); if (cnt) ustrcat(e->msg, itoa_u(z, (u64)cnt), 80); e->msg_t = bega_time() / 1000000;
+        }
+        else if (code == K_BACKSPACE) utf8_backspace(q, ql);
+        else if (cp >= 32) utf8_put(q, ql, 60, cp);
+        damage_win(w); return;
+    }
     if (e->find && !ui_ctrl) {                                            // escribiendo lo que se busca
         if (code == K_ESC) e->find = 0;
         else if (code == K_ENTER) { if (!find_next(e)) { ustrcpy(e->msg, "No aparece", 80); e->msg_t = bega_time() / 1000000; } }
@@ -181,6 +209,12 @@ void editor_key(struct win *w, int cp, int code) {
         if (code == 31) save(e);                                          // Ctrl+S
         else if (code == 30) { e->sel = 0; e->cur = e->len; }             // Ctrl+A: todo
         else if (code == 44) undo(e);                                     // Ctrl+Z: deshacer
+        else if (code == 34) { e->find = 2; e->fq[0] = 0; e->fl = 0; }    // Ctrl+G: ir a la línea
+        else if (code == 35) { e->find = 3; e->rf = 0; }                  // Ctrl+H: reemplazar
+        else if (code == 32) {                                            // Ctrl+D: duplicar la línea
+            int ls = line_start(e, e->cur), le = line_end(e, e->cur), col = e->cur - ls; char t[1024]; int n = le - ls; if (n > 1000) n = 1000;
+            mcpy(t + 1, e->b + ls, n); t[0] = '\n'; e->cur = le; ins(e, t, n + 1); e->cur = le + 1 + col; e->sel = -1;
+        }
         else if (code == 33) { e->find = 1; if (e->sel >= 0) { int a = e->sel < e->cur ? e->sel : e->cur, b = e->sel < e->cur ? e->cur : e->sel; if (b - a < 60) { mcpy(e->fq, e->b + a, b - a); e->fq[b - a] = 0; e->fl = b - a; } } }   // Ctrl+F: buscar
         damage_win(w); return;
     }
@@ -209,6 +243,10 @@ void editor_key(struct win *w, int cp, int code) {
         ins(e, "\n", 1); ins(e, ind, k);
     }
     else if (code == K_TAB) ins(e, "    ", 4);
+    else if ((cp == '(' || cp == '[' || cp == '{' || cp == '"') && (e->cur >= e->len || e->b[e->cur] == '\n' || e->b[e->cur] == ' ' || e->b[e->cur] == ')')) {
+        char pr[2] = { (char)cp, cp == '(' ? ')' : cp == '[' ? ']' : cp == '{' ? '}' : '"' }; ins(e, pr, 2); e->cur--;   // cerrar el paréntesis solo
+    }
+    else if ((cp == ')' || cp == ']' || cp == '}' || cp == '"') && e->cur < e->len && e->b[e->cur] == cp) e->cur++;      // saltar el que ya está
     else if (cp >= 32) { char u[4]; int n = 0;
         if (cp < 0x80) u[n++] = (char)cp; else if (cp < 0x800) { u[n++] = (char)(0xC0 | cp >> 6); u[n++] = (char)(0x80 | (cp & 63)); }
         else { u[n++] = (char)(0xE0 | cp >> 12); u[n++] = (char)(0x80 | ((cp >> 6) & 63)); u[n++] = (char)(0x80 | (cp & 63)); }
