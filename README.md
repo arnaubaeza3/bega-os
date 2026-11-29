@@ -1047,6 +1047,17 @@ Tercera versión de **pulido**, a partir de un fallo de las pruebas de la 0.97:
 - **Accesibilidad**: alto contraste, menos movimiento y cursor grande.
 - **Pulido**: guía de Bienvenida al día, tipografía «…» y comillas bien dibujadas, esquinas redondeadas, y una ronda de pruebas que cazó y arregló un cierre de la interfaz y dos sitios donde se perdía lo que escribías.
 
+### Versión 1.0.1 — Arreglo: no quedan conexiones libres ✅
+
+**Arreglo: «Sin conexión — No quedan conexiones libres»** al navegar un rato con Bega Web.
+
+- **Por qué pasaba**: el núcleo solo admitía **8 conexiones** a la vez, y el navegador guardaba hasta **8 conexiones de reserva** abiertas para reutilizarlas (y no repetir el saludo cifrado con la misma web). Tras visitar unas cuantas webs, la reserva ocupaba todos los huecos y la siguiente página ya no podía conectar.
+- **Ahora**:
+  - el núcleo admite **32 conexiones**;
+  - la reserva baja a 4 y, si hace falta un hueco, **suelta primero las conexiones de reserva** (las viejas o cortadas y, si no basta, la más antigua) y reintenta, en lugar de fallar;
+  - si una conexión lleva más de 2 minutos sin que nadie la use (por ejemplo, porque la interfaz se cayó y se volvió a levantar), el núcleo la recupera cuando se llena.
+- Probado: 15 webs seguidas en pestañas nuevas y la última (arnauserver.me) carga bien.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
