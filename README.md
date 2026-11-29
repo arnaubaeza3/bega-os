@@ -808,6 +808,34 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - La imagen ocupa unos 500 KB menos: interfaz sin símbolos y QuickJS compilado para ocupar poco.
 - El título de la pestaña ya no se queda con el de la página anterior cuando la nueva no tiene título.
 
+### Resumen de 0.61 a 0.80
+
+- **Seguridad de la web, hecha desde cero**:
+  - criptografía propia: SHA-384/512, números grandes, RSA (PKCS#1 y PSS) y ECDSA (P-256 y P-384);
+  - TLS 1.3 comprueba el **CertificateVerify** y la **cadena completa** hasta una de las **116 raíces de Mozilla** (o las tuyas en `~/.raices`);
+  - candado de colores, panel del certificado y página de aviso para las webs sin verificar.
+- **Apps nuevas o renovadas**:
+  - **Notas** (app nueva);
+  - **Calculadora** con historial;
+  - **Reloj** con vueltas y alarmas;
+  - **Monitor** con gráfica por núcleo y apps abiertas;
+  - **Música** con favoritas;
+  - **Agenda** con vista de semana y avisos previos;
+  - **Archivos** con copiar, pegar y ordenar;
+  - **Editor** con reemplazar, ir a línea y cierre automático de paréntesis.
+- **Terminal**: `buscar`, `contar`, `primeras`/`ultimas`, `ordenar`, `editar`, `!!` / `!N` y `abrir` por nombre.
+- **Mei**: «a las HH:MM», resumen del día, «¿qué tengo mañana?» y citas cada semana.
+- **Sistema**:
+  - captura de una zona;
+  - Ajustes → Almacenamiento (qué ocupa cada carpeta y vaciar la Papelera);
+  - ajustes con nombre en `~/.ajustes`;
+  - imagen unos 500 KB más pequeña.
+
+### Versión 0.80 — Privacidad: certificados de las webs ✅
+
+- **Ajustes → Privacidad → Certificados de las webs**: cuántas autoridades raíz hay (116 de serie, más las tuyas de `~/.raices`), qué webs has abierto sin verificar en esta sesión y un botón para **olvidarlas**: la próxima vez volverá a salir el aviso.
+- README: resumen de todo lo que trajeron las versiones 0.61 a 0.80.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
