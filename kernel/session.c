@@ -42,6 +42,46 @@ static void ui_tick(void *arg) {
 }
 void ui_tick_start(void) { task_create("ui-tick", ui_tick, NULL, 4, ANY_CPU); }
 
+// Más usuarios (además del de fábrica). La interfaz los guarda en el disco y se los
+// vuelve a dar al llavero en cada arranque, ANTES del primer login. Crear o borrar uno
+// exige la contraseña del administrador (el usuario de fábrica).
+#define NUSERS 8
+static struct { char name[32]; u8 salt[16], hash[32]; int used; } users[NUSERS];
+static int logged_once;
+static bool same_name(const char *a, const char *b) { for (; *a && *b; a++, b++) if ((*a | 0x20) != (*b | 0x20)) return false; return !*a && !*b; }
+static bool admin_ok(const char *pw, u32 len) { u8 h[32]; kdf(CRED_SALT, 16, pw, len, CRED_ITERS, h); bool r = ct_equal(h, CRED_HASH, 32); memset(h, 0, 32); return r; }
+static int user_find(const char *n) { for (int i = 0; i < NUSERS; i++) if (users[i].used && same_name(users[i].name, n)) return i; return -1; }
+static void keyring_admin(char *req, long n) {             // [1][orden] ...
+    char op = req[1]; char *p = req + 2, *end = req + n;
+    char out[64]; out[0] = 'N'; out[1] = 'O'; long ol = 2;
+    if (op == 'L' && !logged_once) {                         // LOAD: nombre\0 sal(16) hash(32)
+        char *nm = p; while (p < end && *p) p++; p++;
+        if (end - p >= 48 && p - nm > 1 && p - nm <= 32 && !same_name(nm, CRED_USER)) {
+            int k = user_find(nm); if (k < 0) for (int i = 0; i < NUSERS; i++) if (!users[i].used) { k = i; break; }
+            if (k >= 0) { memset(&users[k], 0, sizeof users[k]); memcpy(users[k].name, nm, (u64)(p - nm)); memcpy(users[k].salt, p, 16); memcpy(users[k].hash, p + 16, 32); users[k].used = 1; out[0] = 'O'; out[1] = 'K'; }
+        }
+    } else if (op == 'A' || op == 'D') {                     // ADD/DEL: clave_admin\0 nombre\0 [clave]
+        char *ap = p; while (p < end && *p) p++; u32 al = (u32)(p - ap); p++;
+        char *nm = p; while (p < end && *p) p++; u32 nl = (u32)(p - nm); p++;
+        char *pw = p; u32 pl = p < end ? (u32)(end - p) : 0;
+        if (nl >= 1 && nl < 32 && admin_ok(ap, al) && !same_name(nm, CRED_USER)) {
+            int k = user_find(nm);
+            if (op == 'D') { if (k >= 0) { memset(&users[k], 0, sizeof users[k]); out[0] = 'O'; out[1] = 'K'; } }
+            else if (pl >= 1) {
+                if (k < 0) for (int i = 0; i < NUSERS; i++) if (!users[i].used) { k = i; break; }
+                if (k >= 0) {
+                    u64 seed[4] = { arch_random(), arch_time_ns(), arch_random(), (u64)k };
+                    u8 sh[32]; sha256(seed, sizeof seed, sh);
+                    memset(&users[k], 0, sizeof users[k]); memcpy(users[k].name, nm, nl); memcpy(users[k].salt, sh, 16);
+                    kdf(users[k].salt, 16, pw, pl, CRED_ITERS, users[k].hash); users[k].used = 1;
+                    out[0] = 'O'; out[1] = 'K'; memcpy(out + 2, users[k].salt, 16); memcpy(out + 18, users[k].hash, 32); ol = 50;
+                }
+            }
+        }
+    }
+    memset(req, 0, (u64)n);
+    channel_kernel_send(keyring_end, out, (u64)ol);
+}
 static void keyring_task(void *arg) {
     (void)arg;
     char req[256];
@@ -50,6 +90,7 @@ static void keyring_task(void *arg) {
         long n = channel_kernel_recv(keyring_end, req, sizeof req - 1);
         if (n < 0) return;                         // la interfaz ha cerrado el canal
         req[n] = 0;
+        if (n >= 2 && req[0] == 1) { keyring_admin(req, n); continue; }
         const char *user = req, *pw = req;
         while (*pw && pw < req + n) pw++;
         if (pw < req + n) pw++;                    // "usuario\0contraseña"
@@ -58,9 +99,12 @@ static void keyring_task(void *arg) {
         kdf(CRED_SALT, 16, pw, pwlen, CRED_ITERS, h);
         bool ok = ct_equal(h, CRED_HASH, 32);
         // el nombre se compara sin distinguir mayúsculas
-        const char *a = user, *b = CRED_USER;
-        for (; *a && *b; a++, b++) if ((*a | 0x20) != (*b | 0x20)) ok = false;
-        if (*a || *b) ok = false;
+        if (!same_name(user, CRED_USER)) {                  // ¿otro usuario?
+            int k = user_find(user); ok = false;
+            if (k >= 0) { kdf(users[k].salt, 16, pw, pwlen, CRED_ITERS, h); ok = ct_equal(h, users[k].hash, 32); }
+        }
+        memset(h, 0, 32);
+        if (ok) logged_once = 1;
         memset(req, 0, sizeof req);                // borrar la contraseña de la memoria
         if (ok) {
             fails = 0;
