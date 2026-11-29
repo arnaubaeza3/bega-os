@@ -756,6 +756,13 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Aviso antes de cada cita**: por defecto, 10 minutos antes («Dentro de 10 min: Dentista»), además del aviso a la hora. El botón cambia entre solo a la hora, 5, 10, 15, 30 o 60 minutos.
 - Por dentro: ajustes con nombre en `~/.ajustes` (`clave=número`), para guardar opciones nuevas sin gastar los 8 huecos fijos.
 
+### Versión 0.75 — Ajustes: almacenamiento ✅
+
+- Pestaña nueva **Almacenamiento** en Ajustes:
+  - Cuánto ocupas de los 4096 KB, con una barra que se vuelve roja cuando falta poco.
+  - Qué ocupa cada carpeta de tu carpeta personal, de mayor a menor, con barras.
+  - **Vaciar Papelera** (pide confirmación con un segundo clic) y **Guardar ahora** en el disco.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
