@@ -885,6 +885,11 @@ La pantalla de bloqueo ya no es solo una contraseña:
 - **Música en la pantalla de bloqueo**: si hay una canción sonando o en pausa, una tarjeta con el nombre, la barra de progreso y los botones ⏯ y ⏭, sin tener que desbloquear.
 - **La sesión sigue viva bloqueada**: antes, con el equipo bloqueado, los recordatorios de Mei, los avisos de la Agenda y el paso a la siguiente canción esperaban a que entraras. Ahora siguen funcionando.
 
+### Versión 0.88 — Apps recientes en el buscador ✅
+
+- **Apps recientes en el buscador**: al abrir el buscador (Ctrl+Espacio o la tecla de Bega) sin escribir nada, arriba salen las cinco últimas apps que has abierto, la más nueva primero, marcadas como «Reciente». Intro abre la primera: volver a lo de antes es Ctrl+Espacio, Intro.
+- Se guardan por usuario en `~/.ajustes`, así que cada persona ve las suyas.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
