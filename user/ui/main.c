@@ -1062,6 +1062,7 @@ static void clip_key(int code) {
     else if (focus == APP_TERMINAL) n = term_copy(tmp, sizeof tmp);
     else if (focus == APP_WEB) n = web_copy(tmp, sizeof tmp);
     else if (focus == APP_MEI) n = mei_copy(tmp, sizeof tmp);
+    else if (focus == APP_CALC) { extern int calc_copy(void *, char *, int); n = calc_copy(wins[APP_CALC].state, tmp, sizeof tmp); }
     if (n <= 0) return;
     ui_clip_set(tmp, n);
     char b[64]; int k = 0; for (int i = 0; tmp[i] && k < 40; i++) b[k++] = tmp[i] == '\n' ? ' ' : tmp[i]; b[k] = 0; if (n > 40) ustrcat(b, "...", 64);

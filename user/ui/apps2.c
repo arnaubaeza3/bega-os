@@ -189,7 +189,7 @@ void files_scroll(struct win *w, int d) { struct files *f = w->state; f->scroll 
 // =================== Calculadora ===================
 // Números en coma fija (6 decimales) con enteros de 64 bits: los programas de Bega aún no usan la coma flotante.
 #define FX 1000000LL
-struct calc { long long acc, cur; int op, fresh, dec, err; char disp[40]; };
+struct calc { long long acc, cur; int op, fresh, dec, err; char disp[40]; char hist[12][64]; long long hval[12]; int nh; };
 static void fx_str(long long v, char *o) {
     char t[40]; int k = 0, neg = v < 0; unsigned long long a = (unsigned long long)(neg ? -v : v);
     unsigned long long ip = a / FX, fp = a % FX;
@@ -261,19 +261,50 @@ static void calc_press(struct calc *c, int k) {                // k: '0'..'9', '
     else if (k == 'C') { c->acc = c->cur = 0; c->op = 0; c->fresh = 1; c->dec = 0; c->err = 0; }
     else if (k == 'n') c->cur = -c->cur;
     else if (k == '%') c->cur = c->op ? fx_apply(c->acc, c->cur, '*', &c->err) / 100 : c->cur / 100;
-    else if (k == '=' ) { if (c->op) { c->cur = fx_apply(c->acc, c->cur, c->op, &c->err); c->op = 0; } c->fresh = 1; c->dec = 0; }
+    else if (k == '=' ) {
+        if (c->op) {
+            char a[40], b[40], e[64]; fx_str(c->acc, a); fx_str(c->cur, b);
+            const char *os = c->op == '*' ? " × " : c->op == '/' ? " ÷ " : c->op == '+' ? " + " : " - ";
+            c->cur = fx_apply(c->acc, c->cur, c->op, &c->err); c->op = 0;
+            if (!c->err) {                                     // historial: las 12 últimas cuentas
+                ustrcpy(e, a, 64); ustrcat(e, os, 64); ustrcat(e, b, 64); ustrcat(e, " =", 64);
+                if (c->nh == 12) { for (int i = 1; i < 12; i++) { ustrcpy(c->hist[i - 1], c->hist[i], 64); c->hval[i - 1] = c->hval[i]; } c->nh--; }
+                ustrcpy(c->hist[c->nh], e, 64); c->hval[c->nh] = c->cur; c->nh++;
+            }
+        }
+        c->fresh = 1; c->dec = 0;
+    }
+    else if (k == 'B') {                                        // borrar la última cifra escrita
+        if (c->fresh) return;
+        if (!c->dec) c->cur = c->cur / (10 * FX) * FX;
+        else if (c->dec == 1) c->dec = 0;
+        else { long long p = FX; for (int i = 0; i < c->dec - 2; i++) p /= 10; c->cur = c->cur / p * p; c->dec--; }
+    }
     else { if (c->op && !c->fresh) c->cur = fx_apply(c->acc, c->cur, c->op, &c->err); c->acc = c->cur; c->op = k; c->fresh = 1; c->dec = 0; }
     calc_show(c);
 }
 static const char *CK[5][4] = { { "C", "±", "%", "÷" }, { "7", "8", "9", "×" }, { "4", "5", "6", "-" }, { "1", "2", "3", "+" }, { "0", "", ",", "=" } };
 static const char CV[5][4] = { { 'C', 'n', '%', '/' }, { '7', '8', '9', '*' }, { '4', '5', '6', '-' }, { '1', '2', '3', '+' }, { '0', '0', ',', '=' } };
 #define CB_Y 120
+#define CALC_KW 340
 void calc_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     struct calc *c = w->state;
-    fill(s, x, y, ww, hh, C_PANEL);
+    fill(s, x, y, ww, hh, C_PANEL); ww = CALC_KW;
     if (c->op) { char o[2] = { (char)c->op, 0 }; char a[40]; fx_str(c->acc, a); ustrcat(a, " ", 40); ustrcat(a, o, 40); text(s, &F16, x + ww - 20 - text_w(&F16, a), y + 18, a, C_TXT3); }
     const struct font *f = text_w(&L64, c->disp) < ww - 40 ? &L64 : text_w(&L40, c->disp) < ww - 40 ? &L40 : &B24;
     text(s, f, x + ww - 20 - text_w(f, c->disp), y + 40 + (64 - f->h) / 2, c->disp, C_TXT);
+    int kw = CALC_KW;
+    {   int hx = x + kw + 10, hw = apps[APP_CALC].w - kw - 20;      // historial a la derecha
+        rrect(s, hx, y + 14, hw, hh - 34, 14, C_PANEL2, 255);
+        text(s, &B16, hx + 16, y + 30, "Historial", C_TXT);
+        if (!c->nh) text(s, &F16, hx + 16, y + 62, "Aún no hay cuentas.", C_TXT3);
+        for (int i = c->nh - 1, r = 0; i >= 0 && r < 12; i--, r++) {
+            int ry = y + 60 + r * 46; char v[40]; fx_str(c->hval[i], v);
+            text(s, &F16, hx + hw - 16 - text_w(&F16, c->hist[i]), ry, c->hist[i], C_TXT3);
+            text(s, &B16, hx + hw - 16 - text_w(&B16, v), ry + 18, v, C_TXT);
+        }
+        text(s, &F16, hx + 16, y + hh - 46, "Clic: usar el resultado", C_TXT3);
+    }
     int bw = (ww - 20 - 30) / 4, bh = (hh - CB_Y - 20 - 40) / 5;
     for (int r = 0; r < 5; r++) for (int k = 0; k < 4; k++) {
         if (r == 4 && k == 1) continue;
@@ -285,7 +316,12 @@ void calc_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     }
 }
 void calc_click(struct win *w, int x, int y) {
-    struct calc *c = w->state; int ww = apps[APP_CALC].w, hh = apps[APP_CALC].h;
+    struct calc *c = w->state; int ww = CALC_KW, hh = apps[APP_CALC].h;
+    if (x > CALC_KW) {                                          // clic en el historial: recupera ese resultado
+        int r = (y - 60) / 46, i = c->nh - 1 - r;
+        if (y >= 60 && i >= 0 && i < c->nh) { c->cur = c->hval[i]; c->fresh = 1; c->dec = 0; c->err = 0; calc_show(c); damage_win(w); }
+        return;
+    }
     int bw = (ww - 20 - 30) / 4, bh = (hh - CB_Y - 20 - 40) / 5;
     for (int r = 0; r < 5; r++) for (int k = 0; k < 4; k++) {
         if (r == 4 && k == 1) continue;
@@ -296,7 +332,8 @@ void calc_click(struct win *w, int x, int y) {
 void calc_key(struct win *w, int cp, int code) {
     struct calc *c = w->state;
     if (code == K_ENTER) calc_press(c, '=');
-    else if (code == K_BACKSPACE || code == K_ESC) calc_press(c, 'C');
+    else if (code == K_BACKSPACE) calc_press(c, 'B');
+    else if (code == K_ESC || cp == 'c' || cp == 'C') calc_press(c, 'C');
     else if (cp >= '0' && cp <= '9') calc_press(c, cp);
     else if (cp == '.' || cp == ',') calc_press(c, ',');
     else if (cp == '+' || cp == '-' || cp == '*' || cp == '/' || cp == '%' || cp == '=') calc_press(c, cp == 'x' ? '*' : cp);
@@ -508,4 +545,9 @@ void settings_click(struct win *w, int x, int y) {
         else if (inr(x, y, px + 280, by, 130, 36)) ui_system(3);
     }
     damage_win(w);
+}
+
+int calc_copy(void *st, char *out, int max) {                   // Ctrl+C en la Calculadora: copia el número de la pantalla
+    struct calc *c = st; if (!c) return 0;
+    char b[40]; fx_str(c->cur, b); int k = 0; for (int i = 0; b[i] && k < max - 1; i++) if (b[i] != '.') out[k++] = b[i]; out[k] = 0; return k;
 }

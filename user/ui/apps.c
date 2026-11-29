@@ -19,7 +19,7 @@ const struct app apps[APP_COUNT] = {
                        1440, 900, web_open, web_draw, web_key, 0, web_click, web_scroll },
     [APP_FILES]    = { "Archivos", "Leer y escribir tus archivos\nSin red", 960, 580, files_open, files_draw, files_key, 0, files_click, files_scroll },
     [APP_SETTINGS] = { "Ajustes", "Cambiar el fondo y el escritorio\nLeer el estado del sistema\nCrear usuarios (con tu contraseña)\nBloquear, reiniciar o apagar (si se lo pides)", 760, 640, settings_open, settings_draw, settings_key, 0, settings_click, 0 },
-    [APP_CALC]     = { "Calculadora", "Nada: solo hace cuentas", 340, 520, calc_open, calc_draw, calc_key, 0, calc_click, 0 },
+    [APP_CALC]     = { "Calculadora", "Nada: solo hace cuentas", 640, 520, calc_open, calc_draw, calc_key, 0, calc_click, 0 },
     [APP_EDITOR]   = { "Editor", "Leer y escribir tus archivos de texto\nSin red", 900, 620, editor_open, editor_draw, editor_key, 0, editor_click, editor_scroll },
     [APP_MUSIC]    = { "Música", "Leer tus archivos MP3\nUsar el sonido\nSin red", 680, 560, music_open, music_draw, music_key, music_tick, music_click, music_scroll },
     [APP_CALENDAR] = { "Agenda", "Leer y escribir tu agenda\nAvisarte a la hora de cada cita\nSin red", 820, 460, cal_open, cal_draw, cal_key, 0, cal_click, 0 },
