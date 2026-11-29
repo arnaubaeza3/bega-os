@@ -563,7 +563,7 @@ static void field(Surf *s, int x, int y, int w, const char *label, const char *v
     else text(s, &F16, x + 12, y + 31, v, C_TXT);
     if (focus) fill(s, x + 13 + (masked ? (len < 24 ? len : 24) * 11 : text_w(&F16, v)), y + 31, 1, 18, C_TXT);
 }
-static const char *WALLS[] = { "Grafito", "Noche", "Aurora", "Atardecer", "Bosque" };
+static const char *WALLS[] = { "Grafito", "Noche", "Aurora", "Atardecer", "Bosque", "Dinámico" };
 static const u32 WALLC[] = { 0x2A2A2F, 0x1E2A4A, 0x1F3D3A, 0x4A2A2A, 0x22351F };
 static int tree_size(int node) {                                   // bytes de un archivo o de todo lo que hay en una carpeta
     struct fnode *n = fs_node(node); if (!n) return 0; if (!n->dir) return n->size;
@@ -581,11 +581,13 @@ void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     text(s, &B24, px, py, TABS[st->tab], C_TXT); py += 50;
     if (st->tab == 0) {
         text(s, &B16, px, py, "Fondo de pantalla", C_TXT); py += 30;
-        for (int i = 0; i < 5; i++) {
-            int bx = px + i * 92;
-            rrect(s, bx, py, 80, 54, 10, WALLC[i], 255);
+        for (int i = 0; i < 7; i++) { if (i == 5) continue;           // 5 es «tu foto» (desde Archivos o Fotos)
+            int bx = px + (i == 6 ? 5 : i) * 92;
+            if (i == 6) { for (int k = 0; k < 54; k++) { static const u32 G[4] = { 0x4A3020, 0x1E3A6A, 0x5A2A3A, 0x1A1D45 }; int seg = k * 3 / 54, f = (k * 3 % 54) * 255 / 54; extern u32 mix(u32, u32, int);
+                    u32 c = mix(G[seg], G[seg + 1], f); fill(s, bx + 4, py + k, 72, 1, c); } rrect_line(s, bx, py, 80, 54, 10, C_PANEL, 255); rrect_line(s, bx + 1, py + 1, 78, 52, 9, C_PANEL, 255); }
+            else rrect(s, bx, py, 80, 54, 10, WALLC[i], 255);
             if (ui_wallpaper == i) rrect_line(s, bx - 3, py - 3, 86, 60, 12, C_TXT, 255);
-            text_c(s, &F16, bx + 40, py + 62, WALLS[i], ui_wallpaper == i ? C_TXT : C_TXT2);
+            text_c(s, &F16, bx + 40, py + 62, WALLS[i == 6 ? 5 : i], ui_wallpaper == i ? C_TXT : C_TXT2);
         }
         py += 96;
         text(s, &B16, px, py, "Tema", C_TXT); py += 28;
@@ -720,7 +722,7 @@ void settings_click(struct win *w, int x, int y) {
     if (x < 180) { int i = (y - 12) / 40; if (i >= 0 && i < NTABS) st->tab = i; damage_win(w); return; }
     int px = 204, py = 70;
     if (st->tab == 0) {
-        for (int i = 0; i < 5; i++) if (inr(x, y, px + i * 92, py + 30, 80, 54)) ui_set_wallpaper(i);
+        for (int i = 0; i < 6; i++) if (inr(x, y, px + i * 92, py + 30, 80, 54)) ui_set_wallpaper(i == 5 ? 6 : i);
         int ty = py + 30 + 96 + 28;
         if (inr(x, y, px, ty, 120, 36)) ui_set_theme(0, ui_accent); else if (inr(x, y, px + 130, ty, 120, 36)) ui_set_theme(1, ui_accent);
         int ay = ty + 56 + 28;

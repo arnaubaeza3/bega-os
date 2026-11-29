@@ -126,10 +126,22 @@ void ui_wallpaper_image(int node) {
     ui_set_wallpaper(5);
     if (ui_wallpaper != 5) notify("Fondo", "No se puede usar esta imagen como fondo.");
 }
+// Fondo dinámico: el color del cielo según la hora (amanecer, día, atardecer, noche), con transiciones suaves
+static u32 sky_glow(int *minute_out) {
+    char t[16]; clock_str(t, 0); int m = 12 * 60;
+    if (t[0] >= '0' && t[0] <= '9') m = ((t[0] - '0') * 10 + t[1] - '0') * 60 + (t[3] - '0') * 10 + (t[4] - '0');
+    if (minute_out) *minute_out = m;
+    static const int K[] = { 0, 300, 420, 600, 1020, 1170, 1290, 1440 };          // 0:00 5:00 7:00 10:00 17:00 19:30 21:30 24:00
+    static const u32 C[] = { 0x1A1D45, 0x1A1D45, 0x8A4A26, 0x2A5AA8, 0x2A5AA8, 0x9A3A4A, 0x1A1D45, 0x1A1D45 };
+    for (int i = 0; i < 7; i++) if (m < K[i + 1]) return mix(C[i], C[i + 1], (m - K[i]) * 255 / (K[i + 1] - K[i]));
+    return C[0];
+}
+static int sky_last = -100;
 static void make_wallpaper(void) {
     if (ui_wallpaper == 5) { if (photo_wallpaper()) { blit(&login_bg, 0, 0, &wall, 0, 0, screen_w, screen_h); return; } ui_wallpaper = 0; }
     int W = screen_w, H = screen_h, cx = W / 2, cy = -H / 3, R = W;
     u32 glow = wall_glow[ui_wallpaper % 5]; int strength = ui_wallpaper ? 1 : 3;   // los de color, bien visibles
+    if (ui_wallpaper == 6) { glow = sky_glow(&sky_last); strength = 1; }
     for (int y = 0; y < H; y++) {
         u32 *row = wall.px + (long)y * wall.stride;
         for (int x = 0; x < W; x++) {
@@ -1066,7 +1078,7 @@ static void desktop_enter(void) {
     { extern void snd_chime(void); snd_chime(); }            // sonido de bienvenida
     info_refresh();
     fs_init(info.user);                                   // archivos (y ajustes) desde el disco, si lo hay
-    if (fs_set[0] > 0 && fs_set[0] <= 6 && fs_set[0] - 1 != ui_wallpaper) { ui_wallpaper = fs_set[0] - 1; make_wallpaper(); }
+    if (fs_set[0] > 0 && fs_set[0] <= 7 && fs_set[0] - 1 != ui_wallpaper) { ui_wallpaper = fs_set[0] - 1; make_wallpaper(); }
     if (fs_set[1]) ui_widgets_on = fs_set[1] == 1;
     if (fs_set[2] > 0 && fs_set[2] <= 101) cc_vol = fs_set[2] - 1;
     ui_contrast = cfg_get("contraste", 0); ui_reduce_motion = cfg_get("sin_animaciones", 0); ui_big_cursor = cfg_get("cursor_grande", 0);
@@ -1410,6 +1422,7 @@ static u64 last_idle[16], last_up;
 static void on_tick(void) {
     info_refresh();
     night_update();
+    if (ui_wallpaper == 6) { int m; sky_glow(&m); if (m / 10 != sky_last / 10) { make_wallpaper(); damage_all(); } }   // cada 10 minutos
     if (state == ST_DESKTOP && ui_autolock > 0 && last_input && now_ms() - last_input > (u64)ui_autolock * 60000) {
         extern int snd_state(void);
         if (snd_state() != 1) { sys_action(0); ustrcpy(login_msg, "Bloqueada por inactividad", 96); login_msg_color = C_TXT2; }   // con música sonando, no

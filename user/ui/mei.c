@@ -375,6 +375,7 @@ static int actions(const char *q, char *out, int max) {
         else { k = !off; ustrcpy(out, off ? "Cursor de tamaño normal." : "Cursor grande activado.", max); }
         ui_set_access(c, m, k); return 1;
     }
+    if (has(q, "fondo") && (has(q, "dinamico") || has(q, "segun la hora") || has(q, "cielo"))) { extern void ui_set_wallpaper(int); ui_set_wallpaper(6); ustrcpy(out, "Fondo dinámico puesto: cambia de color con la hora del día.", max); return 1; }
     if (has(q, "modo oscuro") || has(q, "tema oscuro")) { ui_set_theme(0, ui_accent); ustrcpy(out, "Tema oscuro puesto.", max); return 1; }
     if (has(q, "modo claro") || has(q, "tema claro")) { ui_set_theme(1, ui_accent); ustrcpy(out, "Tema claro puesto.", max); return 1; }
     if ((has(q, "captura") || has(q, "pantallazo")) && (has(q, "zona") || has(q, "trozo") || has(q, "parte"))) { ui_mei_ctl(5, 0); ustrcpy(out, "Arrastra con el ratón la zona que quieres guardar (Esc cancela).", max); return 1; }
