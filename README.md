@@ -1145,6 +1145,16 @@ Tercera versión de **pulido**, a partir de un fallo de las pruebas de la 0.97:
 - **Reproductor oficial de YouTube**: en la vista de un vídeo, al pulsar la miniatura se abre el reproductor de YouTube (`/embed`) y Bega lo ejecuta como un navegador. Bega Web se identifica ante YouTube con la cabecera `Referer` de app de escritorio (`https://io.github.arnaubaeza3.bega/`), como pide YouTube en sus requisitos. El reproductor ya arranca, pide el vídeo y abre el MediaSource de Bega; que YouTube sirva el vídeo depende de su servidor (en la red de pruebas lo rechazó, igual que a Chrome).
 - Errores de promesas sin capturar y mensajes de la consola de las webs van al registro del sistema.
 
+### Versión 1.3 — El reproductor de YouTube se ve en Bega ✅
+
+- **El reproductor de YouTube ya se ve en Bega**: título, botón de reproducir, barra de progreso, tiempo y logotipo, dibujados por el propio reproductor de YouTube. Pulsarlo arranca la reproducción con el MediaSource de Bega.
+- **IndexedDB** (en memoria): bases de datos, almacenes, índices, cursores, rangos de claves y transacciones. YouTube y muchas webs lo necesitan para arrancar su interfaz.
+- **Cache API** (`caches.open`, `match`, `put`...), **ResizeObserver** de verdad (avisa con el tamaño del elemento) y **Intl** (números, fechas, plurales, tiempo relativo, listas, comparación de texto).
+- `innerWidth`/`innerHeight` y `matchMedia` usan el tamaño real de la ventana de Bega Web; `getBoundingClientRect` y compañía dan medidas aproximadas útiles.
+- Bega Render: el `overflow` de `<html>` ya no recorta la página (es el de la ventana), `color: currentColor` hereda el color del padre, y un `<video>` sin vídeo todavía (como el de YouTube antes de cargar) es transparente.
+- Corregido: en `::before`/`::after` las propiedades de letra se aplicaban dos veces.
+- Más tiempo para los scripts grandes (el reproductor de YouTube pesa ~2 MB) antes de cortarlos.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
