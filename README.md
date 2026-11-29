@@ -528,6 +528,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Cookies de verdad**: un solo bote para la página, sus imágenes, sus hojas de estilo y su JavaScript (`document.cookie` lee y escribe en él). Las cookies con caducidad se **guardan en tu carpeta** (`.datos-web/cookies`) y sobreviven a los reinicios; las de sesión se olvidan al apagar. `Max-Age=0` las borra.
 - **`localStorage` persistente**, uno por web, guardado en `.datos-web` (hasta 512 KB por web); `sessionStorage` sigue siendo de la sesión.
 
+### Versión 0.35 — Descargas y visor de imágenes ✅
+- **Descargas**: lo que Bega Web no muestra (zip, pdf, programas, `Content-Disposition: attachment`...) se guarda en la carpeta **Descargas**, con el nombre que da la web y sin pisar otro archivo ("foto (2).png"). Aviso abajo a la izquierda, como en Chrome, con lo que lleva bajado. Hasta 64 MB por archivo.
+- **Visor de imágenes**: abrir una imagen directamente la muestra centrada sobre fondo oscuro.
+- **Más espacio en BegaFS**: en discos de 256 MiB o más, cada copia del sistema de archivos pasa de 8 a 96 MiB (y la memoria para archivos, de 4 a 96 MiB), para que quepan las descargas.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
