@@ -704,6 +704,12 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - `!!` repite la última orden y `!N` la número N de `historial`, como en las terminales de siempre.
 - La ayuda de la Terminal recoge los dos.
 
+### Versión 0.67 — Calculadora con historial ✅
+
+- La Calculadora tiene **historial**: las 12 últimas cuentas a la derecha; un clic recupera ese resultado.
+- **Retroceso** borra la última cifra (antes lo borraba todo); Esc o la tecla C limpian.
+- **Ctrl+C** copia el número de la pantalla para pegarlo en cualquier sitio.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
