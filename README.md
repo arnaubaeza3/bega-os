@@ -986,6 +986,13 @@ Tercera versión de **pulido**, a partir de un fallo de las pruebas de la 0.97:
 - **El buscador ofrece instalar lo que aún no tienes**: si escribes «bloq» y Bloques no está instalado, el primer resultado es «**Instalar Bloques**» (marcado como «Tienda»); Intro lo instala, lo pone en el dock y lo abre. Funciona con los cinco juegos de la Tienda.
 - Con eso se arregla una trampa: antes, al escribir el nombre de un juego sin instalar, el primer resultado podía ser «Bloquear la sesión», y con Intro se bloqueaba la pantalla por sorpresa. Ahora los comandos del sistema van detrás de las apps.
 
+### Versión 0.99 — Candidata a 1.0 ✅
+
+**Candidata a 1.0.** Última ronda de detalles visuales y una prueba completa (arranque, inicio de sesión, capturas, Fotos, Ajustes, buscador, bloqueo) sin ningún cierre inesperado.
+
+- **Esquinas redondeadas** en las miniaturas de Fotos y en la muestra del fondo «Dinámico» de Ajustes (antes eran cuadradas y desentonaban con el resto). Hay una función nueva en la librería gráfica, `round_corners`, que redondea cualquier cosa ya pintada con un borde suavizado.
+- Todo lo de la 0.87 a la 0.98, comprobado de nuevo en esta imagen.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
