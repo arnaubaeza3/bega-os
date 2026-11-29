@@ -153,6 +153,10 @@ int mei_item(int i, char *out, int max, u64 *left) {
     for (int k = nnotes - 1; k >= 0; k--) if (i-- == 0) { ustrcpy(out, notes[k], max); return 2; }
     return 0;
 }
+int mei_cancel(int i) {                                         // quita el aviso número i (en el orden de mei_item)
+    for (int k = 0; k < NT; k++) if (timers[k].due) { if (i-- == 0) { timers[k].due = 0; return 1; } }
+    return 0;
+}
 static const char *skipw(const char *a) {
     while (*a == ' ') a++;
     static const char *fill_w[] = { "para ", "que ", "de ", "y ", 0 };

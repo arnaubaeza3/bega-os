@@ -343,54 +343,121 @@ void calc_key(struct win *w, int cp, int code) {
 }
 
 // =================== Reloj ===================
-struct clockapp { int running; u64 t0, acc; };
-void clock_open(struct win *w) { if (!w->state) w->state = ui_alloc(sizeof(struct clockapp)); }
+// Hora, cronómetro con vueltas, temporizadores rápidos y alarmas con selector de hora.
+struct clockapp { int running; u64 t0, acc; u64 laps[20]; int nlaps; int ah, am; };
+void clock_open(struct win *w) {
+    if (!w->state) { struct clockapp *c = w->state = ui_alloc(sizeof(struct clockapp)); c->ah = 7; c->am = 30; }
+}
 static u64 now_ms_(void) { return bega_time() / 1000000; }
 static const int QT[4] = { 1, 5, 10, 25 };
+static void ms_str(u64 ms, char *sw) {
+    char n[24]; u64 m = ms / 60000, sec = ms / 1000 % 60, cs = ms / 10 % 100;
+    ustrcpy(sw, itoa_u(n, m), 32); ustrcat(sw, ":", 32); if (sec < 10) ustrcat(sw, "0", 32); ustrcat(sw, itoa_u(n, sec), 32);
+    ustrcat(sw, ",", 32); if (cs < 10) ustrcat(sw, "0", 32); ustrcat(sw, itoa_u(n, cs), 32);
+}
+static void two(char *b, int v) { b[0] = (char)('0' + v / 10); b[1] = (char)('0' + v % 10); b[2] = 0; }
+#define CK_SPLIT 400
 void clock_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     struct clockapp *c = w->state;
     fill(s, x, y, ww, hh, C_PANEL);
-    char t[16], d[64]; clock_str(t, 1); date_str(d);
-    text_c(s, &L64, x + ww / 2, y + 22, t, C_TXT);
-    text_c(s, &F16, x + ww / 2, y + 100, d, C_TXT2);
+    int lw = CK_SPLIT;
+    char t[16], d[64], n[24]; clock_str(t, 1); date_str(d);
+    text_c(s, &L64, x + lw / 2, y + 22, t, C_TXT);
+    text_c(s, &F16, x + lw / 2, y + 100, d, C_TXT2);
     // cronómetro
     int cy = y + 146;
-    fill(s, x + 20, cy - 12, ww - 40, 1, C_LINE);
+    fill(s, x + 20, cy - 12, lw - 40, 1, C_LINE);
     text(s, &B16, x + 24, cy, "Cronómetro", C_TXT);
     u64 ms = c->acc + (c->running ? now_ms_() - c->t0 : 0);
-    char sw[32], n[24]; u64 m = ms / 60000, sec = ms / 1000 % 60, cs = ms / 10 % 100;
-    ustrcpy(sw, itoa_u(n, m), 32); ustrcat(sw, ":", 32); if (sec < 10) ustrcat(sw, "0", 32); ustrcat(sw, itoa_u(n, sec), 32);
-    ustrcat(sw, ",", 32); if (cs < 10) ustrcat(sw, "0", 32); ustrcat(sw, itoa_u(n, cs), 32);
+    char sw[32]; ms_str(ms, sw);
     text(s, &L40, x + 24, cy + 28, sw, C_TXT);
-    button(s, x + ww - 230, cy + 34, 100, 36, c->running ? "Parar" : "Empezar", c->running);
-    button(s, x + ww - 120, cy + 34, 96, 36, "Reiniciar", 0);
+    button(s, x + 24, cy + 84, 110, 36, c->running ? "Parar" : "Empezar", c->running);
+    button(s, x + 144, cy + 84, 110, 36, c->running ? "Vuelta" : "Reiniciar", 0);
+    text(s, &F16, x + 266, cy + 92, "Espacio · V · R", C_TXT3);
     // temporizadores
-    int ty = cy + 104;
-    fill(s, x + 20, ty - 12, ww - 40, 1, C_LINE);
+    int ty = cy + 150;
+    fill(s, x + 20, ty - 12, lw - 40, 1, C_LINE);
     text(s, &B16, x + 24, ty, "Temporizador rápido", C_TXT);
-    for (int i = 0; i < 4; i++) { char b[16]; ustrcpy(b, itoa_u(n, (u64)QT[i]), 16); ustrcat(b, " min", 16); button(s, x + 24 + i * 104, ty + 30, 94, 34, b, 0); }
-    text(s, &F16, x + 24, ty + 76, "Alarmas: en la Terminal, «alarma 07:30 motivo», o díselo a Mei.", C_TXT3);
-    int ly = ty + 106; char it[96]; u64 left; int shown = 0;
+    for (int i = 0; i < 4; i++) { char b[16]; ustrcpy(b, itoa_u(n, (u64)QT[i]), 16); ustrcat(b, " min", 16); button(s, x + 24 + i * 90, ty + 30, 82, 34, b, 0); }
+    // alarma con selector
+    int ay = ty + 90;
+    fill(s, x + 20, ay - 12, lw - 40, 1, C_LINE);
+    text(s, &B16, x + 24, ay, "Nueva alarma", C_TXT);
+    char hb[4], mb[4]; two(hb, c->ah); two(mb, c->am);
+    button(s, x + 24, ay + 34, 34, 34, "-", 0); text_c(s, &B24, x + 84, ay + 36, hb, C_TXT); button(s, x + 110, ay + 34, 34, 34, "+", 0);
+    text_c(s, &B24, x + 156, ay + 34, ":", C_TXT2);
+    button(s, x + 170, ay + 34, 34, 34, "-", 0); text_c(s, &B24, x + 230, ay + 36, mb, C_TXT); button(s, x + 256, ay + 34, 34, 34, "+", 0);
+    button(s, x + 302, ay + 34, 76, 34, "Poner", 1);
+    // columna derecha: vueltas y avisos
+    int rx = x + lw, rw = ww - lw - 20;
+    rrect(s, rx, y + 14, rw, hh - 34, 14, C_PANEL2, 255);
+    text(s, &B16, rx + 16, y + 30, "Vueltas", C_TXT);
+    if (!c->nlaps) text(s, &F16, rx + 16, y + 58, "Pulsa «Vuelta» con el cronómetro en marcha.", C_TXT3);
+    for (int i = c->nlaps - 1, r = 0; i >= 0 && r < 7; i--, r++) {
+        char a[32], b[32], l[16] = "Vuelta "; ustrcat(l, itoa_u(n, (u64)(i + 1)), 16);
+        ms_str(c->laps[i] - (i ? c->laps[i - 1] : 0), a); ms_str(c->laps[i], b);
+        int ry = y + 58 + r * 26;
+        text(s, &F16, rx + 16, ry, l, C_TXT2); text(s, &B16, rx + 130, ry, a, C_TXT); text(s, &F16, rx + rw - 16 - text_w(&F16, b), ry, b, C_TXT3);
+    }
+    int ly = y + 260; fill(s, rx + 16, ly - 12, rw - 32, 1, C_LINE);
+    text(s, &B16, rx + 16, ly, "Avisos y alarmas", C_TXT);
+    char it[96]; u64 left; int shown = 0;
     for (int i = 0; i < 8; i++) {
         int k = mei_item(i, it, 96, &left); if (k != 1) break;
-        char b[140]; ustrcpy(b, it, 140); ustrcat(b, " — ", 140);
-        u64 mm = left / 60, ss = left % 60; ustrcat(b, itoa_u(n, mm), 140); ustrcat(b, " min ", 140); ustrcat(b, itoa_u(n, ss), 140); ustrcat(b, " s", 140);
-        if (ly + i * 24 < y + hh - 20) text(s, &F16, x + 24, ly + i * 24, b, C_TXT2);
+        int ry = ly + 30 + i * 30; if (ry > y + hh - 50) break;
+        char b[140]; ustrcpy(b, it, 40);
+        char tl[48]; u64 hh_ = left / 3600, mm = left / 60 % 60, ss = left % 60; tl[0] = 0;
+        if (hh_) { ustrcat(tl, itoa_u(n, hh_), 48); ustrcat(tl, " h ", 48); }
+        ustrcat(tl, itoa_u(n, mm), 48); ustrcat(tl, " min ", 48); if (!hh_) { ustrcat(tl, itoa_u(n, ss), 48); ustrcat(tl, " s", 48); }
+        text(s, &F16, rx + 16, ry, b, C_TXT); text(s, &F16, rx + rw - 60 - text_w(&F16, tl), ry, tl, C_TXT2);
+        text(s, &B16, rx + rw - 36, ry, "×", C_TXT3);
         shown++;
     }
-    if (!shown) text(s, &F16, x + 24, ly, "Sin avisos en marcha.", C_TXT3);
-    if (c->running) damage(x, cy + 20, ww / 2, 60);               // el cronómetro corre a 60 fps
+    if (!shown) text(s, &F16, rx + 16, ly + 30, "Sin avisos en marcha.", C_TXT3);
+    if (c->running) damage(x, cy + 20, lw, 60);                   // el cronómetro corre a 60 fps
 }
 void clock_tick(struct win *w) { damage_win(w); }
+static void clock_set_alarm(struct clockapp *c) {
+    char q[64], n[24], out[160]; char now[16]; clock_str(now, 1);
+    int ns = ((now[0] - '0') * 10 + now[1] - '0') * 3600 + ((now[3] - '0') * 10 + now[4] - '0') * 60 + (now[6] - '0') * 10 + now[7] - '0';
+    int dlt = c->ah * 3600 + c->am * 60 - ns; if (dlt <= 0) dlt += 86400;
+    char hb[4], mb[4]; two(hb, c->ah); two(mb, c->am);
+    ustrcpy(q, "alarma en ", 64); ustrcat(q, itoa_u(n, (u64)dlt), 64); ustrcat(q, " segundos Alarma ", 64); ustrcat(q, hb, 64); ustrcat(q, "h", 64); ustrcat(q, mb, 64);
+    mei_answer(q, out, 160);
+    char t[48] = "Alarma para las "; ustrcat(t, hb, 48); ustrcat(t, ":", 48); ustrcat(t, mb, 48);
+    notify("Reloj", t);
+}
+static void clock_lap_or_reset(struct clockapp *c) {
+    if (c->running) { if (c->nlaps < 20) c->laps[c->nlaps++] = c->acc + now_ms_() - c->t0; }
+    else { c->acc = 0; c->nlaps = 0; }
+}
+static void clock_toggle(struct clockapp *c) { if (c->running) { c->acc += now_ms_() - c->t0; c->running = 0; } else { c->t0 = now_ms_(); c->running = 1; } }
 void clock_click(struct win *w, int x, int y) {
-    struct clockapp *c = w->state; int ww = apps[APP_CLOCK].w;
-    int cy = 146, ty = cy + 104;
-    if (inr(x, y, ww - 230, cy + 34, 100, 36)) { if (c->running) { c->acc += now_ms_() - c->t0; c->running = 0; } else { c->t0 = now_ms_(); c->running = 1; } }
-    else if (inr(x, y, ww - 120, cy + 34, 96, 36)) { c->running = 0; c->acc = 0; }
-    else for (int i = 0; i < 4; i++) if (inr(x, y, 24 + i * 104, ty + 30, 94, 34)) {
+    struct clockapp *c = w->state;
+    int cy = 146, ty = cy + 150, ay = ty + 90;
+    if (inr(x, y, 24, cy + 84, 110, 36)) clock_toggle(c);
+    else if (inr(x, y, 144, cy + 84, 110, 36)) clock_lap_or_reset(c);
+    else if (inr(x, y, 24, ay + 34, 34, 34)) c->ah = (c->ah + 23) % 24;
+    else if (inr(x, y, 110, ay + 34, 34, 34)) c->ah = (c->ah + 1) % 24;
+    else if (inr(x, y, 170, ay + 34, 34, 34)) c->am = (c->am + 55) % 60;
+    else if (inr(x, y, 256, ay + 34, 34, 34)) c->am = (c->am + 5) % 60;
+    else if (inr(x, y, 302, ay + 34, 76, 34)) clock_set_alarm(c);
+    else if (x > CK_SPLIT && y >= 290) {                       // × de un aviso: lo cancela
+        extern int mei_cancel(int); int i = (y - 290) / 30;
+        if (x > apps[APP_CLOCK].w - 80 && mei_cancel(i)) notify("Reloj", "Aviso cancelado");
+    }
+    else for (int i = 0; i < 4; i++) if (inr(x, y, 24 + i * 90, ty + 30, 82, 34)) {
         char q[64] = "temporizador ", n[24], out[120]; ustrcat(q, itoa_u(n, (u64)QT[i]), 64); ustrcat(q, " min", 64);
         mei_answer(q, out, 120); notify("Temporizador", out);
     }
+    damage_win(w);
+}
+void clock_key(struct win *w, int cp, int code) {
+    struct clockapp *c = w->state; (void)code;
+    if (cp == ' ') clock_toggle(c);
+    else if (cp == 'v' || cp == 'V' || cp == 'l' || cp == 'L') { if (c->running) clock_lap_or_reset(c); }
+    else if (cp == 'r' || cp == 'R') { if (!c->running) clock_lap_or_reset(c); }
+    else return;
     damage_win(w);
 }
 

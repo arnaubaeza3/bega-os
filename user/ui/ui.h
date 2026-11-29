@@ -165,7 +165,7 @@ int app_installed(int a); int games_poll(void); int store_install_by_name(const 
 void cal_open(struct win *w); void cal_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void cal_key(struct win *w, int cp, int code); void cal_click(struct win *w, int x, int y); void cal_tick(void); int cal_today(char *out, int max);
 void music_open(struct win *w); void music_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void music_click(struct win *w, int x, int y); void music_tick(struct win *w); void music_scroll(struct win *w, int d);
 void calc_open(struct win *w); void calc_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void calc_click(struct win *w, int x, int y); void calc_key(struct win *w, int cp, int code);
-void clock_open(struct win *w); void clock_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void clock_click(struct win *w, int x, int y); void clock_tick(struct win *w);
+void clock_open(struct win *w); void clock_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void clock_click(struct win *w, int x, int y); void clock_tick(struct win *w); void clock_key(struct win *w, int cp, int code);
 void web_open(struct win *w);
 void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh);
 void web_key(struct win *w, int cp, int keycode);
