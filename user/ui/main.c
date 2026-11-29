@@ -586,13 +586,19 @@ static const char *cmd_names[] = { "Bloquear la sesión", "Reposo", "Reiniciar",
 static void sys_action(int i);
 static int lres[24], nres;                     // <APP_COUNT: app; 100+i: comando; 200: Mei
 static int lower(int c) { return (c >= 'A' && c <= 'Z') ? c + 32 : c; }
+static void fold(const char *in, char *out, int max) {      // minúsculas y sin tildes: «Música» -> «musica»
+    int k = 0;
+    for (int i = 0; in[i] && k < max - 1; i++) {
+        u8 c = (u8)in[i];
+        if (c == 0xC3 && in[i + 1]) { u8 d = (u8)in[++i] | 0x20; char r = d == 0xA1 || d == 0xA0 || d == 0xA4 ? 'a' : d == 0xA9 || d == 0xA8 ? 'e' : d == 0xAD || d == 0xAC ? 'i' : d == 0xB3 || d == 0xB2 || d == 0xB6 ? 'o' : d == 0xBA || d == 0xB9 || d == 0xBC ? 'u' : d == 0xB1 ? 'n' : d == 0xA7 ? 'c' : '?'; out[k++] = r; }
+        else out[k++] = (char)lower(c);
+    }
+    out[k] = 0;
+}
 static int contains(const char *h, const char *n) {
     if (!*n) return 1;
-    for (int i = 0; h[i]; i++) {
-        int j = 0;
-        while (n[j] && h[i + j] && lower((u8)h[i + j]) == lower((u8)n[j])) j++;
-        if (!n[j]) return 1;
-    }
+    char a[128], b[64]; fold(h, a, 128); fold(n, b, 64);
+    for (int i = 0; a[i]; i++) { int j = 0; while (b[j] && a[i + j] == b[j]) j++; if (!b[j]) return 1; }
     return 0;
 }
 // Buscar también en tus archivos (por nombre), hasta 4 resultados

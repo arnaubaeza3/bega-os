@@ -362,6 +362,7 @@ static int actions(const char *q, char *out, int max) {
     if (has(q, "modo claro") || has(q, "tema claro")) { ui_set_theme(1, ui_accent); ustrcpy(out, "Tema claro puesto.", max); return 1; }
     if (has(q, "captura") || has(q, "pantallazo")) { ui_mei_ctl(4, 0); ustrcpy(out, "Captura hecha. La tienes en Imágenes.", max); return 1; }
     // música
+    if (has(q, "aleatorio") || has(q, "mezcla") || has(q, "shuffle")) { extern int music_shuffle(int); int on = !(has(q, "quita") || has(q, "desactiva")); music_shuffle(on); ustrcpy(out, on ? "Modo aleatorio activado." : "Modo aleatorio desactivado.", max); return 1; }
     if (has(q, "siguiente") || has(q, "pasa de cancion") || has(q, "otra cancion")) { int r = music_cmd(2); ustrcpy(out, r ? "Siguiente canción." : "No tengo canciones: pon tus MP3 en la carpeta Música.", max); return 1; }
     if ((has(q, "pausa") && !has(q, "pasa")) || has(q, "para la musica") || has(q, "para la cancion")) { music_cmd(1); ustrcpy(out, "Música en pausa.", max); return 1; }
     if (has(q, "pon musica") || has(q, "reproduce") || has(q, "pon algo") || has(q, "continua la musica") || has(q, "sigue la musica")) {

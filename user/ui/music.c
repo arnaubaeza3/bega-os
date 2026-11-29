@@ -7,7 +7,7 @@ void snd_stop(void); void snd_play(const short *pcm, int frames, int rate, int f
 void snd_pause(void); void snd_resume(void); int snd_state(void); int snd_present(void);
 void web_audio_stop(void);
 #define NT 120
-struct mus { int nodes[NT], n, cur, playing, frames, rate, scroll; char msg[80]; };
+struct mus { int nodes[NT], n, cur, playing, frames, rate, scroll, shuffle, repeat; const short *pcm; char msg[80]; };   // repeat: 0 no, 1 la lista, 2 la canción
 static int ends_mp3(const char *n) { int l = ustrlen(n); return l > 4 && n[l - 4] == '.' && (n[l - 3] | 32) == 'm' && (n[l - 2] | 32) == 'p' && n[l - 1] == '3'; }
 static void scan(struct mus *m, int dir, int depth) {
     int k[160]; int n = fs_children(dir, k, 160);
@@ -27,7 +27,7 @@ static void play(struct mus *m, int i) {
     web_audio_stop(); snd_stop();
     const short *pcm; int fr, rate;
     if (bm_decode((const unsigned char *)f->data, f->size, &pcm, &fr, &rate)) { ustrcpy(m->msg, "No se puede leer este MP3.", 80); m->playing = 0; return; }
-    m->cur = i; m->frames = fr; m->rate = rate; m->playing = 1; m->msg[0] = 0;
+    m->cur = i; m->frames = fr; m->rate = rate; m->playing = 1; m->msg[0] = 0; m->pcm = pcm;
     snd_play(pcm, fr, rate, 0);
 }
 void music_play_node(int node) {                        // desde Archivos
@@ -58,7 +58,9 @@ void music_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     rrect(s, px, py, 40, 32, 16, C_PANEL2, 255); text_c(s, &B16, px + 20, py + 7, "|<", C_TXT);
     rrect(s, px + 48, py, 56, 32, 16, C_TXT, 255); text_c(s, &B16, px + 76, py + 7, snd_state() == 1 ? "||" : ">", C_BG);
     rrect(s, px + 112, py, 40, 32, 16, C_PANEL2, 255); text_c(s, &B16, px + 132, py + 7, ">|", C_TXT);
-    if (m->msg[0]) text(s, &F16, px + 170, py + 7, m->msg, C_ERR);
+    rrect(s, px + 170, py, 92, 32, 16, m->shuffle ? C_TXT : C_PANEL2, 255); text_c(s, &F16, px + 216, py + 7, "Aleatorio", m->shuffle ? C_BG : C_TXT);
+    rrect(s, px + 270, py, 110, 32, 16, m->repeat ? C_TXT : C_PANEL2, 255); text_c(s, &F16, px + 325, py + 7, m->repeat == 2 ? "Repetir: una" : m->repeat ? "Repetir: todo" : "Repetir", m->repeat ? C_BG : C_TXT);
+    if (m->msg[0]) text(s, &F16, px, py + 40, m->msg, C_ERR);
     // lista
     int ly = y + 176; fill(s, x, ly - 8, ww, 1, C_LINE);
     if (!m->n) { text(s, &F16, x + 24, ly + 10, "No hay MP3 en tu carpeta. Descarga alguno con Bega Web (se guardan en Descargas)", C_TXT3);
@@ -74,19 +76,46 @@ void music_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         text(s, &F16, x + ww - 28 - text_w(&F16, kb), ry + 9, kb, C_TXT3);
     }
 }
+static u32 mrng;
+static int next_of(struct mus *m) {                     // la siguiente: en orden o al azar; -1 si se acaba la lista
+    if (!m->n) return -1;
+    if (m->shuffle && m->n > 1) { if (!mrng) mrng = (u32)bega_time() | 1; int k; do { mrng ^= mrng << 13; mrng ^= mrng >> 17; mrng ^= mrng << 5; k = (int)(mrng % (u32)m->n); } while (k == m->cur); return k; }
+    if (m->cur + 1 < m->n) return m->cur + 1;
+    return m->repeat == 1 ? 0 : -1;
+}
+static void seek(struct mus *m, int ms) {               // saltar a un punto de la canción
+    if (m->cur < 0 || !m->pcm || !m->rate) return;
+    long f = (long)ms * m->rate / 1000; if (f < 0) f = 0; if (f >= m->frames) f = m->frames - 1;
+    int paused = snd_state() == 2; snd_stop(); snd_play(m->pcm, m->frames, m->rate, (int)f); if (paused) snd_pause(); m->playing = 1;
+}
+void music_key(struct win *w, int cp, int code) {
+    struct mus *m = w->state; if (!m) return;
+    if (cp == ' ') { if (snd_state() == 1) snd_pause(); else if (snd_state() == 2) snd_resume(); else if (m->n) play(m, m->cur < 0 ? 0 : m->cur); }
+    else if (code == K_RIGHT) seek(m, snd_pos() + 10000);
+    else if (code == K_LEFT) seek(m, snd_pos() - 10000);
+    else if (code == K_DOWN || code == K_UP) { int k = code == K_DOWN ? next_of(m) : (m->cur > 0 ? m->cur - 1 : 0); if (k >= 0) play(m, k); }
+    damage_win(w);
+}
 void music_click(struct win *w, int x, int y) {
     struct mus *m = w->state; if (!m) return;
-    int bx = 24 + 144, py = 24 + 104;
+    int bx = 24 + 144, py = 24 + 104, ww = w->w - 2, bw = ww - bx - 24, by = 24 + 78;
+    if (y >= by - 6 && y < by + 14 && x >= bx && x < bx + bw && m->cur >= 0 && m->rate) {   // clic en la barra: saltar ahí
+        seek(m, (int)((long)(x - bx) * ((long)m->frames * 1000 / m->rate) / bw)); damage_win(w); return;
+    }
     if (y >= py && y < py + 32) {
         if (x >= bx && x < bx + 40) play(m, m->cur > 0 ? m->cur - 1 : 0);
         else if (x >= bx + 48 && x < bx + 104) { if (snd_state() == 1) snd_pause(); else if (snd_state() == 2) snd_resume(); else play(m, m->cur < 0 ? 0 : m->cur); }
-        else if (x >= bx + 112 && x < bx + 152) play(m, m->cur + 1 < m->n ? m->cur + 1 : 0);
+        else if (x >= bx + 112 && x < bx + 152) { int k = next_of(m); play(m, k >= 0 ? k : 0); }
+        else if (x >= bx + 170 && x < bx + 262) m->shuffle = !m->shuffle;
+        else if (x >= bx + 270 && x < bx + 380) m->repeat = (m->repeat + 1) % 3;
     } else if (y >= 176) { int i = m->scroll + (y - 176) / ROW; if (i >= 0 && i < m->n) play(m, i); }
     damage_win(w);
 }
 void music_tick(struct win *w) {
     struct mus *m = w->state; if (!m) return;
-    if (m->playing && m->cur >= 0 && snd_state() == 0 && snd_done()) { if (m->cur + 1 < m->n) play(m, m->cur + 1); else m->playing = 0; }
+    if (m->playing && m->cur >= 0 && snd_state() == 0 && snd_done()) {
+        if (m->repeat == 2) play(m, m->cur);
+        else { int k = next_of(m); if (k >= 0) play(m, k); else m->playing = 0; } }
     damage_win(w);
 }
 void music_scroll(struct win *w, int d) { struct mus *m = w->state; if (m) { m->scroll -= d; damage_win(w); } }
@@ -99,6 +128,7 @@ int music_cmd(int c) {
     if (!m->n) rescan(m);
     if (!m->n) return 0;
     if (c == 0) { if (snd_state() == 2) snd_resume(); else if (snd_state() != 1) play(m, m->cur < 0 ? 0 : m->cur); }
-    else play(m, m->cur + 1 < m->n ? m->cur + 1 : 0);
+    else { int k = next_of(m); play(m, k >= 0 ? k : 0); }
     return 1;
 }
+int music_shuffle(int on) { if (!M) { extern void win_open(int a); win_open(APP_MUSIC); } if (M) M->shuffle = on; return 1; }
