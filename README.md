@@ -586,6 +586,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Internet**: «busca recetas de lentejas» abre Bega Web con la búsqueda; «abre wikipedia org» abre la web.
 - Abre **todas** las apps por su nombre (Archivos, Ajustes, Editor, Música, Agenda...). Las notas («apunta...») ahora se guardan en tu carpeta (`.mei-notas`).
 
+### Versión 0.46 — Tienda de apps y juegos ✅
+- **Nueva app Tienda** (`user/ui/games.c`): catálogo con icono, descripción y tamaño; **Instalar**, **Abrir** y **Desinstalar**. Lo instalado aparece en el dock y en el lanzador, y se recuerda en el disco.
+- **Tres juegos** para instalar: **Serpiente** (flechas, espacio pausa, se acelera al crecer), **2048** (flechas, récord guardado) y **Buscaminas** (9×9, 10 minas; la primera casilla nunca es mina; banderas con el botón o la tecla F; cronómetro).
+- **Mei**: «abre la tienda», «instala el buscaminas».
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
