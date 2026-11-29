@@ -202,20 +202,18 @@ void blit(Surf *d, int dx, int dy, const Surf *src, int sx, int sy, int w, int h
 // Copiar con forma de rectángulo redondeado (para el efecto cristal)
 void blit_rr(Surf *d, int dx, int dy, const Surf *src, int sx, int sy, int w, int h, int r) {
     const u8 *t = coverage(r);
-    for (int yy = 0; yy < h; yy++) {
-        int py = dy + yy;
-        if (py < d->cy0 || py >= d->cy1) continue;
-        for (int xx = 0; xx < w; xx++) {
-            int px = dx + xx;
-            if (px < d->cx0 || px >= d->cx1) continue;
-            int a = 255;
-            int ci = xx < r ? r - 1 - xx : xx >= w - r ? xx - (w - r) : -1;
-            int cj = yy < r ? r - 1 - yy : yy >= h - r ? yy - (h - r) : -1;
-            if (ci >= 0 && cj >= 0 && t) a = t[(r - 1 - cj) * r + (r - 1 - ci)];
-            u32 c = src->px[(long)(sy + yy) * src->stride + sx + xx];
-            u32 *p = P(d, px, py);
-            *p = a >= 255 ? c : mix(*p, c, a);
-        }
+    int ya = d->cy0 - dy, yb = d->cy1 - dy, xa = d->cx0 - dx, xb = d->cx1 - dx;      // recorte, en coordenadas del rectángulo
+    if (ya < 0) ya = 0; if (yb > h) yb = h; if (xa < 0) xa = 0; if (xb > w) xb = w;
+    if (ya >= yb || xa >= xb) return;
+    for (int yy = ya; yy < yb; yy++) {
+        const u32 *sp = src->px + (long)(sy + yy) * src->stride + sx;
+        u32 *row = P(d, dx, dy + yy);
+        int cj = yy < r ? r - 1 - yy : yy >= h - r ? yy - (h - r) : -1;
+        if (cj < 0 || !t) { copy_px(row + xa, sp + xa, xb - xa); continue; }   // fila sin esquinas: copia directa
+        int m0 = r > xa ? r : xa, m1 = w - r < xb ? w - r : xb;                    // tramo central de la fila
+        for (int xx = xa; xx < (m0 < xb ? m0 : xb); xx++) { int a = t[(r - 1 - cj) * r + xx]; row[xx] = a >= 255 ? sp[xx] : mix(row[xx], sp[xx], a); }
+        if (m1 > m0) copy_px(row + m0, sp + m0, m1 - m0);
+        for (int xx = (m1 > xa ? m1 : xa); xx < xb; xx++) { int ci = xx - (w - r); int a = t[(r - 1 - cj) * r + (r - 1 - ci)]; row[xx] = a >= 255 ? sp[xx] : mix(row[xx], sp[xx], a); }
     }
 }
 

@@ -504,6 +504,7 @@ static void draw_window_raw(Surf *s, struct win *w) {
 static void draw_window(Surf *s, struct win *w) {
     int v = anim_vis(&w->an);
     if (v <= 0) return;
+    if (w->x - 48 >= s->cx1 || w->x + w->w + 48 <= s->cx0 || w->y - 48 >= s->cy1 || w->y + w->h + 100 <= s->cy0) return;   // fuera de la zona a pintar
     if (v >= 256) { draw_window_raw(s, w); return; }
     int off = (256 - v) * 16 / 256;                   // sube un poco al aparecer y baja al irse
     if (fade_begin(s, w->x - 40, w->y - 40, w->w + 80, w->h + 96)) {
@@ -816,11 +817,25 @@ static void draw_desk_osd(Surf *s) {                          // "Escritorio 2" 
     text_c(s, &B16, x + W / 2, y + 22, b, C_TXT);
     for (int i = 0; i < NDESK; i++) { int cx = x + W / 2 - 54 + i * 36; rrect(s, cx, y + 58, 28, 18, 5, i == cur_desk ? C_TXT : C_HOVER, a); }
 }
+// ¿Tapa esta ventana (opaca, quieta) toda la zona a pintar? Entonces lo de debajo no se ve
+// y no hace falta dibujarlo: ni el fondo, ni los widgets, ni las otras ventanas.
+static int win_covers(struct win *w, Surf *s) {
+    if (w->minimized || w->closing || w->desk != cur_desk || anim_vis(&w->an) < 256) return 0;
+    int x0 = s->cx0, y0 = s->cy0, x1 = s->cx1, y1 = s->cy1;
+    if (x0 >= w->x && x1 <= w->x + w->w && y0 >= w->y + 12 && y1 <= w->y + w->h - 12) return 1;   // esquinas redondeadas
+    if (x0 >= w->x + 12 && x1 <= w->x + w->w - 12 && y0 >= w->y && y1 <= w->y + w->h) return 1;
+    return 0;
+}
+int ui_skipped;                                               // estadística: zonas en las que se evitó pintar lo tapado
 static void draw_desktop(Surf *s) {
-    blit(s, 0, 0, &wall, 0, 0, screen_w, screen_h);
     int v = anim_vis(&ian);                                    // entrada: el escritorio aparece suave
-    if (fade_begin(s, 0, 0, 420, screen_h - ISLA_H - 40)) { draw_widget(s); if (ui_widgets_on) widgets_draw(s); fade_end(s, v * 255 / 256); }
-    for (int i = 0; i < nz; i++) if (!wins[zorder[i]].minimized && wins[zorder[i]].desk == cur_desk) draw_window(s, &wins[zorder[i]]);
+    int from = 0;
+    for (int i = nz - 1; i >= 0; i--) if (win_covers(&wins[zorder[i]], s)) { from = i; break; }
+    if (from == 0 && !(nz && win_covers(&wins[zorder[0]], s))) {
+        blit(s, 0, 0, &wall, 0, 0, screen_w, screen_h);
+        if (fade_begin(s, 0, 0, 420, screen_h - ISLA_H - 40)) { draw_widget(s); if (ui_widgets_on) widgets_draw(s); fade_end(s, v * 255 / 256); }
+    } else ui_skipped++;
+    for (int i = from; i < nz; i++) if (!wins[zorder[i]].minimized && wins[zorder[i]].desk == cur_desk) draw_window(s, &wins[zorder[i]]);
     draw_snap_hint(s);
     draw_desk_osd(s);
     if (v >= 256) draw_isla(s);
@@ -831,7 +846,8 @@ static void draw_desktop(Surf *s) {
     }
     if (isla_hover >= 0 && !smenu && !launcher) {                // nombre de la app bajo el ratón
         const char *n = apps[isla_hover].name;
-        int tw = text_w(&F16, n) + 24, tx = isla_x + 12 + 54 + isla_hover * 50 + 24 - tw / 2, ty = isla_y - 42;
+        int slot = 0; for (int a = 0; a < isla_hover; a++) slot += app_installed(a);   // las apps no instaladas no ocupan hueco
+        int tw = text_w(&F16, n) + 24, tx = isla_x + 12 + 54 + slot * 50 + 24 - tw / 2, ty = isla_y - 42;
         glass_panel(s, tx, ty, tw, 30, 8, 0);
         text(s, &F16, tx + 12, ty + 6, n, C_TXT);
     }
@@ -1165,7 +1181,7 @@ int main(void) {
         extern int snd_poll(void), snd_state(void); snd_poll(); int sbusy = snd_state() == 1;   // alimentar el sonido
         int dirty = busy || dmg_any || cur_x != mx || cur_y != my;
         if (dirty && frame_now - last_present >= 16) {
-            present(); last_present = frame_now; frames++;
+            int had = ndr; present(); last_present = frame_now; if (had) frames++;   // solo cuentan los fotogramas que pintan algo
             int cost = (int)(now_ms() - frame_now); if (cost > worst) worst = cost;
             dirty = busy;
         }
