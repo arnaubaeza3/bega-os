@@ -17,7 +17,7 @@ const struct app apps[APP_COUNT] = {
                        420, 340, 0, about_draw, 0, 0 },
     [APP_WEB]      = { "Bega Web", "Usar la red: conectarse a webs (HTTP y HTTPS)\nNo puede leer tus archivos ni tus contraseñas",
                        1440, 900, web_open, web_draw, web_key, 0, web_click, web_scroll },
-    [APP_FILES]    = { "Archivos", "Leer y escribir tus archivos\nSin red", 860, 560, files_open, files_draw, 0, 0, files_click, files_scroll },
+    [APP_FILES]    = { "Archivos", "Leer y escribir tus archivos\nSin red", 960, 580, files_open, files_draw, files_key, 0, files_click, files_scroll },
     [APP_SETTINGS] = { "Ajustes", "Cambiar el fondo y el escritorio\nLeer el estado del sistema\nCrear usuarios (con tu contraseña)\nBloquear, reiniciar o apagar (si se lo pides)", 760, 640, settings_open, settings_draw, settings_key, 0, settings_click, 0 },
     [APP_CALC]     = { "Calculadora", "Nada: solo hace cuentas", 340, 520, calc_open, calc_draw, calc_key, 0, calc_click, 0 },
     [APP_EDITOR]   = { "Editor", "Leer y escribir tus archivos de texto\nSin red", 900, 620, editor_open, editor_draw, editor_key, 0, editor_click, editor_scroll },

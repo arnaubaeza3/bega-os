@@ -10,7 +10,7 @@ static void button(Surf *s, int x, int y, int w, int h, const char *t, int on) {
 }
 
 // =================== Archivos ===================
-struct files { int dir, sel, scroll, kids[160], nk; int pv_node, pv_size, pv_w, pv_h; unsigned *pv; };
+struct files { int dir, sel, scroll, kids[160], nk; int pv_node, pv_size, pv_w, pv_h; unsigned *pv; int edit, nl, confirm; char nm[64], msg[96]; };
 int  bimg_decode(const unsigned char *d, int n, int *w, int *h, int *alpha, unsigned **px);
 void bimg_free(void *p);
 static int is_image(const struct fnode *n) {
@@ -48,8 +48,17 @@ void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     fill(s, x, y, ww, 52, C_PANEL2); fill(s, x, y + 52, ww, 1, C_LINE);
     button(s, x + 12, y + 10, 82, 32, "Subir", 0);
     button(s, x + 100, y + 10, 92, 32, "Inicio", 0);
-    char p[200]; fs_path(f->dir, p, 200);
-    text(s, &F16, x + 206, y + 17, p, C_TXT2);
+    int bx = x + ww - 12 - 3 * 112;                                     // a la derecha: nueva carpeta, renombrar, eliminar
+    button(s, bx, y + 10, 104, 32, "Nueva carpeta", f->edit == 1);
+    button(s, bx + 112, y + 10, 104, 32, "Renombrar", f->edit == 2);
+    button(s, bx + 224, y + 10, 104, 32, f->confirm ? "¿Seguro?" : "Eliminar", f->confirm);
+    if (f->edit) {                                                       // escribir el nombre
+        rrect(s, x + 204, y + 10, bx - x - 216, 32, 10, C_BG, 255); rrect_line(s, x + 204, y + 10, bx - x - 216, 32, 10, C_TXT2, 255);
+        text(s, &F16, x + 216, y + 17, f->nl ? f->nm : (f->edit == 1 ? "Nombre de la carpeta" : "Nuevo nombre"), f->nl ? C_TXT : C_TXT3);
+        fill(s, x + 217 + (f->nl ? text_w(&F16, f->nm) : 0), y + 17, 1, 18, C_TXT);
+    } else if (f->msg[0]) text(s, &F16, x + 206, y + 17, f->msg, C_TXT2);
+    else { char p[200]; fs_path(f->dir, p, 200); while (ustrlen(p) > 4 && text_w(&F16, p) > bx - x - 220) { int k = 0; while (p[k + 1]) { p[k] = p[k + 1]; k++; } p[k] = 0; }
+        text(s, &F16, x + 206, y + 17, p, C_TXT2); }
     // lista
     f->nk = fs_children(f->dir, f->kids, 160);
     int ly = y + 60, lh = hh - 60, rows = lh / FROW;
@@ -61,7 +70,11 @@ void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         folder_icon(s, x + 18, ry + 5, n->dir);
         char nm[60]; ustrcpy(nm, n->name, 40); if (ustrlen(n->name) > 30) { nm[28] = 0; ustrcat(nm, "...", 60); }
         text(s, &F16, x + 52, ry + 7, nm, C_TXT);
-        if (!n->dir) { char b[24], z[24]; ustrcpy(b, itoa_u(z, (u64)n->size), 24); ustrcat(b, " B", 24); text(s, &F16, x + FLIST_W - 12 - text_w(&F16, b), ry + 7, b, C_TXT3); }
+        if (!n->dir) { char b[24], z[24]; u64 sz = (u64)n->size;                // tamaño legible: B, KB, MB
+            if (sz < 1024) { ustrcpy(b, itoa_u(z, sz), 24); ustrcat(b, " B", 24); }
+            else if (sz < 1048576) { ustrcpy(b, itoa_u(z, (sz + 512) / 1024), 24); ustrcat(b, " KB", 24); }
+            else { ustrcpy(b, itoa_u(z, sz / 1048576), 24); ustrcat(b, ",", 24); ustrcat(b, itoa_u(z, sz % 1048576 * 10 / 1048576), 24); ustrcat(b, " MB", 24); }
+            text(s, &F16, x + FLIST_W - 12 - text_w(&F16, b), ry + 7, b, C_TXT3); }
     }
     // vista previa
     int px = x + FLIST_W + 12, pw = ww - FLIST_W - 24;
@@ -70,7 +83,7 @@ void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     if (!sn) {
         int fi, di, by; fs_count(&fi, &di, &by);
         text(s, &B16, px, ly + 8, "Archivos de Bega", C_TXT);
-        text(s, &F16, px, ly + 36, "Pulsa una carpeta para entrar y un archivo", C_TXT2);
+        text(s, &F16, px, ly + 36, "Pulsa una carpeta dos veces para entrar y un archivo", C_TXT2);
         text(s, &F16, px, ly + 58, "para ver lo que tiene.", C_TXT2);
         char b[96], z[24]; ustrcpy(b, itoa_u(z, (u64)fi), 96); ustrcat(b, " archivos · ", 96); ustrcat(b, itoa_u(z, (u64)di), 96); ustrcat(b, " carpetas", 96);
         text(s, &F16, px, ly + 96, b, C_TXT3);
@@ -79,7 +92,8 @@ void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         return;
     }
     text(s, &B16, px, ly + 8, sn->name, C_TXT);
-    if (sn->dir) { text(s, &F16, px, ly + 36, "Carpeta.", C_TXT3); return; }
+    if (sn->dir) { int k[160]; int n = fs_children(f->sel, k, 160); char b[64], z[12]; ustrcpy(b, "Carpeta con ", 64); ustrcat(b, itoa_u(z, (u64)n), 64); ustrcat(b, n == 1 ? " elemento." : " elementos.", 64);
+        text(s, &F16, px, ly + 36, b, C_TXT3); text(s, &F16, px, ly + 58, "Vuelve a pulsarla para entrar.", C_TXT3); return; }
     if (is_image(sn)) {                                              // Fotos: la imagen, encajada
         if (f->pv_node != f->sel || f->pv_size != sn->size) {
             if (f->pv) bimg_free(f->pv); f->pv = 0; int a; f->pv_node = f->sel; f->pv_size = sn->size;
@@ -111,8 +125,47 @@ void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     }
     if (!sn->size) text(s, &F16, px, ly + 40, "(archivo vacío)", C_TXT3);
 }
+static int trash_dir(void) { int h = fs_home(), e; int t = fs_lookup(h, "Papelera"); if (t < 0) t = fs_create(h, "Papelera", 1, &e); return t; }
+static void files_delete(struct files *f) {                      // a la Papelera; dentro de la Papelera, para siempre
+    struct fnode *n = fs_node(f->sel); if (!n || f->sel == fs_home()) { ustrcpy(f->msg, "Elige primero un archivo o una carpeta.", 96); return; }
+    int t = trash_dir();
+    if (n->parent == t || f->sel == t) { if (fs_remove(f->sel, 1) == 0) ustrcpy(f->msg, "Borrado para siempre.", 96); else ustrcpy(f->msg, "No se puede borrar.", 96); }
+    else { char nm[64]; ustrcpy(nm, n->name, 64);
+        if (fs_lookup(t, nm) >= 0) { int l = ustrlen(nm); char z[12]; ustrcat(nm, " (", 64); ustrcat(nm, itoa_u(z, (u64)(bega_time() / 1000000 % 10000)), 64); ustrcat(nm, ")", 64); (void)l; }
+        if (fs_move(f->sel, t, nm) >= 0) ustrcpy(f->msg, "Movido a la Papelera.", 96); else ustrcpy(f->msg, "No se puede mover (¿carpeta del sistema?).", 96); }
+    f->sel = -1; fs_mark_dirty();
+}
+static void files_commit(struct files *f) {
+    if (!f->nl) { f->edit = 0; return; }
+    for (int i = 0; f->nm[i]; i++) if (f->nm[i] == '/') { ustrcpy(f->msg, "El nombre no puede llevar «/».", 96); f->edit = 0; return; }
+    int e;
+    if (f->edit == 1) { if (fs_lookup(f->dir, f->nm) >= 0) ustrcpy(f->msg, "Ya hay algo con ese nombre.", 96); else { int n = fs_create(f->dir, f->nm, 1, &e); if (n >= 0) { f->sel = n; ustrcpy(f->msg, "Carpeta creada.", 96); } else ustrcpy(f->msg, "No se puede crear aquí.", 96); } }
+    else if (f->sel >= 0) { if (fs_move(f->sel, fs_node(f->sel)->parent, f->nm) >= 0) ustrcpy(f->msg, "Nombre cambiado.", 96); else ustrcpy(f->msg, "No se puede cambiar el nombre.", 96); }
+    f->edit = 0; f->nl = 0; f->nm[0] = 0; fs_mark_dirty();
+}
+void files_key(struct win *w, int cp, int code) {
+    struct files *f = w->state; if (!f) return;
+    if (f->edit) {
+        if (code == K_ENTER) files_commit(f);
+        else if (code == K_ESC) { f->edit = 0; f->nl = 0; f->nm[0] = 0; }
+        else if (code == K_BACKSPACE) utf8_backspace(f->nm, &f->nl);
+        else if (cp >= 32) utf8_put(f->nm, &f->nl, 60, cp);
+    } else if (code == 60) { struct fnode *n = fs_node(f->sel); if (n) { f->edit = 2; ustrcpy(f->nm, n->name, 64); f->nl = ustrlen(f->nm); } }   // F2
+    else if (code == 111) { if (f->confirm) { files_delete(f); f->confirm = 0; } else f->confirm = 1; }        // Supr (dos veces)
+    else if (code == K_BACKSPACE) { struct fnode *n = fs_node(f->dir); if (n && n->parent >= 0) { f->sel = f->dir; f->dir = n->parent; f->scroll = 0; } }
+    damage_win(w);
+}
 void files_click(struct win *w, int x, int y) {
     struct files *f = w->state;
+    f->msg[0] = 0;
+    if (y < 52) {
+        int bx = w->w - 2 - 12 - 3 * 112;
+        if (inr(x, y, bx, 10, 104, 32)) { f->edit = f->edit == 1 ? 0 : 1; f->nl = 0; f->nm[0] = 0; f->confirm = 0; damage_win(w); return; }
+        if (inr(x, y, bx + 112, 10, 104, 32)) { struct fnode *n = fs_node(f->sel); if (n && f->sel != fs_home()) { f->edit = 2; ustrcpy(f->nm, n->name, 64); f->nl = ustrlen(f->nm); } else ustrcpy(f->msg, "Elige primero qué renombrar.", 96); f->confirm = 0; damage_win(w); return; }
+        if (inr(x, y, bx + 224, 10, 104, 32)) { if (f->confirm) { files_delete(f); f->confirm = 0; } else if (f->sel >= 0) f->confirm = 1; else ustrcpy(f->msg, "Elige primero qué eliminar.", 96); damage_win(w); return; }
+    }
+    if (f->edit && y >= 52) { f->edit = 0; f->nl = 0; }
+    f->confirm = 0;
     if (y < 52) {
         if (inr(x, y, 12, 10, 82, 32)) { struct fnode *n = fs_node(f->dir); if (n && n->parent >= 0) { f->sel = f->dir; f->dir = n->parent; f->scroll = 0; } }
         else if (inr(x, y, 100, 10, 92, 32)) { f->dir = fs_home(); f->sel = -1; f->scroll = 0; }
@@ -125,7 +178,8 @@ void files_click(struct win *w, int x, int y) {
         int i = f->scroll + (y - 60) / FROW;
         if (y >= 60 && i >= 0 && i < f->nk) {
             int id = f->kids[i];
-            if (fs_node(id)->dir) { f->dir = id; f->sel = -1; f->scroll = 0; } else f->sel = id;
+            if (fs_node(id)->dir && f->sel == id) { f->dir = id; f->sel = -1; f->scroll = 0; }   // carpeta: 1.er clic la elige, 2.º entra
+            else f->sel = id;
         }
     }
     damage_win(w);
