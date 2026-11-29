@@ -15,7 +15,8 @@ static void norm(const char *in, char *out, int max) {
     int i = 0, n = 0, cp;
     while ((cp = utf8_next(in, &i)) && n < max - 1) {
         if (cp >= 'A' && cp <= 'Z') cp += 32;
-        if (cp >= 0xC0) {
+        if (cp > 0xFF) cp = ' ';
+        else if (cp >= 0xC0) {
             static const char map[] = "aaaaaaaceeeeiiiidnooooo/ouuuuyps" "aaaaaaaceeeeiiiidnooooo/ouuuuypy";
             cp = map[cp - 0xC0];
         }
@@ -530,6 +531,82 @@ static int convert(const char *q, const char *raw, char *out, int max) {
     ustrcpy(out, a, max); ustrcat(out, " ", max); ustrcat(out, UN[from].name, max); ustrcat(out, " son ", max); ustrcat(out, b, max); ustrcat(out, " ", max); ustrcat(out, UN[to].name, max); ustrcat(out, ".", max);
     return 1;
 }
+
+// ---- Lo que Mei sabe de ti: «recuerda que…», «llámame…», «¿qué sabes de mí?», «olvida…» (~/.mei-recuerdos) ----
+#define NM 20
+static char mem[NM][120]; static int nmem, mem_loaded; static char nick[32];
+static void mem_save(void) {
+    static char b[NM * 122 + 40]; int o = 0;
+    if (nick[0]) { const char *p = "nombre="; while (*p) b[o++] = *p++; for (int k = 0; nick[k]; k++) b[o++] = nick[k]; b[o++] = '\n'; }
+    for (int i = 0; i < nmem; i++) { for (int k = 0; mem[i][k] && o < (int)sizeof b - 2; k++) b[o++] = mem[i][k]; b[o++] = '\n'; }
+    int h = fs_home(), e; int f = fs_lookup(h, ".mei-recuerdos"); if (f < 0) f = fs_create(h, ".mei-recuerdos", 0, &e);
+    if (f >= 0) { fs_write(f, b, o, 0); fs_mark_dirty(); }
+}
+static void mem_load(void) {
+    if (mem_loaded) return; mem_loaded = 1; nmem = 0; nick[0] = 0;
+    int f = fs_lookup(fs_home(), ".mei-recuerdos"); struct fnode *n = f >= 0 ? fs_node(f) : 0; if (!n || !n->data) return;
+    for (int i = 0; i < n->size;) { char l[120]; int k = 0; while (i < n->size && n->data[i] != '\n') { if (k < 119) l[k++] = n->data[i]; i++; } i++; l[k] = 0;
+        if (!k) continue;
+        if (!memcmp_s(l, "nombre=")) ustrcpy(nick, l + 7, 32); else if (nmem < NM) ustrcpy(mem[nmem++], l, 120); }
+}
+void mei_forget_user(void) { mem_loaded = 0; }                   // otro usuario: otros recuerdos
+static int word(const char *s, const char *w) {                 // la palabra entera
+    int l = ustrlen(w); for (int i = 0; s[i]; i++) if ((i == 0 || s[i - 1] == ' ') && !memcmp_s(s + i, w) && (s[i + l] == ' ' || !s[i + l])) return 1; return 0;
+}
+static int lc(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+static const char *after_ci(const char *s, const char *w) {      // lo que va después de la palabra w (sin distinguir mayúsculas)
+    for (int i = 0; s[i]; i++) { int j = 0; while (w[j] && lc((u8)s[i + j]) == w[j]) j++;
+        if (!w[j] && (i == 0 || s[i - 1] == ' ' || s[i - 1] == ',')) { const char *r = s + i + j; while (*r == ' ' || *r == ',' || *r == ':') r++; return r; } }
+    return 0;
+}
+static void trim_end(char *s) { int l = ustrlen(s); while (l && (s[l - 1] == '.' || s[l - 1] == ' ' || s[l - 1] == '!' || s[l - 1] == '?')) s[--l] = 0; }
+static int memories(const char *q, const char *raw, char *out, int max) {
+    mem_load();
+    if ((has(q, "recuerda que") || has(q, "acuerdate de que") || has(q, "acuerdate que") || has(q, "que sepas que") || has(q, "apunta que me")) ) {
+        const char *t = after_ci(raw, "que "); if (!t || !*t) return 0;
+        char m[120]; ustrcpy(m, t, 120); trim_end(m); if (!m[0]) return 0;
+        if (nmem == NM) { for (int i = 1; i < NM; i++) ustrcpy(mem[i - 1], mem[i], 120); nmem--; }   // lleno: se va el más viejo
+        ustrcpy(mem[nmem++], m, 120); mem_save();
+        ustrcpy(out, "Me lo apunto: «", max); ustrcat(out, m, max); ustrcat(out, "». Pregúntame «¿qué sabes de mí?» cuando quieras.", max); return 1;
+    }
+    if (has(q, "llamame") || has(q, "me llamo") || has(q, "mi nombre es")) {
+        const char *t = after_ci(raw, "llámame"); if (!t) t = after_ci(raw, "llamame"); if (!t) t = after_ci(raw, "me llamo"); if (!t) t = after_ci(raw, "mi nombre es");
+        if (!t || !*t) return 0;
+        ustrcpy(nick, t, 32); trim_end(nick); for (int i = 0; nick[i]; i++) if (nick[i] == ' ') { nick[i] = 0; break; }
+        if (nick[0] >= 'a' && nick[0] <= 'z') nick[0] -= 32;
+        mem_save(); ustrcpy(out, "Encantada, ", max); ustrcat(out, nick, max); ustrcat(out, ". Te llamaré así.", max); return 1;
+    }
+    if (has(q, "que sabes de mi") || has(q, "que recuerdas") || has(q, "que te he dicho") || has(q, "que sabes sobre mi")) {
+        if (!nmem && !nick[0]) { ustrcpy(out, "Aún no me has contado nada. Dime «recuerda que…» y lo guardo (solo en tu equipo).", max); return 1; }
+        ustrcpy(out, nick[0] ? "Te llamas " : "", max); if (nick[0]) { ustrcat(out, nick, max); ustrcat(out, nmem ? ". Y me dijiste: " : ".", max); } else ustrcat(out, "Me dijiste: ", max);
+        for (int i = 0; i < nmem; i++) { if (i) ustrcat(out, i == nmem - 1 ? " y " : "; ", max); ustrcat(out, "«", max); ustrcat(out, mem[i], max); ustrcat(out, "»", max); }
+        ustrcat(out, ".", max); return 1;
+    }
+    if (has(q, "olvida") && !has(q, "nota")) {
+        if (has(q, "todo")) { int k = nmem; nmem = 0; nick[0] = 0; mem_save(); ustrcpy(out, k ? "Hecho: he olvidado todo lo que me contaste." : "No tenía nada guardado.", max); return 1; }
+        const char *t = after_ci(raw, "olvida"); char k[64]; norm(t ? t : "", k, 64);
+        for (int i = 0; i < nmem; i++) { char a[160]; norm(mem[i], a, 160); int hit = 0;
+            for (int p = 0; k[p] && !hit;) { while (k[p] == ' ') p++; int st = p; while (k[p] && k[p] != ' ') p++;
+                if (p - st >= 4) { char wd[40]; int L = p - st < 39 ? p - st : 39; for (int z = 0; z < L; z++) wd[z] = k[st + z]; wd[L] = 0; if (has(a, wd)) hit = 1; } }
+            if (!hit) continue;
+            ustrcpy(out, "Olvidado: «", max); ustrcat(out, mem[i], max); ustrcat(out, "».", max);
+            for (int j = i + 1; j < nmem; j++) ustrcpy(mem[j - 1], mem[j], 120); nmem--; mem_save(); return 1; }
+        ustrcpy(out, "No tenía nada guardado sobre eso.", max); return 1;
+    }
+    // «¿cuál es mi color favorito?»: buscar en lo que me contaste
+    if (nmem && (word(q, "mi") || word(q, "mis") || word(q, "me")) && (word(q, "cual") || word(q, "que") || word(q, "como") || word(q, "donde") || word(q, "cuando") || word(q, "quien"))) {
+        static const char *stop[] = { "cual", "cuales", "como", "donde", "cuando", "quien", "sabes", "tengo", "esta", "estan", "eres", "sobre", "para", "dime", 0 };
+        int best = -1, bs = 0;
+        for (int i = 0; i < nmem; i++) { char a[160]; norm(mem[i], a, 160); int sc_ = 0;
+            for (int p = 0; q[p];) { while (q[p] == ' ') p++; int st = p; while (q[p] && q[p] != ' ') p++;
+                if (p - st < 4) continue; char wd[40]; int L = p - st < 39 ? p - st : 39; for (int z = 0; z < L; z++) wd[z] = q[st + z]; wd[L] = 0;
+                int skip = 0; for (int z = 0; stop[z]; z++) if (!ustrcmp_(wd, stop[z])) skip = 1;
+                if (!skip && has(a, wd)) sc_++; }
+            if (sc_ > bs) { bs = sc_; best = i; } }
+        if (best >= 0) { ustrcpy(out, "Me dijiste: «", max); ustrcat(out, mem[best], max); ustrcat(out, "».", max); return 1; }
+    }
+    return 0;
+}
 static void answer(const char *question, char *out, int max) {
     char q[200], n[24];
     norm(question, q, 200);
@@ -548,6 +625,7 @@ static void answer(const char *question, char *out, int max) {
         ustrcpy(out, last_answer[0] ? last_answer : "Aún no te he dicho nada.", max); return;
     }
     notes_load();
+    if (memories(q, question, out, max)) return;
     if (timers_and_notes(q, out, max)) return;
     if (actions(q, out, max)) return;
     if (convert(q, question, out, max)) return;
@@ -556,7 +634,7 @@ static void answer(const char *question, char *out, int max) {
         char t[16]; clock_str(t, 0);
         int h = (t[0] - '0') * 10 + (t[1] - '0');
         ustrcpy(out, t[0] == '-' ? "Hola, " : h < 13 ? "Buenos días, " : h < 20 ? "Buenas tardes, " : "Buenas noches, ", max);
-        ustrcat(out, info.user, max); ustrcat(out, ". ¿En qué te ayudo?", max); return;
+        ustrcat(out, nick[0] ? nick : info.user, max); ustrcat(out, ". ¿En qué te ayudo?", max); return;
     }
     if (has(q, "gracias")) { ustrcpy(out, "De nada. Aquí estoy para lo que necesites.", max); return; }
     if (has(q, "apaga") || has(q, "apagar") || has(q, "reinicia") || has(q, "reiniciar")) {
@@ -618,7 +696,7 @@ static void answer(const char *question, char *out, int max) {
         ustrcpy(out, j[k++ % 3], max); return;
     }
     if (has(q, "ayuda") || has(q, "que puedes") || has(q, "que sabes")) {
-        ustrcpy(out, "Puedo darte el resumen del día, avisarte a una hora («recuérdame a las 18 30 llamar»), abrir apps, buscar en internet («busca...»), poner música («pon música», «siguiente»), subir o bajar el volumen, cambiar a modo claro u oscuro, hacer capturas, apuntar citas («añade a la agenda mañana a las 10 dentista»), avisarte, apuntar notas, hacer cuentas y decirte la hora, la memoria o la CPU.", max); return;
+        ustrcpy(out, "Puedo darte el resumen del día, avisarte a una hora («recuérdame a las 18 30 llamar»), abrir apps, buscar en internet («busca...»), poner música («pon música», «siguiente»), subir o bajar el volumen, cambiar a modo claro u oscuro, hacer capturas, apuntar citas («añade a la agenda mañana a las 10 dentista»), avisarte, apuntar notas, recordar cosas de ti («recuerda que…», «¿qué sabes de mí?»), hacer cuentas y decirte la hora, la memoria o la CPU.", max); return;
     }
     ustrcpy(out, "Aún no sé responder a eso. Prueba: «¿cuánta memoria queda?», «avísame en 5 minutos», «apunta comprar pan» o «¿qué sabes hacer?».", max);
 }

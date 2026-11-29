@@ -250,6 +250,10 @@ int utf8_next(const char *s, int *i) {
         int cp = ((c & 0x1F) << 6) | (s[*i + 1] & 0x3F);
         *i += 2; return cp;
     }
+    if ((c & 0xF0) == 0xE0 && s[*i + 1] && s[*i + 2]) {     // tres bytes: «…», «—», comillas tipográficas
+        int cp = ((c & 0x0F) << 12) | ((s[*i + 1] & 0x3F) << 6) | (s[*i + 2] & 0x3F);
+        *i += 3; return cp;
+    }
     (*i)++;                                           // otros: saltar (sin glifo)
     while ((s[*i] & 0xC0) == 0x80) (*i)++;
     return '?';
@@ -258,13 +262,17 @@ int utf8_next(const char *s, int *i) {
 // Texto suave: cada píxel del glifo dice cuánto tapa (0..255) y se mezcla
 // con lo que hay debajo. Fuera del recorte solo se mide.
 static const struct glyph *gl(const struct font *f, int cp) {
-    if (cp < 32 || cp > 255) cp = '?';
+    if (cp > 255) cp = cp == 0x2013 || cp == 0x2014 || cp == 0x2212 ? '-' : cp == 0x2018 || cp == 0x2019 ? '\'' : cp == 0x201C || cp == 0x201D ? '"' : cp == 0x2022 ? 0xB7 : '?';   // tipografía que la fuente no tiene
+    if (cp < 32) cp = '?';
     return &f->g[cp - 32];
 }
 int text(Surf *s, const struct font *f, int x, int y, const char *str, u32 c) {
     int i = 0, cp, x0 = x;
     int vis = !(y >= s->cy1 || y + f->h <= s->cy0);
-    while ((cp = utf8_next(str, &i))) {
+    int rep = 0;
+    while (rep || (cp = utf8_next(str, &i))) {
+        if (cp == 0x2026) { if (!rep) rep = 3; cp = '.'; }       // «…» se dibuja como tres puntos
+        if (rep) rep--;
         const struct glyph *g = gl(f, cp);
         if (vis && g->w && x + g->bx + g->w > s->cx0 && x + g->bx < s->cx1) {
             const u8 *a = f->a + g->off;
@@ -285,7 +293,7 @@ int text(Surf *s, const struct font *f, int x, int y, const char *str, u32 c) {
 }
 int text_w(const struct font *f, const char *str) {
     int i = 0, cp, w = 0;
-    while ((cp = utf8_next(str, &i))) w += gl(f, cp)->adv;
+    while ((cp = utf8_next(str, &i))) w += cp == 0x2026 ? 3 * gl(f, '.')->adv : gl(f, cp)->adv;
     return w;
 }
 void text_c(Surf *s, const struct font *f, int cx, int y, const char *str, u32 c) { text(s, f, cx - text_w(f, str) / 2, y, str, c); }
@@ -432,7 +440,8 @@ char *itoa_u(char *buf, u64 v) {
 }
 void utf8_put(char *buf, int *len, int max, int cp) {
     if (cp < 0x80) { if (*len < max - 1) buf[(*len)++] = (char)cp; }
-    else if (*len < max - 2) { buf[(*len)++] = (char)(0xC0 | (cp >> 6)); buf[(*len)++] = (char)(0x80 | (cp & 0x3F)); }
+    else if (cp < 0x800) { if (*len < max - 2) { buf[(*len)++] = (char)(0xC0 | (cp >> 6)); buf[(*len)++] = (char)(0x80 | (cp & 0x3F)); } }
+    else if (cp < 0x10000 && *len < max - 3) { buf[(*len)++] = (char)(0xE0 | (cp >> 12)); buf[(*len)++] = (char)(0x80 | ((cp >> 6) & 0x3F)); buf[(*len)++] = (char)(0x80 | (cp & 0x3F)); }
     buf[*len] = 0;
 }
 void utf8_backspace(char *buf, int *len) {

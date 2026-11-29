@@ -352,7 +352,7 @@ static void try_login(void) {
             extern void ui_close_all(void); ui_close_all();
         }
         ustrcpy(session_user, who, 32); ustrcpy(info.user, who, 32);
-        fs_set_user(who);
+        fs_set_user(who); { extern void mei_forget_user(void); mei_forget_user(); }
         desktop_enter();
         return;
     }
