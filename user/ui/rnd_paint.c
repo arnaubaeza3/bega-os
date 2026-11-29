@@ -117,11 +117,13 @@ static void walk(int n, float ox, float oy, int layer, int clip, int fixed, int 
     if (r->flags & NF_CLIP) cclip = clip_add(x + bl, y + bt, x + r->w - br, y + r->h - bb, clip, fixed);
     float y0 = y; if (s->ovf == O_SCROLL) y -= r->scy;                // caja con su propio desplazamiento
     // trozos de línea de este bloque
+    // primero los fondos de los elementos en línea (<code>, <mark>...), después el texto encima
+    if (vis) for (int f = r->ffirst; f >= 0; f = R.fr[f].next) { struct frag *fr = &R.fr[f]; if (fr->kind == FR_RECT && !R.cs[fr->st].vis) box_paint(fr->node, x + fr->x, y + fr->y, fr->w, fr->h, lay, cclip, fixed, o); }
     if (vis) for (int f = r->ffirst; f >= 0; f = R.fr[f].next) {
         struct frag *fr = &R.fr[f];
         const struct cstyle *fs = &R.cs[fr->st];
         if (fs->vis) continue;
-        if (fr->kind == FR_RECT) { box_paint(fr->node, x + fr->x, y + fr->y, fr->w, fr->h, lay, cclip, fixed, o); continue; }
+        if (fr->kind == FR_RECT) continue;
         if (fr->kind == FR_BULLET) {
             struct ditem *d = add(DI_BULLET, x + fr->x, y + fr->y, 0, 0, lay, cclip, fixed);
             if (d) { d->col = fade(fs->color, o); d->c = (int)(fs->fsize + 0.5f); d->b = fr->len; d->face = (u8)rl_face(fs); d->bw = (float)fr->off; }
@@ -454,6 +456,7 @@ static int svg_color(int n, const char *name, u32 cur, u32 *out, u32 inherited, 
     // también en style="fill:..."
     static char tmp[64];
     if (!v) { const char *st = rh_attr(n, "style"); if (st) { int l = 0; while (name[l]) l++; for (int i = 0; st[i]; i++) { int m = 1; for (int k = 0; k < l; k++) if (st[i + k] != name[k]) { m = 0; break; } if (m && st[i + l] == ':') { int a = i + l + 1, b = a; while (st[b] && st[b] != ';') b++; int k = 0; while (a < b && k < 63) tmp[k++] = st[a++]; tmp[k] = 0; v = tmp; break; } } } }
+    if (v) { const char *t = v; while (*t == ' ') t++; if (!*t) v = 0; }     // fill="" no cuenta
     *has = v != 0;
     if (!v) { *out = inherited; return 1; }
     while (*v == ' ') v++;
@@ -610,7 +613,10 @@ static const u32 *svg_render(int node, int w, int h, u32 cur) {
     // fill por defecto: negro (o lo que diga el CSS del svg: color)
     const struct cstyle *s = S(node);
     u32 deffill = 0xFF000000;
-    { int has; u32 c; svg_color(node, "fill", cur, &c, 0xFF000000, &has); if (has) deffill = c; }
+    { int has; u32 c; svg_color(node, "fill", cur, &c, 0xFF000000, &has); if (has) deffill = c;
+        // si el <svg> no lo dice, el fill se hereda del HTML que lo contiene (style="fill: currentcolor")
+        for (int p = R.n[node].parent, k = 0; !has && p >= 0 && k < 6; p = R.n[p].parent, k++) { if (R.n[p].type != N_ELEM || !rh_attr(p, "style")) continue;
+            u32 pc = R.cs[R.n[p].st].color | 0xFF000000; svg_color(p, "fill", pc, &c, 0xFF000000, &has); if (has) deffill = c; } }
     (void)s;
     svg_node(node, cur, deffill, 0, 1, 0);
     free(mask);

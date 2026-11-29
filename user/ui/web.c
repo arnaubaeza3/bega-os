@@ -68,7 +68,7 @@ struct item { int x, y, w; short h; u8 kind, style; int link, off, len; u32 col;
 struct outl { int y, level; char t[64]; };
 
 static struct web {
-    char url[300]; int urllen, editing;
+    char url[300]; int urllen, editing, ucaret, usel;   // usel: todo seleccionado (al escribir se sustituye)
     char title[120], status[120];
     int home;                                     // página de inicio propia
     int lstate, sock, redirects, https; u64 t0;
@@ -781,7 +781,16 @@ static struct {
 #define BEGA_APP_REFERER "https://io.github.arnaubaeza3.bega/"
 static int yt_embed(const char *host, const char *path);
 static void mse_close(void);
+// Consola: últimas líneas que ha escrito la página (console.log, errores)
+#define NCON 60
+static char con_l[NCON][180]; static int con_n, con_h;
+static void con_add(const char *s) {
+    char *d = con_l[(con_h + con_n) % NCON]; int k = 0;
+    for (; s[k] && k < 178; k++) d[k] = s[k] == '\n' ? ' ' : s[k]; d[k] = 0;
+    if (con_n < NCON) con_n++; else con_h = (con_h + 1) % NCON;
+}
 static void js_stop(void) {
+    con_n = con_h = 0;
     mse_close();
     if (J.active || bjs_active()) bjs_page_end();
     fetch_reset(&J.f); fetch_reset(&J.rf);
@@ -833,7 +842,7 @@ static int js_poll(void) {
     if (J.next >= J.n && !J.ready) { bjs_page_ready(); J.ready = 1; js_status(); tdamage(); }
     // 2) temporizadores y promesas
     if (J.ready) bjs_tick();
-    { static char ln[300]; static int nl; while (bjs_take_log(ln, sizeof ln)) if (nl++ < 400) { logmsg("js: "); logmsg(ln); logmsg("\n"); } }   // al registro del sistema
+    { static char ln[300]; static int nl; while (bjs_take_log(ln, sizeof ln)) { con_add(ln); if (nl++ < 400) { logmsg("js: "); logmsg(ln); logmsg("\n"); } } }   // al registro del sistema y a la consola
     // 3) peticiones de red de la página (fetch / XMLHttpRequest), de una en una
     if (!J.req_busy) {
         static char rq[80 * 1024]; int rqn = 0;
@@ -1991,6 +2000,7 @@ void web_forget_exceptions(void) { nexc = 0; }
 // Identidad de la web: el certificado tiene que ser para este nombre y estar en sus fechas.
 static struct certinfo page_cert;                      // el de la página mostrada (para el candado)
 static int cert_panel;                                 // 1: panel del certificado abierto
+static int con_panel, st_x0 = -1, st_x1 = -1;           // consola de la página (al pulsar «JS ... · N errores»)
 static int cert_check(void) {
     struct certinfo *c = &W->tls->cert;
     int ok = x509_host_ok(c, W->host);
@@ -2654,10 +2664,13 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     int status_w = W->status[0] && !W->editing ? text_w(&F16, W->status) + 18 : 0;
     int maxw = bw - (tx - bx) - 18 - status_w;
     if (W->editing && !W->home) {
-        const char *sh = W->url; while (*sh && text_w(&F16, sh) > maxw) sh++;
+        // si no cabe, se desplaza para que se vea el cursor
+        int cpos = W->ucaret > W->urllen ? W->urllen : W->ucaret; const char *sh = W->url;
+        char pre[300]; for (;;) { int k = (int)(W->url + cpos - sh); if (k < 0) k = 0; mcpy(pre, sh, k); pre[k] = 0; if (text_w(&F16, pre) <= maxw - 4 || !*sh) break; sh++; while (((u8)*sh & 0xC0) == 0x80) sh++; }
+        char vis[300]; int vl = 0; for (const char *q = sh; *q && vl < 298; q++) vis[vl++] = *q; vis[vl] = 0; while (vl > 0 && text_w(&F16, vis) > maxw) vis[--vl] = 0;
         if (!W->urllen) text(s, &F16, tx, y + 19, "Busca o escribe una dirección", C_TXT3);
-        else text(s, &F16, tx, y + 19, sh, C_TXT);
-        fill(s, tx + 1 + text_w(&F16, sh), y + 20, 1, 17, C_TXT);
+        else { if (W->usel) rrect(s, tx - 2, y + 17, text_w(&F16, vis) + 4, 22, 4, 0x3B6FD4, 255); text(s, &F16, tx, y + 19, vis, C_TXT); }
+        if (!W->usel) fill(s, tx + 1 + text_w(&F16, pre), y + 20, 1, 17, C_TXT);
     } else if (W->home) {
         text(s, &F16, tx, y + 19, "Inicio", C_TXT2);
     } else if (bpage) {
@@ -2671,7 +2684,7 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         int k = ustrlen(rest); while (k > 3 && text_w(&F16, rest) > maxw - hw - 4) { rest[--k] = 0; rest[k - 1] = rest[k - 2] = rest[k - 3] = '.'; }
         text(s, &F16, tx + hw, y + 19, rest, C_TXT3);
     }
-    if (status_w) text(s, &F16, bx + bw - status_w, y + 19, W->status, C_TXT3);
+    if (status_w) { text(s, &F16, bx + bw - status_w, y + 19, W->status, has_sub(W->status, "error") ? 0xF5A524 : C_TXT3); st_x0 = bx + bw - status_w - x; st_x1 = bx + bw - x; } else st_x0 = st_x1 = -1;
     if (rdw) {
         int rx = bx + bw + 8;
         rrect(s, rx, y + 10, rdw, 36, 18, W->reader ? C_TXT : C_PANEL2, 255);
@@ -2698,6 +2711,18 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         else if (!findn) ustrcpy(r, "No aparece", 48);
         else { ustrcpy(r, itoa_u(z, (u64)findn), 48); ustrcat(r, findn == 1 ? " resultado" : " resultados", 48); }
         text(s, &F16, fx + fw - 14 - text_w(&F16, r), fy + 13, r, findl && !findn ? C_ERR : C_TXT3);
+    }
+    if (con_panel) {                                                 // consola de la página
+        int pw = 720, rows = con_n < 22 ? (con_n ? con_n : 1) : 22, ph = 56 + rows * 20, px = x + w->w - pw - 20, py = y + TOOL_H + 6;
+        s_clip(s, ox0, oy0, ox1, oy1);
+        rrect(s, px + 3, py + 5, pw, ph, 14, 0x000000, 90); rrect(s, px, py, pw, ph, 14, C_PANEL, 255); rrect_line(s, px, py, pw, ph, 14, 0xFFFFFF, 30);
+        text(s, &B16, px + 18, py + 14, "Consola de la página", C_TXT);
+        if (!con_n) text(s, &F16, px + 18, py + 44, "La página no ha escrito nada.", C_TXT3);
+        for (int i = 0; i < rows; i++) {
+            const char *l = con_l[(con_h + con_n - rows + i) % NCON]; char b[180]; ustrcpy(b, l, 180);
+            int k = ustrlen(b); while (k > 3 && text_w(&F16, b) > pw - 36) { b[--k] = 0; b[k - 1] = b[k - 2] = b[k - 3] = '.'; }
+            text(s, &F16, px + 18, py + 44 + i * 20, b, pfx(l, "Error") || pfx(l, "\xe2\x9c\x96") ? 0xF87171 : C_TXT2);
+        }
     }
     if (cert_panel && W->secure_page && page_cert.parsed) {        // panel del certificado (bajo el candado)
         const struct certinfo *c = &page_cert; int px = x + 110, py = y + TOOL_H + 6, pw = 440, ph = 236 + (c->nchain > 1 ? (c->nchain - 1) * 22 : 0);
@@ -2762,7 +2787,30 @@ static void submit_field(void) {
         ustrcpy(W->post, data, 1024); W->postlen = ustrlen(W->post);
     } else { ustrcat(act, "?", 300); ustrcat(act, data, 300); go(act, 1); }
 }
-static void start_edit(void) { W->editing = 1; W->url[0] = 0; W->urllen = 0; W->field_focus = 0; }
+static void start_edit(void) { W->editing = 1; W->url[0] = 0; W->urllen = 0; W->field_focus = 0; W->ucaret = 0; W->usel = 0; }
+// Clic en la barra: se puede editar la dirección actual (seleccionada entera, como en Chrome)
+static void start_edit_keep(void) {
+    W->editing = 1; W->field_focus = 0;
+    if (W->nhist && !W->home) ustrcpy(W->url, W->hist[W->nhist - 1], 300); else W->url[0] = 0;
+    W->urllen = ustrlen(W->url); W->ucaret = W->urllen; W->usel = W->urllen > 0;
+}
+static void url_key(int cp, int code) {
+    char *b = W->url; int n = W->urllen;
+    if (W->usel && (code == K_BACKSPACE || code == 111 || cp >= 32)) { b[0] = 0; n = 0; W->ucaret = 0; W->usel = 0; if (code == K_BACKSPACE || code == 111) { W->urllen = 0; return; } }
+    W->usel = 0;
+    int c = W->ucaret; if (c > n) c = n;
+    if (code == K_LEFT) { if (c > 0) { c--; while (c > 0 && ((u8)b[c] & 0xC0) == 0x80) c--; } }
+    else if (code == K_RIGHT) { if (c < n) { c++; while (c < n && ((u8)b[c] & 0xC0) == 0x80) c++; } }
+    else if (code == 102) c = 0;                              // Inicio
+    else if (code == 107) c = n;                              // Fin
+    else if (code == K_BACKSPACE) { if (c > 0) { int a = c - 1; while (a > 0 && ((u8)b[a] & 0xC0) == 0x80) a--; for (int i = c; i <= n; i++) b[a + i - c] = b[i]; n -= c - a; c = a; } }
+    else if (code == 111) { if (c < n) { int e = c + 1; while (e < n && ((u8)b[e] & 0xC0) == 0x80) e++; for (int i = e; i <= n; i++) b[c + i - e] = b[i]; n -= e - c; } }   // Supr
+    else if (cp >= 32) {
+        char u[4]; int l = 0; if (cp < 0x80) u[l++] = (char)cp; else if (cp < 0x800) { u[l++] = (char)(0xC0 | cp >> 6); u[l++] = (char)(0x80 | (cp & 63)); } else { u[l++] = (char)(0xE0 | cp >> 12); u[l++] = (char)(0x80 | ((cp >> 6) & 63)); u[l++] = (char)(0x80 | (cp & 63)); }
+        if (n + l < 290) { for (int i = n; i >= c; i--) b[i + l] = b[i]; for (int i = 0; i < l; i++) b[c + i] = u[i]; n += l; c += l; }
+    }
+    b[n] = 0; W->urllen = n; W->ucaret = c;
+}
 
 static void find_go(int dir) {
     float yy; int c;
@@ -2789,6 +2837,7 @@ void web_key(struct win *w, int cp, int code) {
             damage_win(w); return;
         }
     }
+    if (W->editing && code != K_ENTER && code != K_ESC) { url_key(cp, code); damage_win(w); return; }
     if (W->editing || W->field_focus) {
         char *b = W->editing ? W->url : W->field; int *len = W->editing ? &W->urllen : &W->fieldlen;
         int max = W->editing ? 290 : 110;
@@ -2809,7 +2858,7 @@ void web_key(struct win *w, int cp, int code) {
     else if (code == 102) W->scroll = 0;
     else if (code == 107) W->scroll = 1 << 30;
     else if (code == K_BACKSPACE) { back(); return; }
-    else if (cp >= 32) { start_edit(); utf8_put(W->url, &W->urllen, 290, cp); }
+    else if (cp >= 32) { start_edit(); url_key(cp, 0); }
     clamp_scroll(); damage_win(w);
 }
 static int hit_item(int x, int y) {
@@ -2823,6 +2872,7 @@ static int hit_item(int x, int y) {
 }
 void web_click(struct win *w, int x, int y) {
     if (!W) return;
+    if (con_panel && !(y < TOOL_H && x >= st_x0 && x < st_x1)) { con_panel = 0; wdamage(); if (y >= TOOL_H) return; }
     if (cert_panel && !(y < TOOL_H && x >= 126 && x < 158)) { cert_panel = 0; wdamage(); if (y >= TOOL_H) return; }
     if (y < TOOL_H) {
         int outw = W->nout >= 3 && !W->home ? 78 : 0, rdw = W->can_read && !W->home ? 86 : 0, smw = W->words >= 120 && !W->home ? 96 : 0;
@@ -2841,7 +2891,9 @@ void web_click(struct win *w, int x, int y) {
         else if (smw && x >= sx) { if (W->nsum < 0) build_summary(); W->show_sum = !W->show_sum; }
         else if (outw && x >= 118 + bw + 8 + (rdw ? rdw + 8 : 0)) W->show_out = !W->show_out;
         else if (x >= 126 && x < 158 && !W->editing && !W->home && W->secure_page && page_cert.parsed) { cert_panel = !cert_panel; wdamage(); }   // candado: panel del certificado
-        else if (x >= 118 && !W->editing) start_edit();
+        else if (st_x0 >= 0 && x >= st_x0 && x < st_x1 && !W->editing) { con_panel = !con_panel; wdamage(); }   // «JS ... · errores»: consola
+        else if (x >= 118 && !W->editing) start_edit_keep();
+        else if (x >= 118 && W->editing) W->usel = 0;
         damage_win(w); return;
     }
     if (W->home) {
@@ -2874,7 +2926,11 @@ void web_click(struct win *w, int x, int y) {
                 damage_win(w); return;
             }
         }
-        if (node >= 0 && (R.n[node].tag == T_VIDEO || R.n[node].tag == T_AUDIO)) { vid_click(node); damage_win(w); return; }
+        if (node >= 0 && (R.n[node].tag == T_VIDEO || R.n[node].tag == T_AUDIO)) {
+            // vídeos que lleva la propia página (streaming, MediaSource): el clic es para su JavaScript
+            char vu[300]; int own = !is_mse_node(node) && vid_src(node, vu);
+            if (own || l < 0) { if (own || is_mse_node(node)) vid_click(node); damage_win(w); return; }
+        }
         rm_focus = field_editable(node) ? node : -1;
         if (node >= 0 && R.n[node].tag == T_INPUT && rh_attr(node, "type") && (rh_attr(node, "type")[0] == 's' || rh_attr(node, "type")[0] == 'i') && l < 0) rm_submit(node, node);
         if (l >= 0) {

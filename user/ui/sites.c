@@ -190,7 +190,8 @@ static const char *YT_CSS =
     ".top{display:flex;align-items:center;height:56px;padding:0 16px;border-bottom:1px solid #e5e5e5;background:#fff}"
     ".logo{display:flex;align-items:center;font-size:20px;font-weight:bold;letter-spacing:-1px;color:#0f0f0f;width:220px}"
     ".play{display:block;width:29px;height:20px;margin-right:4px}"
-    ".sr{flex:1;display:flex;justify-content:center}.sr form{display:flex;width:100%;max-width:600px}"
+    ".sr{flex:1;display:flex;justify-content:center}.side{display:flex;justify-content:flex-end;min-width:150px}"
+    ".login{display:flex;align-items:center;gap:6px;border:1px solid #d3d3d3;border-radius:18px;padding:5px 14px 5px 8px;color:#065fd4;font-weight:500;font-size:14px;text-decoration:none;white-space:nowrap}.sr form{display:flex;width:100%;max-width:600px}"
     ".sr input{flex:1;height:40px;padding:0 16px;border:1px solid #ccc;border-radius:40px 0 0 40px;font-size:16px;background:#fff}"
     ".sr button{width:64px;height:42px;border:1px solid #d3d3d3;border-left:0;border-radius:0 40px 40px 0;background:#f8f8f8;font-size:15px;color:#0f0f0f}"
     ".side{width:220px}.chips{display:flex;flex-wrap:wrap;gap:12px;padding:16px 24px}"
@@ -213,7 +214,7 @@ static const char *YT_CSS =
 static void yt_header(struct sb *b, const char *q) {
     put(b, "<div class=\"top\"><a class=\"logo\" href=\"https://www.youtube.com/\"><svg class=\"play\" viewBox=\"0 0 29 20\"><rect width=\"29\" height=\"20\" rx=\"6\" fill=\"#ff0033\"/><polygon points=\"12,6 19,10 12,14\" fill=\"#fff\"/></svg>YouTube</a>");
     put(b, "<div class=\"sr\"><form action=\"https://www.youtube.com/results\"><input type=\"text\" name=\"search_query\" placeholder=\"Buscar\" value=\""); put_esc(b, q);
-    put(b, "\"><button type=\"submit\">Buscar</button></form></div><div class=\"side\"></div></div>");
+    put(b, "\"><button type=\"submit\">Buscar</button></form></div><div class=\"side\"><a class=\"login\" href=\"https://accounts.google.com/ServiceLogin?service=youtube&amp;continue=https%3A%2F%2Fwww.youtube.com%2F\"><svg viewBox=\"0 0 24 24\" width=\"22\" height=\"22\"><circle cx=\"12\" cy=\"12\" r=\"11\" fill=\"none\" stroke=\"#065fd4\" stroke-width=\"1.6\"/><circle cx=\"12\" cy=\"9.5\" r=\"3.6\" fill=\"#065fd4\"/><path d=\"M5.5 19c1.4-3 3.8-4.4 6.5-4.4s5.1 1.4 6.5 4.4\" fill=\"#065fd4\"/></svg>Iniciar sesión</a></div></div>");
 }
 static const char *YT_TOPICS[] = { "Todo", "Música", "Videojuegos", "Noticias", "Deportes", "Tecnología", "Ciencia", "Humor", "Cocina", "Programación", 0 };
 static void yt_chips(struct sb *b, const char *q) {
