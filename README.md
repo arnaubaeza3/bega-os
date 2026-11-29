@@ -559,6 +559,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - Archivos se abre en tu carpeta personal.
 - *Cambio de orden:* la verificación de certificados TLS e IPv6 (antes previstas para la 0.40) necesitan más trabajo para hacerse con seguridad; pasan al final de la lista.
 
+### Versión 0.41 — Tema claro y color de acento ✅
+- **Tema claro u oscuro** en Ajustes ▸ Apariencia: toda la interfaz (ventanas, dock, widgets, Bega Web, Archivos, Ajustes...) cambia al momento. Los colores de la interfaz pasan a ser una paleta (`ui_pal`) en lugar de constantes.
+- **Color de acento** (gris, azul, violeta, verde, naranja o rosa): avisos del reloj, vista previa al encajar ventanas, enlaces de "Borrar todo"...
+- Se guarda con los demás ajustes.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
