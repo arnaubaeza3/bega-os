@@ -84,7 +84,7 @@ static u16 ext_key(u8 sc) {
     case 0x48: return 103; case 0x50: return 108; case 0x4B: return 105; case 0x4D: return 106;
     case 0x1C: return 96;  case 0x1D: return 97;  case 0x38: return 100; case 0x47: return 102;
     case 0x4F: return 107; case 0x49: return 104; case 0x51: return 109; case 0x52: return 110;
-    case 0x53: return 111; case 0x5B: return 125; case 0x5C: return 126; case 0x35: return 98;
+    case 0x53: return 111; case 0x5B: return 125; case 0x5C: return 126; case 0x35: return 98; case 0x37: return 99;
     default:   return 0;
     }
 }
