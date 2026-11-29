@@ -73,11 +73,26 @@ static void notes_load(void) {
     int f = fs_lookup(fs_home(), ".mei-notas"); struct fnode *n = f >= 0 ? fs_node(f) : 0; if (!n || !n->data) return;
     for (int i = 0; i < n->size && nnotes < NN;) { int k = 0; while (i < n->size && n->data[i] != '\n') { if (k < 95) notes[nnotes][k++] = n->data[i]; i++; } i++; notes[nnotes][k] = 0; if (k) nnotes++; }
 }
-static char last_answer[200];
+static char last_answer[320];
 
 static u64 now_ns(void) { info_refresh(); return info.uptime_ns; }
 // Busca "N segundos|minutos|horas" (también "N min", "N s", "media hora", "un minuto")
 static int parse_delay(const char *q, u64 *secs, const char **after) {
+    for (int i = 0; q[i]; i++) if ((i == 0 || q[i - 1] == ' ') && (!memcmp_s(q + i, "a las ") || !memcmp_s(q + i, "a la ")) ) {   // «a las 18 30», «a la 1»
+        int k = i + (q[i + 4] == ' ' ? 5 : 6), h = 0, m = 0, d = 0;
+        while (q[k] >= '0' && q[k] <= '9') { h = h * 10 + q[k++] - '0'; d = 1; }
+        if (!d || h > 23) continue;
+        if (q[k] == ' ' && q[k + 1] >= '0' && q[k + 1] <= '9' && q[k + 2] >= '0' && q[k + 2] <= '9' && (q[k + 3] == ' ' || !q[k + 3])) { m = (q[k + 1] - '0') * 10 + q[k + 2] - '0'; k += 3; }
+        while (q[k] == ' ') k++;
+        if (!memcmp_s(q + k, "y media")) { m = 30; k += 7; } else if (!memcmp_s(q + k, "y cuarto")) { m = 15; k += 8; }
+        while (q[k] == ' ') k++;
+        if (!memcmp_s(q + k, "de la tarde") || !memcmp_s(q + k, "de la noche")) { if (h < 12) h += 12; k += 11; }
+        else if (!memcmp_s(q + k, "de la manana")) k += 12;
+        char t[16]; clock_str(t, 1); if (t[0] < '0' || t[0] > '9') return 0;      // sin hora real no se puede
+        int now = ((t[0] - '0') * 10 + t[1] - '0') * 3600 + ((t[3] - '0') * 10 + t[4] - '0') * 60 + (t[6] - '0') * 10 + t[7] - '0';
+        int want = h * 3600 + m * 60; if (want <= now) want += 86400;
+        *secs = (u64)(want - now); *after = q + k; return 1;
+    }
     for (int i = 0; q[i]; i++) {
         u64 n = 0; int k = i, num = 0;
         if (!memcmp_s(q + i, "media hora")) { *secs = 1800; *after = q + i + 10; return 1; }
@@ -147,7 +162,7 @@ static const char *skipw(const char *a) {
 }
 static int timers_and_notes(const char *q, char *out, int max) {
     u64 secs; const char *after;
-    if ((has(q, "avisa") || has(q, "temporizador") || has(q, "alarma") || has(q, "recuerdame en") || has(q, "cuenta atras")) &&
+    if ((has(q, "avisa") || has(q, "temporizador") || has(q, "alarma") || has(q, "recuerdame en") || has(q, "recuerdame a las") || has(q, "recuerdame a la") || has(q, "cuenta atras")) &&
         parse_delay(q, &secs, &after)) {
         int i = 0; while (i < NT && timers[i].due) i++;
         if (i == NT) { ustrcpy(out, "Ya tengo 8 avisos en marcha; espera a que acabe alguno.", max); return 1; }
@@ -315,6 +330,16 @@ static int actions(const char *q, char *out, int max) {
         if (m > 0 && (has(q, "minutos") || has(q, "min"))) { ui_set_autolock(m); char n2[12]; ustrcpy(out, "Vale: se bloqueará tras ", max); ustrcat(out, itoa_u(n2, (u64)m), max); ustrcat(out, m == 1 ? " minuto sin usarla." : " minutos sin usarla.", max); return 1; }
         extern void ui_system(int); ui_system(0); ustrcpy(out, "Pantalla bloqueada.", max); return 1;
     }
+    // resumen del día: fecha, tiempo, agenda, avisos y notas, todo junto
+    if (has(q, "resumen") || has(q, "como viene el dia") || has(q, "que hay hoy") || has(q, "mi dia")) {
+        extern int weather_info(char *, int); char d[64], w[200], a[200], nx[96], n2[12];
+        date_str(d); ustrcpy(out, "Hoy es ", max); ustrcat(out, d, max); ustrcat(out, ". ", max);
+        if (weather_info(w, 200)) { ustrcat(out, w, max); ustrcat(out, " ", max); }
+        cal_today(a, 200); ustrcat(out, a, max); if (a[0] && a[ustrlen(a) - 1] != '.') ustrcat(out, ".", max); ustrcat(out, " ", max);
+        if (mei_next(nx, 96) == 2) { ustrcat(out, "Próximo aviso: ", max); ustrcat(out, nx, max); ustrcat(out, ". ", max); }
+        if (nnotes) { ustrcat(out, "Tienes ", max); ustrcat(out, itoa_u(n2, (u64)nnotes), max); ustrcat(out, nnotes == 1 ? " nota apuntada." : " notas apuntadas.", max); }
+        return 1;
+    }
     // el tiempo: «¿qué tiempo hace?», «¿hace frío?», «mi ciudad es Bilbao», «el tiempo en Bilbao»
     { extern int weather_info(char *, int); extern void weather_set_city(const char *); extern const char *weather_cond(void);
       const char *c = 0;
@@ -479,13 +504,13 @@ static void answer(const char *question, char *out, int max) {
         ustrcpy(out, j[k++ % 3], max); return;
     }
     if (has(q, "ayuda") || has(q, "que puedes") || has(q, "que sabes")) {
-        ustrcpy(out, "Puedo abrir apps, buscar en internet («busca...»), poner música («pon música», «siguiente»), subir o bajar el volumen, cambiar a modo claro u oscuro, hacer capturas, apuntar citas («añade a la agenda mañana a las 10 dentista»), avisarte, apuntar notas, hacer cuentas y decirte la hora, la memoria o la CPU.", max); return;
+        ustrcpy(out, "Puedo darte el resumen del día, avisarte a una hora («recuérdame a las 18 30 llamar»), abrir apps, buscar en internet («busca...»), poner música («pon música», «siguiente»), subir o bajar el volumen, cambiar a modo claro u oscuro, hacer capturas, apuntar citas («añade a la agenda mañana a las 10 dentista»), avisarte, apuntar notas, hacer cuentas y decirte la hora, la memoria o la CPU.", max); return;
     }
     ustrcpy(out, "Aún no sé responder a eso. Prueba: «¿cuánta memoria queda?», «avísame en 5 minutos», «apunta comprar pan» o «¿qué sabes hacer?».", max);
 }
 
 void mei_answer(const char *question, char *out, int max) {
     answer(question, out, max);
-    ustrcpy(last_answer, out, 200);
+    ustrcpy(last_answer, out, 320);
 }
 int mei_copy(char *out, int max) { ustrcpy(out, last_answer, max); return ustrlen(out); }   // Ctrl+C: la última respuesta

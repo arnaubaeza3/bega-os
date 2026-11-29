@@ -544,10 +544,10 @@ void mon_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
 
 // =================== Mei (ventana de chat) ===================
 #define BM 24
-struct mei { char msg[BM][200]; u8 who[BM]; int n; char in[120]; int inlen; };
+struct mei { char msg[BM][320]; u8 who[BM]; int n; char in[120]; int inlen; };
 static void bpush(struct mei *b, int who, const char *t) {
-    if (b->n == BM) { for (int i = 1; i < BM; i++) { ustrcpy(b->msg[i - 1], b->msg[i], 200); b->who[i - 1] = b->who[i]; } b->n--; }
-    ustrcpy(b->msg[b->n], t, 200); b->who[b->n++] = (u8)who;
+    if (b->n == BM) { for (int i = 1; i < BM; i++) { ustrcpy(b->msg[i - 1], b->msg[i], 320); b->who[i - 1] = b->who[i]; } b->n--; }
+    ustrcpy(b->msg[b->n], t, 320); b->who[b->n++] = (u8)who;
 }
 static struct win *mei_win;
 static u64 mei_t_answer, mei_t_key;
@@ -568,9 +568,9 @@ void mei_say(const char *t) {
 void mei_ask_from_launcher(const char *q) {
     struct mei *b = mei_win ? mei_win->state : 0;
     if (!b) return;
-    char out[200];
+    char out[320];
     bpush(b, 1, q);
-    mei_answer(q, out, 200);
+    mei_answer(q, out, 320);
     bpush(b, 0, out);
     mei_t_answer = bega_time() / 1000000;
     damage_win(mei_win);
@@ -723,9 +723,9 @@ void mei_key(struct win *w, int cp, int code) {
     struct mei *b = w->state;
     mei_t_key = bega_time() / 1000000;
     if (code == K_ENTER && b->inlen) {
-        char out[200];
+        char out[320];
         bpush(b, 1, b->in);
-        mei_answer(b->in, out, 200);
+        mei_answer(b->in, out, 320);
         bpush(b, 0, out);
         mei_t_answer = bega_time() / 1000000;
         b->inlen = 0; b->in[0] = 0;
