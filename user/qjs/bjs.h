@@ -19,7 +19,8 @@ char *bjs_page_html(int *len);                // HTML actual (liberar con bjs_fr
 void  bjs_free(void *p);
 void  bjs_click(int id);                      // clic en un elemento con data-bega-click
 void  bjs_set_url(const char *url);
-void  bjs_set_referrer(const char *r);          // document.referrer de la próxima página
+void  bjs_set_referrer(const char *r);
+void  bjs_set_viewport(int w, int h);           // tamaño de la ventana para innerWidth/innerHeight          // document.referrer de la próxima página
 int   bjs_active(void);
 void  bjs_page_end(void);                     // libera el JavaScript de la página
 // Lo que pide la página: navegar, avisos, peticiones de red, mensajes de la consola

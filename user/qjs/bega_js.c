@@ -144,7 +144,8 @@ static JSValue n_media(JSContext *c, JSValueConst t, int argc, JSValueConst *v) 
     for (int i = 0; i < 8; i++) JS_SetPropertyUint32(c, r, (uint32_t)i, JS_NewFloat64(c, o[i]));
     return r;
 }
-static char page_referrer[300];
+static char page_referrer[300]; static int view_w = 1280, view_h = 800;
+void bjs_set_viewport(int w, int h) { if (w > 100 && h > 100) { view_w = w; view_h = h; } }
 void bjs_set_referrer(const char *r) { snprintf(page_referrer, sizeof page_referrer, "%s", r ? r : ""); }
 static void add_native(JSContext *ctx, const char *url) {
     JSValue g = JS_GetGlobalObject(ctx), b = JS_NewObject(ctx);
@@ -163,6 +164,7 @@ static void add_native(JSContext *ctx, const char *url) {
     JS_SetPropertyStr(ctx, b, "media", JS_NewCFunction(ctx, n_media, "media", 2));
     JS_SetPropertyStr(ctx, b, "url", JS_NewString(ctx, url));
     JS_SetPropertyStr(ctx, b, "referrer", JS_NewString(ctx, page_referrer));
+    JS_SetPropertyStr(ctx, b, "vw", JS_NewInt32(ctx, view_w)); JS_SetPropertyStr(ctx, b, "vh", JS_NewInt32(ctx, view_h));
     JS_SetPropertyStr(ctx, g, "__bega", b);
     JS_FreeValue(ctx, g);
 }
@@ -296,7 +298,7 @@ int bjs_script_src(int i, char *url, int max) {
 }
 static void run_script(int i, JSValue code) {
     JSValue a[2] = { JS_NewInt32(pctx, i), code };
-    deadline = ui_mono_ns() + 3000000000ull;
+    deadline = ui_mono_ns() + 10000000000ull;
     JSValue r = call_global(pctx, "__bega_run", 2, a);
     JS_FreeValue(pctx, r); JS_FreeValue(pctx, a[0]);
     run_jobs(prt);
@@ -320,7 +322,7 @@ void bjs_page_ready(void) {
 }
 void bjs_tick(void) {
     if (!pctx) return;
-    deadline = ui_mono_ns() + 1000000000ull;
+    deadline = ui_mono_ns() + 4000000000ull;
     JSValue now = JS_NewFloat64(pctx, (double)(ui_mono_ns() / 1000) / 1000.0);
     JSValue r = call_global(pctx, "__bega_tick", 1, &now); JS_FreeValue(pctx, r);
     run_jobs(prt); deadline = 0;
@@ -364,7 +366,7 @@ void bjs_request_done2(int id, int status, const char *body, int len, const char
     JSValue a[6] = { JS_NewInt32(pctx, id), JS_NewInt32(pctx, status), JS_NewStringLen(pctx, body ? body : "", body ? (size_t)len : 0),
                      JS_NewString(pctx, hdrs && hdrs[0] ? hdrs : "{}"), JS_NewString(pctx, url ? url : ""),
                      JS_NewArrayBufferCopy(pctx, (const uint8_t *)(body ? body : ""), body ? (size_t)len : 0) };
-    deadline = ui_mono_ns() + 2000000000ull;
+    deadline = ui_mono_ns() + 10000000000ull;
     JSValue r = call_global(pctx, "__bega_net", 6, a); JS_FreeValue(pctx, r);
     for (int i = 0; i < 6; i++) JS_FreeValue(pctx, a[i]);
     run_jobs(prt); deadline = 0;

@@ -590,6 +590,180 @@ XHR_.DONE = 4; XHR_.OPENED = 1; XHR_.UNSENT = 0;
 class MouseEvent_ extends Event_ { constructor(t, o) { super(t, o); o = o || {}; this.button = 0; this.clientX = o.clientX || 0; this.clientY = o.clientY || 0; this.pageX = 0; this.pageY = 0; this.shiftKey = false; this.ctrlKey = false; this.altKey = false; this.metaKey = false; } }
 class CustomEvent_ extends Event_ { constructor(t, o) { super(t, o); this.detail = o && o.detail; } }
 class KeyboardEvent_ extends Event_ { constructor(t, o) { super(t, o); o = o || {}; this.key = o.key || ''; this.code = o.code || ''; this.keyCode = o.keyCode || 0; } }
+class ResizeObserver_ {
+  constructor(cb) { this._cb = cb; this._els = new Map(); }
+  observe(el) { if (this._els.has(el)) return; this._els.set(el, null); addTimer(() => this._check(), 0, [], false); if (!this._t) this._t = addTimer(() => this._check(), 500, [], true); }
+  _check() {
+    const ents = [];
+    for (const [el, last] of this._els) { const [w, h] = el._box ? el._box() : [0, 0]; if (last && last[0] === w && last[1] === h) continue; this._els.set(el, [w, h]);
+      const r = { x: 0, y: 0, top: 0, left: 0, width: w, height: h, right: w, bottom: h }; const sz = [{ inlineSize: w, blockSize: h }];
+      ents.push({ target: el, contentRect: r, borderBoxSize: sz, contentBoxSize: sz, devicePixelContentBoxSize: sz }); }
+    if (ents.length) try { this._cb(ents, this); } catch (e) { report(e); }
+  }
+  unobserve(el) { this._els.delete(el); } disconnect() { this._els.clear(); if (this._t) { clearTimer(this._t); this._t = 0; } }
+}
+// Intl mínimo (QuickJS de Bega va sin Intl): números, fechas, plurales y comparación de texto
+const Intl_ = (() => {
+  const loc = l => (Array.isArray(l) ? l[0] : l) || 'es-ES';
+  const group = (s, sep) => s.replace(/\B(?=(\d{3})+(?!\d))/g, sep);
+  class NumberFormat { constructor(l, o) { this._l = loc(l); this._o = o || {}; }
+    resolvedOptions() { return Object.assign({ locale: this._l, numberingSystem: 'latn', style: 'decimal' }, this._o); }
+    format(n) { n = Number(n); const o = this._o; if (!isFinite(n)) return String(n);
+      let mx = o.maximumFractionDigits ?? (o.style === 'percent' ? 0 : 3), mn = o.minimumFractionDigits ?? 0; if (mn > mx) mx = mn;
+      if (o.style === 'percent') n *= 100;
+      let suf = '';
+      if (o.notation === 'compact') { const u = [[1e9, ' mil M'], [1e6, ' M'], [1e3, ' mil']]; for (const [v, t] of u) if (Math.abs(n) >= v) { n /= v; suf = t; mx = Math.abs(n) < 10 ? 1 : 0; break; } }
+      let s = Math.abs(n).toFixed(mx); if (mx > mn) s = s.replace(new RegExp('0{1,' + (mx - mn) + '}$'), '').replace(/\.$/, '');
+      const es = /^(es|de|it|pt|fr|ca|nl)/.test(this._l), dec = es ? ',' : '.', sep = es ? '.' : ',';
+      let [i, f] = s.split('.'); if (o.useGrouping !== false && !(es && i.length <= 4)) i = group(i, sep);
+      if (o.minimumIntegerDigits) i = i.padStart(o.minimumIntegerDigits, '0');
+      let r = (n < 0 ? '-' : '') + i + (f ? dec + f : '') + suf;
+      if (o.style === 'percent') r += es ? ' %' : '%'; if (o.style === 'currency') r = es ? r + ' ' + (o.currency === 'EUR' ? '€' : o.currency) : (o.currency === 'USD' ? '$' : o.currency + ' ') + r;
+      if (o.style === 'unit' && o.unit) r += ' ' + o.unit;
+      return r; }
+    formatToParts(n) { return [{ type: 'integer', value: this.format(n) }]; } }
+  const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sept', 'oct', 'nov', 'dic'];
+  class DateTimeFormat { constructor(l, o) { this._l = loc(l); this._o = o || {}; }
+    resolvedOptions() { return Object.assign({ locale: this._l, calendar: 'gregory', numberingSystem: 'latn', timeZone: 'Europe/Madrid' }, this._o); }
+    format(d) { d = d == null ? new Date() : new Date(d); const o = this._o, p = x => String(x).padStart(2, '0'); const out = [];
+      const anyDate = o.year || o.month || o.day || o.dateStyle, anyTime = o.hour || o.minute || o.timeStyle;
+      if (anyDate || !anyTime) { if (o.month === 'long' || o.month === 'short' || o.dateStyle === 'medium' || o.dateStyle === 'long') out.push((o.day !== undefined || o.dateStyle ? d.getDate() + ' ' : '') + MES[d.getMonth()] + (o.year || o.dateStyle ? ' ' + d.getFullYear() : '')); else out.push([o.day || !anyDate ? d.getDate() : null, o.month || !anyDate ? d.getMonth() + 1 : null, o.year || !anyDate ? d.getFullYear() : null].filter(x => x != null).join('/')); }
+      if (anyTime) out.push(p(d.getHours()) + ':' + p(d.getMinutes()) + (o.second ? ':' + p(d.getSeconds()) : ''));
+      return out.join(', '); }
+    formatToParts(d) { return [{ type: 'literal', value: this.format(d) }]; } formatRange(a, b) { return this.format(a) + ' – ' + this.format(b); } }
+  class PluralRules { constructor(l, o) { this._l = loc(l); this._o = o || {}; } select(n) { if (this._o.type === 'ordinal') return 'other'; return Math.abs(n) === 1 ? 'one' : 'other'; } resolvedOptions() { return { locale: this._l, pluralCategories: ['one', 'other'] }; } }
+  class RelativeTimeFormat { constructor(l, o) { this._l = loc(l); } format(v, u) { u = String(u).replace(/s$/, ''); const n = Math.abs(v); const es = { second: 'segundo', minute: 'minuto', hour: 'hora', day: 'día', week: 'semana', month: 'mes', year: 'año' }[u] || u; const pl = n === 1 ? es : es === 'mes' ? 'meses' : es + 's'; return v < 0 ? 'hace ' + n + ' ' + pl : 'dentro de ' + n + ' ' + pl; } formatToParts(v, u) { return [{ type: 'literal', value: this.format(v, u) }]; } }
+  class Collator { constructor(l, o) { this._o = o || {}; } compare(a, b) { a = String(a); b = String(b); if (this._o.sensitivity === 'base' || this._o.sensitivity === 'accent') { a = a.toLowerCase(); b = b.toLowerCase(); } return a < b ? -1 : a > b ? 1 : 0; } resolvedOptions() { return { locale: 'es-ES' }; } }
+  class ListFormat { constructor(l, o) { this._o = o || {}; } format(a) { a = [...a]; return a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + (this._o.type === 'disjunction' ? ' o ' : ' y ') + a[a.length - 1]; } }
+  class Locale { constructor(t) { this.baseName = String(t); const [lang, region] = this.baseName.split(/[-_]/); this.language = lang; this.region = region; } toString() { return this.baseName; } maximize() { return this; } minimize() { return this; } }
+  class Segmenter { constructor(l, o) { this._g = (o && o.granularity) || 'grapheme'; } segment(s) { s = String(s); const parts = this._g === 'word' ? s.split(/(\s+)/).filter(Boolean) : [...s]; let i = 0; const segs = parts.map(x => { const r = { segment: x, index: i, input: s, isWordLike: /\w/.test(x) }; i += x.length; return r; }); return Object.assign(segs, { containing: k => segs.find(x => k >= x.index && k < x.index + x.segment.length) }); } }
+  class DisplayNames { constructor(l, o) {} of(c) { return c; } }
+  const sup = () => ['es-ES'];
+  for (const C of [NumberFormat, DateTimeFormat, PluralRules, RelativeTimeFormat, Collator, ListFormat, Segmenter, DisplayNames]) C.supportedLocalesOf = sup;
+  return { NumberFormat, DateTimeFormat, PluralRules, RelativeTimeFormat, Collator, ListFormat, Locale, Segmenter, DisplayNames, getCanonicalLocales: l => [].concat(l || []), supportedValuesOf: () => [] };
+})();
+if (typeof Intl === 'undefined') { G.Intl = Intl_; if (!Number.prototype._blf) { Number.prototype.toLocaleString = function (l, o) { return new Intl_.NumberFormat(l, o).format(this); }; Number.prototype._blf = 1; } }
+// IndexedDB en memoria (dura lo que dura la página): suficiente para las webs que guardan ajustes o cachés
+const IDB = (() => {
+  const dbs = new Map();                                    // nombre -> { version, stores: Map(nombre -> store) }
+  const later = f => addTimer(f, 0, [], false);
+  const cmp = (a, b) => { const t = x => x instanceof Date ? 2 : typeof x === 'number' ? 1 : typeof x === 'string' ? 3 : Array.isArray(x) ? 5 : 4;
+    if (t(a) !== t(b)) return t(a) - t(b);
+    if (Array.isArray(a)) { for (let i = 0; i < Math.min(a.length, b.length); i++) { const c = cmp(a[i], b[i]); if (c) return c; } return a.length - b.length; }
+    const x = a instanceof Date ? +a : a, y = b instanceof Date ? +b : b; return x < y ? -1 : x > y ? 1 : 0; };
+  class KeyRange { constructor(l, u, lo, uo) { this.lower = l; this.upper = u; this.lowerOpen = !!lo; this.upperOpen = !!uo; }
+    includes(k) { if (this.lower !== undefined) { const c = cmp(k, this.lower); if (c < 0 || (c === 0 && this.lowerOpen)) return false; } if (this.upper !== undefined) { const c = cmp(k, this.upper); if (c > 0 || (c === 0 && this.upperOpen)) return false; } return true; }
+    static only(k) { return new KeyRange(k, k); } static lowerBound(k, o) { return new KeyRange(k, undefined, o); } static upperBound(k, o) { return new KeyRange(undefined, k, false, o); } static bound(l, u, lo, uo) { return new KeyRange(l, u, lo, uo); } }
+  const inRange = (q, k) => q === undefined || q === null ? true : q instanceof KeyRange ? q.includes(k) : cmp(q, k) === 0;
+  const path = (v, p) => Array.isArray(p) ? p.map(x => path(v, x)) : String(p).split('.').reduce((o, k) => o == null ? undefined : o[k], v);
+  class Req extends EventTarget_ { constructor(src, tx) { super(); this.source = src; this.transaction = tx; this.readyState = 'pending'; this.result = undefined; this.error = null; }
+    _ok(r) { this.readyState = 'done'; this.result = r; this.dispatchEvent(new Event_('success')); }
+    _fail(name) { this.readyState = 'done'; this.error = new DOMException_(name, name); this.dispatchEvent(new Event_('error', { cancelable: true })); } }
+  class Cursor { constructor(req, list, i, store, keysOnly) { this._req = req; this._l = list; this._i = i; this._s = store; this.direction = 'next'; this.source = store; this._ko = keysOnly; this._set(); }
+    _set() { const e = this._l[this._i]; this.key = e ? e[0] : undefined; this.primaryKey = e ? e[2] : undefined; if (!this._ko) this.value = e ? e[1] : undefined; }
+    continue() { this._i++; this._set(); const r = this._req; later(() => r._ok(this._i < this._l.length ? this : null)); }
+    advance(n) { this._i += n - 1; this.continue(); }
+    update(v) { const r = new Req(this, null); this._s._data.set(JSON.stringify(this.primaryKey), [this.primaryKey, v]); later(() => r._ok(this.primaryKey)); return r; }
+    delete() { const r = new Req(this, null); this._s._data.delete(JSON.stringify(this.primaryKey)); later(() => r._ok(undefined)); return r; } }
+  function cursorReq(src, tx, entries, q, dir, keysOnly) {
+    let l = entries.filter(e => inRange(q, e[0])).sort((a, b) => cmp(a[0], b[0]) || cmp(a[2], b[2])); if (dir && dir.startsWith('prev')) l.reverse();
+    const r = new Req(src, tx); later(() => r._ok(l.length ? new Cursor(r, l, 0, src._store || src, keysOnly) : null)); return r; }
+  class Index { constructor(store, name, kp, o) { this._store = store; this.name = name; this.keyPath = kp; this.unique = !!(o && o.unique); this.multiEntry = !!(o && o.multiEntry); this.objectStore = store; }
+    _entries() { const out = []; for (const [pk, v] of this._store._data.values()) { const k = path(v, this.keyPath); if (k === undefined) continue; if (this.multiEntry && Array.isArray(k)) for (const x of k) out.push([x, v, pk]); else out.push([k, v, pk]); } return out; }
+    get(q) { const r = new Req(this, this._store.transaction); const e = this._entries().filter(x => inRange(q, x[0])).sort((a, b) => cmp(a[0], b[0]))[0]; later(() => r._ok(e ? e[1] : undefined)); return r; }
+    getKey(q) { const r = new Req(this, null); const e = this._entries().filter(x => inRange(q, x[0])).sort((a, b) => cmp(a[0], b[0]))[0]; later(() => r._ok(e ? e[2] : undefined)); return r; }
+    getAll(q, n) { const r = new Req(this, null); const l = this._entries().filter(x => inRange(q, x[0])).sort((a, b) => cmp(a[0], b[0])).slice(0, n || Infinity).map(x => x[1]); later(() => r._ok(l)); return r; }
+    getAllKeys(q, n) { const r = new Req(this, null); const l = this._entries().filter(x => inRange(q, x[0])).sort((a, b) => cmp(a[0], b[0])).slice(0, n || Infinity).map(x => x[2]); later(() => r._ok(l)); return r; }
+    count(q) { const r = new Req(this, null); const n = this._entries().filter(x => inRange(q, x[0])).length; later(() => r._ok(n)); return r; }
+    openCursor(q, d) { return cursorReq(this, null, this._entries(), q, d, false); } openKeyCursor(q, d) { return cursorReq(this, null, this._entries(), q, d, true); } }
+  class Store { constructor(def, tx) { this._def = def; this._data = def.data; this.name = def.name; this.keyPath = def.keyPath; this.autoIncrement = def.autoIncrement; this.transaction = tx; }
+    get indexNames() { return Object.assign([...this._def.indexes.keys()], { contains: n => this._def.indexes.has(n) }); }
+    _key(v, k) { if (this.keyPath != null) { k = path(v, this.keyPath); if (k === undefined && this.autoIncrement) { k = ++this._def.seq; if (typeof this.keyPath === 'string') v[this.keyPath] = k; } } else if (k === undefined && this.autoIncrement) k = ++this._def.seq; else if (typeof k === 'number' && k > this._def.seq) this._def.seq = Math.floor(k); return k; }
+    put(v, k) { const r = new Req(this, this.transaction); k = this._key(v, k); if (k === undefined) { later(() => r._fail('DataError')); return r; } this._data.set(JSON.stringify(k), [k, v]); this.transaction._touch(); later(() => r._ok(k)); return r; }
+    add(v, k) { const r = new Req(this, this.transaction); k = this._key(v, k); if (k === undefined || this._data.has(JSON.stringify(k))) { later(() => r._fail('ConstraintError')); return r; } this._data.set(JSON.stringify(k), [k, v]); this.transaction._touch(); later(() => r._ok(k)); return r; }
+    get(q) { const r = new Req(this, this.transaction); let e = q instanceof KeyRange ? [...this._data.values()].filter(x => q.includes(x[0])).sort((a, b) => cmp(a[0], b[0]))[0] : this._data.get(JSON.stringify(q)); later(() => r._ok(e ? e[1] : undefined)); return r; }
+    getKey(q) { const r = new Req(this, this.transaction); const e = [...this._data.values()].filter(x => inRange(q, x[0])).sort((a, b) => cmp(a[0], b[0]))[0]; later(() => r._ok(e ? e[0] : undefined)); return r; }
+    getAll(q, n) { const r = new Req(this, this.transaction); const l = [...this._data.values()].filter(x => inRange(q, x[0])).sort((a, b) => cmp(a[0], b[0])).slice(0, n || Infinity).map(x => x[1]); later(() => r._ok(l)); return r; }
+    getAllKeys(q, n) { const r = new Req(this, this.transaction); const l = [...this._data.values()].filter(x => inRange(q, x[0])).sort((a, b) => cmp(a[0], b[0])).slice(0, n || Infinity).map(x => x[0]); later(() => r._ok(l)); return r; }
+    count(q) { const r = new Req(this, this.transaction); const n = [...this._data.values()].filter(x => inRange(q, x[0])).length; later(() => r._ok(n)); return r; }
+    delete(q) { const r = new Req(this, this.transaction); for (const [s, e] of [...this._data]) if (inRange(q, e[0])) this._data.delete(s); this.transaction._touch(); later(() => r._ok(undefined)); return r; }
+    clear() { const r = new Req(this, this.transaction); this._data.clear(); later(() => r._ok(undefined)); return r; }
+    openCursor(q, d) { return cursorReq(this, this.transaction, [...this._data.values()].map(e => [e[0], e[1], e[0]]), q, d, false); }
+    openKeyCursor(q, d) { return cursorReq(this, this.transaction, [...this._data.values()].map(e => [e[0], e[1], e[0]]), q, d, true); }
+    index(n) { const d = this._def.indexes.get(n); if (!d) throw new DOMException_('No existe el índice ' + n, 'NotFoundError'); return new Index(this, n, d.keyPath, d.o); }
+    createIndex(n, kp, o) { this._def.indexes.set(n, { keyPath: kp, o }); return new Index(this, n, kp, o); }
+    deleteIndex(n) { this._def.indexes.delete(n); } }
+  class Tx extends EventTarget_ { constructor(db, names, mode) { super(); this.db = db; this.mode = mode || 'readonly'; this._names = names; this.error = null; this.durability = 'default'; this._pending = 0; this._done = false; later(() => this._check()); }
+    get objectStoreNames() { return Object.assign([...this._names], { contains: n => this._names.includes(n) }); }
+    objectStore(n) { const d = this.db._d.stores.get(n); if (!d) throw new DOMException_('No existe el almacén ' + n, 'NotFoundError'); return new Store(d, this); }
+    _touch() { this._last = B.now(); }
+    _check() { if (this._done) return; addTimer(() => { if (this._done) return; this._done = true; this.dispatchEvent(new Event_('complete')); }, 4, [], false); }
+    commit() {} abort() { if (this._done) return; this._done = true; this.dispatchEvent(new Event_('abort')); } }
+  class DB extends EventTarget_ { constructor(name, d) { super(); this.name = name; this._d = d; this.version = d.version; }
+    get objectStoreNames() { return Object.assign([...this._d.stores.keys()], { contains: n => this._d.stores.has(n), item: i => [...this._d.stores.keys()][i] }); }
+    createObjectStore(n, o) { o = o || {}; const def = { name: n, keyPath: o.keyPath ?? null, autoIncrement: !!o.autoIncrement, data: new Map(), indexes: new Map(), seq: 0 }; this._d.stores.set(n, def); return new Store(def, this._vtx); }
+    deleteObjectStore(n) { this._d.stores.delete(n); }
+    transaction(names, mode) { names = typeof names === 'string' ? [names] : [...names]; for (const n of names) if (!this._d.stores.has(n)) throw new DOMException_('No existe el almacén ' + n, 'NotFoundError'); return new Tx(this, names, mode); }
+    close() {} }
+  const factory = {
+    open(name, version) {
+      const r = new Req(null, null);
+      later(() => {
+        let d = dbs.get(name); const old = d ? d.version : 0; if (!d) { d = { version: 0, stores: new Map() }; dbs.set(name, d); }
+        const v = version === undefined ? Math.max(1, old) : +version;
+        if (v < old) { r._fail('VersionError'); return; }
+        const db = new DB(name, d);
+        if (v > old) { d.version = v; db.version = v; const tx = new Tx(db, [...d.stores.keys()], 'versionchange'); db._vtx = tx; r.transaction = tx; r.result = db;
+          const e = new Event_('upgradeneeded'); e.oldVersion = old; e.newVersion = v; r.dispatchEvent(e); r.transaction = null; }
+        r._ok(db);
+      });
+      return r;
+    },
+    deleteDatabase(name) { const r = new Req(null, null); dbs.delete(name); later(() => r._ok(undefined)); return r; },
+    databases() { return Promise.resolve([...dbs].map(([name, d]) => ({ name, version: d.version }))); },
+    cmp,
+  };
+  for (const C of [Req]) for (const ev of ['success', 'error', 'upgradeneeded', 'blocked']) Object.defineProperty(C.prototype, 'on' + ev, { get() { return this['_on' + ev] || null; }, set(f) { this['_on' + ev] = f; }, configurable: true });
+  for (const C of [Tx]) for (const ev of ['complete', 'abort', 'error']) Object.defineProperty(C.prototype, 'on' + ev, { get() { return this['_on' + ev] || null; }, set(f) { this['_on' + ev] = f; }, configurable: true });
+  return { factory, KeyRange, Req, DB, Tx, Store, Index, Cursor };
+})();
+// Cache API en memoria (caches.open...)
+const CacheStorage_ = (() => {
+  const all = new Map(); const keyOf = r => typeof r === 'string' ? absURL(r) : r.url;
+  class Cache { constructor() { this._m = new Map(); }
+    match(r) { const v = this._m.get(keyOf(r)); return Promise.resolve(v ? v.clone() : undefined); }
+    matchAll(r) { return Promise.resolve(r === undefined ? [...this._m.values()].map(v => v.clone()) : [this._m.get(keyOf(r))].filter(Boolean).map(v => v.clone())); }
+    put(r, res) { this._m.set(keyOf(r), res); return Promise.resolve(); }
+    add(r) { return fetch_(r).then(res => this.put(r, res)); } addAll(l) { return Promise.all(l.map(r => this.add(r))).then(() => {}); }
+    delete(r) { return Promise.resolve(this._m.delete(keyOf(r))); }
+    keys() { return Promise.resolve([...this._m.keys()].map(u => new Request_(u))); } }
+  return { open: n => { if (!all.has(n)) all.set(n, new Cache()); return Promise.resolve(all.get(n)); }, has: n => Promise.resolve(all.has(n)),
+    delete: n => Promise.resolve(all.delete(n)), keys: () => Promise.resolve([...all.keys()]),
+    match: async r => { for (const c of all.values()) { const v = await c.match(r); if (v) return v; } return undefined; } };
+})();
+// matchMedia: anchura/altura de la ventana real, tema claro, pantalla
+function mqMatch(q) {
+  const vw = B.vw || 1280, vh = B.vh || 800;
+  return String(q).split(',').some(part => {
+    let p = part.trim().toLowerCase(), neg = false; if (p.startsWith('not ')) { neg = true; p = p.slice(4); }
+    const conds = p.replace(/^only\s+/, '').split(/\s+and\s+/); let ok = true;
+    for (let c of conds) { c = c.trim(); if (!c) continue;
+      if (c === 'screen' || c === 'all') continue; if (c === 'print' || c === 'speech') { ok = false; continue; }
+      const m = /^\(\s*([a-z-]+)\s*(?::\s*([^)]+))?\)$/.exec(c); if (!m) { ok = false; continue; }
+      const f = m[1], v = (m[2] || '').trim(), px = parseFloat(v) * (/em$/.test(v) ? 16 : 1);
+      if (f === 'min-width') ok = ok && vw >= px; else if (f === 'max-width') ok = ok && vw <= px;
+      else if (f === 'min-height') ok = ok && vh >= px; else if (f === 'max-height') ok = ok && vh <= px;
+      else if (f === 'orientation') ok = ok && (v === 'landscape') === (vw >= vh);
+      else if (f === 'prefers-color-scheme') ok = ok && v === 'light';
+      else if (f === 'prefers-reduced-motion' || f === 'prefers-contrast' || f === 'forced-colors' || f === 'inverted-colors') ok = ok && (v === 'no-preference' || v === 'none');
+      else if (f === 'hover' || f === 'any-hover') ok = ok && v !== 'none';
+      else if (f === 'pointer' || f === 'any-pointer') ok = ok && v === 'fine';
+      else if (f === 'display-mode') ok = ok && v === 'browser';
+      else if (f === 'min-resolution' || f === '-webkit-min-device-pixel-ratio' || f === 'min-device-pixel-ratio') ok = ok && px <= 1;
+      else if (f === 'color') ok = ok && true; else ok = false; }
+    return neg ? !ok : ok;
+  });
+}
 const Observer = class { constructor(cb) { this._cb = cb; } observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } };
 class IntersectionObserver_ { constructor(cb) { this._cb = cb; } observe(el) { const cb = this._cb; addTimer(() => { try { cb([{ target: el, isIntersecting: true, intersectionRatio: 1, boundingClientRect: {}, intersectionRect: {}, rootBounds: null, time: B.now() }], this); } catch (e) { report(e); } }, 0); } unobserve() {} disconnect() {} takeRecords() { return []; } }
 
@@ -785,7 +959,7 @@ const props = {
     sendBeacon: () => true, clipboard: { writeText: () => Promise.resolve(), readText: () => Promise.resolve('') }, serviceWorker: undefined, mediaDevices: undefined, userAgentData: { brands: [], mobile: false, platform: 'Bega' }, permissions: { query: () => Promise.resolve({ state: 'denied' }) } },
   location: loc, history: { length: 1, state: null, pushState(s, t, u) { this.state = s; if (u) B.url = absURL(u); }, replaceState(s, t, u) { this.state = s; if (u) B.url = absURL(u); }, back() {}, forward() {}, go() {} },
   screen: { width: 1920, height: 1080, availWidth: 1920, availHeight: 1080, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0 } },
-  innerWidth: 1280, innerHeight: 800, outerWidth: 1280, outerHeight: 800, devicePixelRatio: 1, scrollX: 0, scrollY: 0, pageXOffset: 0, pageYOffset: 0,
+  innerWidth: B.vw || 1280, innerHeight: B.vh || 800, outerWidth: B.vw || 1280, outerHeight: (B.vh || 800) + 80, devicePixelRatio: 1, scrollX: 0, scrollY: 0, pageXOffset: 0, pageYOffset: 0,
   localStorage: pstore(), sessionStorage: store(),
   setTimeout: (f, ms, ...a) => addTimer(f, ms, a, false), setInterval: (f, ms, ...a) => addTimer(f, ms, a, true),
   clearTimeout: clearTimer, clearInterval: clearTimer,
@@ -795,7 +969,7 @@ const props = {
   alert: m => B.notify(String(m)), confirm: m => { B.notify(String(m)); return true; }, prompt: () => null, print() {}, open: u => { if (u) B.nav(absURL(u)); return null; }, close() {}, focus() {}, blur() {}, stop() {},
   scrollTo() {}, scrollBy() {}, scroll() {}, moveTo() {}, resizeTo() {},
   getComputedStyle: el => new Proxy({}, { get(t, k) { if (k === 'getPropertyValue') return p => el && el.style ? el.style.getPropertyValue(p) : ''; if (k === 'display') return el && el.hidden ? 'none' : 'block'; if (k === 'visibility') return 'visible'; return el && el.style ? el.style[k] || '' : ''; } }),
-  matchMedia: q => ({ matches: /prefers-color-scheme:\s*light|min-width:\s*([0-9]|[1-9][0-9]|[1-9][0-9][0-9]|1[01][0-9][0-9]|12[0-7][0-9])px/.test(q), media: q, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, onchange: null }),
+  matchMedia: q => ({ matches: mqMatch(q), media: q, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, onchange: null }),
   console: { log: (...a) => B.log(a.map(fmt).join(' ')), info: (...a) => B.log(a.map(fmt).join(' ')), warn: (...a) => B.log('⚠ ' + a.map(fmt).join(' ')), error: (...a) => B.log('✖ ' + a.map(fmt).join(' ')), debug() {}, trace() {}, table: (...a) => B.log(a.map(fmt).join(' ')), group() {}, groupCollapsed() {}, groupEnd() {}, time() {}, timeEnd() {}, assert() {}, dir: (...a) => B.log(a.map(fmt).join(' ')), count() {} },
   performance: { now: () => B.now() - t0, timeOrigin: Date.now(), mark() {}, measure() {}, getEntriesByType: () => [], getEntriesByName: () => [], getEntries: () => [], timing: {} },
   fetch: fetch_, XMLHttpRequest: XHR_, Headers: Headers_, Response: Response_, Request: Request_,
@@ -805,7 +979,7 @@ const props = {
   NodeList: Array, HTMLCollection: Array, DOMParser: class { parseFromString(s) { const d = new Document_(); parseInto(d, String(s)); return d; } }, XMLSerializer: class { serializeToString(n) { return ser(n); } },
   Image: class extends Element_ { constructor(w, h) { super('img'); if (w) this.setAttribute('width', w); if (h) this.setAttribute('height', h); } },
   Audio: class extends Element_ { constructor(u) { super('audio'); if (u) this.setAttribute('src', u); } },
-  MutationObserver: Observer, ResizeObserver: Observer, PerformanceObserver: Object.assign(Observer, { supportedEntryTypes: [] }), IntersectionObserver: IntersectionObserver_,
+  MutationObserver: Observer, ResizeObserver: ResizeObserver_, ShadowRoot: Fragment_, Intl: G.Intl, indexedDB: IDB.factory, caches: CacheStorage_, IDBKeyRange: IDB.KeyRange, IDBRequest: IDB.Req, IDBOpenDBRequest: IDB.Req, IDBDatabase: IDB.DB, IDBTransaction: IDB.Tx, IDBObjectStore: IDB.Store, IDBIndex: IDB.Index, IDBCursor: IDB.Cursor, IDBCursorWithValue: IDB.Cursor, PerformanceObserver: Object.assign(Observer, { supportedEntryTypes: [] }), IntersectionObserver: IntersectionObserver_,
   customElements: { define() {}, get() { return undefined; }, whenDefined: () => Promise.resolve() },
   CSS: { supports: () => false, escape: s => String(s).replace(/([^\w-])/g, '\\$1') },
   Blob: Blob_, File: class extends Blob_ { constructor(p, n, o) { super(p, o); this.name = n; this.lastModified = Date.now(); } }, ReadableStream: ReadableStream_,
