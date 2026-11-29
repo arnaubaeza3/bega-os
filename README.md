@@ -579,6 +579,13 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Aviso a la hora de cada cita** en el centro de notificaciones.
 - **Mei**: «¿qué tengo hoy?» o «mi agenda» te lee las citas del día.
 
+### Versión 0.45 — Mei 2 ✅
+- **Mei manda sobre el sistema**: «sube/baja el volumen», «volumen al 40», «silencia»; «activa no molestar»; «modo claro/oscuro»; «haz una captura».
+- **Música por voz**: «pon música», «pausa», «siguiente».
+- **Agenda por voz**: «añade a la agenda mañana a las 10 y media dentista» (hoy, mañana, pasado mañana; «de la tarde»).
+- **Internet**: «busca recetas de lentejas» abre Bega Web con la búsqueda; «abre wikipedia org» abre la web.
+- Abre **todas** las apps por su nombre (Archivos, Ajustes, Editor, Música, Agenda...). Las notas («apunta...») ahora se guardan en tu carpeta (`.mei-notas`).
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
