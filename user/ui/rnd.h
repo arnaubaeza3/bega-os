@@ -151,6 +151,14 @@ int  web_img_size(int id, int *w, int *h);               // 1 si ya está decodi
 const u32 *web_img_scaled(int id, int w, int h);         // píxeles al tamaño pedido (caché)
 int  web_new_link(const char *href);
 void web_resolve(const char *href, char *out);
+void web_resolve_base(const char *href, const char *base, char *out);   // relativa a otra dirección (una hoja de estilo)
+// @font-face
+#define RC_NFONT 24
+struct rc_font { char url[300], fam[48]; unsigned char bold, italic; int famid, face, state; };
+extern struct rc_font rc_fonts[RC_NFONT]; extern int rc_nfonts;
+extern const char *rc_base;
+void rc_fonts_reset(void);
+int  rc_web_face(int family, int bold, int italic);
 const char *web_field_value(int node);
 const u32 *web_video(int node, int *w, int *h, int *state, int *pos, int *dur, const char **msg, int *kb);
 #endif

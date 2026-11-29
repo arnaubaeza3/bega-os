@@ -940,6 +940,40 @@ static void set_select(int node, int opt) {
 }
 int web_new_link(const char *href) { return new_link(href); }
 void web_resolve(const char *href, char *out) { resolve_href(href, out); }
+void web_resolve_base(const char *href, const char *base, char *out) {
+    if (!base || !base[0] || pfx(href, "http://") || pfx(href, "https://")) { resolve_href(href, out); return; }
+    if (href[0] == '/' && href[1] == '/') { ustrcpy(out, pfx(base, "https:") ? "https:" : "http:", 300); ustrcat(out, href, 300); return; }
+    char b[300]; ustrcpy(b, base, 300);
+    int q = 0; while (b[q] && b[q] != '?' && b[q] != '#') q++; b[q] = 0;
+    int hs = 0; { const char *p = b; int sl = 0; for (int i = 0; p[i]; i++) if (p[i] == '/') { sl++; if (sl == 3) { hs = i; break; } } if (!hs) hs = ustrlen(b); }
+    if (href[0] == '/') { b[hs] = 0; ustrcpy(out, b, 300); ustrcat(out, href, 300); return; }
+    int ls = ustrlen(b); while (ls > hs && b[ls - 1] != '/') ls--; if (ls <= hs) { b[hs] = '/'; ls = hs + 1; } b[ls] = 0;   // carpeta de la hoja
+    const char *h = href;
+    for (;;) {
+        if (h[0] == '.' && h[1] == '/') { h += 2; continue; }
+        if (h[0] == '.' && h[1] == '.' && h[2] == '/') { h += 3; int l = ustrlen(b) - 1; while (l > hs && b[l - 1] != '/') l--; if (l > hs) b[l] = 0; continue; }
+        break;
+    }
+    ustrcpy(out, b, 300); ustrcat(out, h, 300);
+}
+// ---- Letras de la página (@font-face): se bajan de una en una y se vuelve a maquetar ----
+static struct fetch FF; static int ff_idx = -1;
+static int fonts_poll(void) {
+    if (!RM) return 0;
+    if (ff_idx < 0) {
+        for (int i = 0; i < rc_nfonts; i++) if (rc_fonts[i].state == 0) { rc_fonts[i].state = 1; if (fetch_start(&FF, rc_fonts[i].url) == 0) { ff_idx = i; return 1; } rc_fonts[i].state = 3; }
+        return 0;
+    }
+    if (fetch_poll(&FF)) return 1;
+    struct rc_font *F = &rc_fonts[ff_idx];
+    if (ff_idx < rc_nfonts && fetch_ok(&FF) && FF.blen > 0) {
+        int f = bf_add(FF.body, FF.blen);
+        if (f >= 0) { for (int i = 0; i < rc_nfonts; i++) if (!ustrcmp_(rc_fonts[i].url, F->url)) { rc_fonts[i].face = f; rc_fonts[i].state = 2; } relayout_pending = 1; }
+        else F->state = 3;
+    } else if (ff_idx < rc_nfonts) F->state = 3;
+    ff_idx = -1; fetch_reset(&FF);
+    return 1;
+}
 static int field_editable(int n) {
     if (n < 0 || R.n[n].type != N_ELEM) return 0;
     if (R.n[n].tag == T_TEXTAREA) return 1;
@@ -1013,7 +1047,7 @@ static void rm_styles(void) {
         if (r->type != N_ELEM) continue;
         if (r->tag == T_STYLE) {
             const char *media = rh_attr(i, "media"); if (media && (pfx(media, "print") || pfx(media, "speech"))) continue;
-            int t = r->first; if (t >= 0 && R.n[t].type == N_TEXT) rc_add_sheet(R.sp + R.n[t].text, R.n[t].tlen, 0);
+            int t = r->first; if (t >= 0 && R.n[t].type == N_TEXT) { rc_base = 0; rc_add_sheet(R.sp + R.n[t].text, R.n[t].tlen, 0); }
         } else if (r->tag == T_LINK) {
             const char *rel = rh_attr(i, "rel"), *href = rh_attr(i, "href"), *media = rh_attr(i, "media");
             if (!rel || !href || !href[0] || !has_sub(rel, "stylesheet") || has_sub(rel, "alternate")) continue;
@@ -1021,7 +1055,7 @@ static void rm_styles(void) {
             char abs[1100]; resolve_href_n(href, abs, 1100);
             int k = -1; for (int j = 0; j < nsheets; j++) if (!ustrcmp_(sheets[j].url, abs)) k = j;
             if (k < 0 && nsheets < 24) { k = nsheets++; ustrcpy(sheets[k].url, abs, 1100); sheets[k].state = 0; }
-            if (k >= 0 && sheets[k].state == 2) rc_add_sheet(sheets[k].txt, sheets[k].len, 0);
+            if (k >= 0 && sheets[k].state == 2) { rc_base = sheets[k].url; rc_add_sheet(sheets[k].txt, sheets[k].len, 0); rc_base = 0; }
         }
     }
 }
@@ -1073,7 +1107,7 @@ static void rm_layout_paint(void) {
     W->nsum = -1;
 }
 static void rm_render(const char *h, int n, int level) {   // 2: leer HTML + estilos + maquetar · 1: estilos + maquetar · 0: maquetar
-    if (level >= 2 || !rm_parsed) { rp_svg_reset(); W->nlinks = 0; W->hreflen = 0; rh_parse(h, n); rm_assign(); rm_parsed = 1; if (R.title[0]) ustrcpy(W->title, R.title, 120); }
+    if (level >= 2 || !rm_parsed) { rp_svg_reset(); rc_fonts_reset(); bf_web_reset(); fetch_reset(&FF); ff_idx = -1; W->nlinks = 0; W->hreflen = 0; rh_parse(h, n); rm_assign(); rm_parsed = 1; if (R.title[0]) ustrcpy(W->title, R.title, 120); }
     if (level >= 1) {
         rm_styles();
         float vw = W->width > 200 ? (float)W->width : 1100.0f, vh = W->vh - TOOL_H > 200 ? (float)(W->vh - TOOL_H) : 700.0f;
@@ -2009,7 +2043,7 @@ int web_poll(void) {
     if (!W) return 0;
     int an = scroll_anim();
     int db = dl_poll();
-    if (W->lstate == L_IDLE && !W->home) { int jb = js_poll(); int vb = vid_poll(); return imgs_poll() | an | jb | vb | db; }
+    if (W->lstate == L_IDLE && !W->home) { int jb = js_poll(); int vb = vid_poll(); return imgs_poll() | an | jb | vb | db | fonts_poll(); }
     if (W->lstate == L_IDLE) return db;
     u64 now = bega_time() / 1000000;
     tdamage();                                          // la barra de progreso se mueve

@@ -16,7 +16,10 @@ static float bw(const struct cstyle *s, int i) { return s->bs[i] ? s->bw[i] : 0;
 static float fmaxf_(float a, float b) { return a > b ? a : b; }
 static float fminf_(float a, float b) { return a < b ? a : b; }
 
-int rl_face(const struct cstyle *s) { return bf_face(s->family, s->bold, s->italic); }
+int rl_face(const struct cstyle *s) {
+    if (s->family >= 3) { int f = rc_web_face(s->family, s->bold, s->italic); if (f >= 0) return f; return bf_face(0, s->bold, s->italic); }
+    return bf_face(s->family, s->bold, s->italic);
+}
 static int fpx(const struct cstyle *s) { int p = (int)(s->fsize + 0.5f); return p < 1 ? 1 : p; }
 float rl_text_w(int face, int px, const char *t, int n, float lsp) {
     float w = 0; int i = 0;

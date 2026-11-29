@@ -69,7 +69,7 @@ enum { PR_DISPLAY, PR_POSITION, PR_FLOAT, PR_CLEAR, PR_BOXSIZING, PR_OVERFLOW, P
        PR_FLEX, PR_GROW, PR_SHRINK, PR_BASIS, PR_GAP, PR_ROWGAP, PR_COLGAP, PR_ORDER, PR_GRIDCOLS, PR_GRIDROWS, PR_GRIDCOL,
        PR_GRIDCOLSTART, PR_GRIDCOLEND, PR_GRIDROW, PR_TRANSFORM, PR_ZINDEX, PR_OPACITY, PR_TEXTOVERFLOW, PR_CURSOR, PR_INDENT,
        PR_MINLINE, PR_MBLOCK, PR_PINLINE, PR_PBLOCK, PR_MIS, PR_MIE, PR_MBS, PR_MBE, PR_PIS, PR_PIE, PR_PBS, PR_PBE,
-       PR_ASPECT, PR_BRTL, PR_INSETINLINE, PR_INSETBLOCK, PR_WORDBREAK, PR_GRIDAREA, PR_TEXTSHADOW, PR_CONTENT, PR_MASKIMG, PR_MASK, PR_GRIDAREAS, PR_GRIDTEMPLATE, PR_GRIDROWSTART, PR_GRIDROWEND, PR_COUNT };
+       PR_ASPECT, PR_BRTL, PR_INSETINLINE, PR_INSETBLOCK, PR_WORDBREAK, PR_GRIDAREA, PR_TEXTSHADOW, PR_CONTENT, PR_MASKIMG, PR_MASK, PR_GRIDAREAS, PR_GRIDTEMPLATE, PR_GRIDROWSTART, PR_GRIDROWEND, PR_SRC, PR_COUNT };
 static const char *PROPS[PR_COUNT] = { "display", "position", "float", "clear", "box-sizing", "overflow", "overflow-x", "overflow-y", "visibility",
     "white-space", "flex-direction", "flex-wrap", "flex-flow", "justify-content", "align-items", "align-self", "align-content",
     "place-items", "place-content", "text-align", "vertical-align", "font-family", "font-weight", "font-style", "font-size",
@@ -83,7 +83,7 @@ static const char *PROPS[PR_COUNT] = { "display", "position", "float", "clear", 
     "grid-column-start", "grid-column-end", "grid-row", "transform", "z-index", "opacity", "text-overflow", "cursor", "text-indent",
     "margin-inline", "margin-block", "padding-inline", "padding-block", "margin-inline-start", "margin-inline-end", "margin-block-start", "margin-block-end",
     "padding-inline-start", "padding-inline-end", "padding-block-start", "padding-block-end",
-    "aspect-ratio", "border-top-left-radius", "inset-inline", "inset-block", "word-break", "grid-area", "text-shadow", "content", "mask-image", "mask", "grid-template-areas", "grid-template", "grid-row-start", "grid-row-end" };
+    "aspect-ratio", "border-top-left-radius", "inset-inline", "inset-block", "word-break", "grid-area", "text-shadow", "content", "mask-image", "mask", "grid-template-areas", "grid-template", "grid-row-start", "grid-row-end", "src" };
 static int prop_id(const char *s, int n) {
     static u32 ph[PR_COUNT]; static int init;
     if (!init) { for (int i = 0; i < PR_COUNT; i++) { int l = 0; while (PROPS[i][l]) l++; ph[i] = hashs(PROPS[i], l); } init = 1; }
@@ -322,6 +322,62 @@ static void add_rule(const char *sel, int sl, int d0, int nd, int origin) {
     }
 }
 void rc_viewport(float vw, float vh) { g_vw = vw; g_vh = vh; }
+// ---- @font-face: letras que trae la página ----
+struct rc_font rc_fonts[RC_NFONT]; int rc_nfonts;
+static char fam_names[16][48]; static int nfam;
+const char *rc_base;                                       // dirección de la hoja que se está leyendo (para url() relativas)
+void rc_fonts_reset(void) { rc_nfonts = 0; nfam = 0; }
+static int strlen_(const char *a) { int n = 0; while (a[n]) n++; return n; }
+static int strcmp_(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return (unsigned char)*a - (unsigned char)*b; }
+static int fam_id(const char *x, int xl) {                 // 3.. = familias de la página
+    for (int i = 0; i < nfam; i++) if (eqn(x, xl, fam_names[i])) return 3 + i;
+    return -1;
+}
+static void font_face(const char *b, int n) {
+    int d0, nd; parse_decls(b, n, &d0, &nd);
+    char fam[48] = ""; int bold = 0, italic = 0; const char *src = 0; int sl = 0;
+    for (int i = d0; i < d0 + nd; i++) {
+        const char *v = TX + DE[i].val; int vl = DE[i].vl;
+        if (DE[i].prop == PR_FONTFAMILY) { if (vl && (v[0] == '"' || v[0] == '\'')) { v++; vl -= 2; } int l = 0; for (; l < vl && l < 47; l++) fam[l] = (char)lower(v[l]); fam[l] = 0; }
+        else if (DE[i].prop == PR_FONTWEIGHT) { int w = 0; for (int k = 0; k < vl && v[k] >= '0' && v[k] <= '9'; k++) w = w * 10 + v[k] - '0'; if (w >= 600 || starts(v, vl, "bold")) bold = 1; }
+        else if (DE[i].prop == PR_FONTSTYLE) { if (starts(v, vl, "italic") || starts(v, vl, "oblique")) italic = 1; }
+        else if (DE[i].prop == PR_SRC) { src = v; sl = vl; }
+    }
+    nde = d0;                                              // no son reglas de elementos
+    if (!fam[0] || !src || rc_nfonts >= RC_NFONT) return;
+    // elegir la primera url() que no sea WOFF2
+    char best[300]; best[0] = 0;
+    for (int i = 0; i + 4 < sl; i++) {
+        if (!starts(src + i, sl - i, "url(")) continue;
+        int a = i + 4; while (a < sl && is_sp(src[a])) a++;
+        char q = 0; if (src[a] == '"' || src[a] == '\'') q = src[a++];
+        int e = a; while (e < sl && (q ? src[e] != q : src[e] != ')')) e++;
+        int f = e; while (f < sl && src[f] != ',') f++;              // format(...) de esta entrada
+        int w2 = 0; for (int k = e; k + 5 <= f; k++) if (starts(src + k, f - k, "woff2")) w2 = 1;
+        for (int k = a; k + 6 <= e; k++) if (starts(src + k, e - k, ".woff2")) w2 = 1;
+        if (!w2 && e - a > 3 && e - a < 290 && !starts(src + a, e - a, "data:")) { int l = 0; for (int k = a; k < e; k++) best[l++] = src[k]; best[l] = 0; break; }
+        i = e;
+    }
+    if (!best[0]) return;
+    struct rc_font *F = &rc_fonts[rc_nfonts];
+    char abs[300]; web_resolve_base(best, rc_base, abs);
+    for (int i = 0; i < rc_nfonts; i++) if (!strcmp_(rc_fonts[i].url, abs) && rc_fonts[i].bold == bold && rc_fonts[i].italic == italic && !strcmp_(rc_fonts[i].fam, fam)) return;
+    int l = 0; for (; abs[l] && l < 299; l++) F->url[l] = abs[l]; F->url[l] = 0;
+    l = 0; for (; fam[l] && l < 47; l++) F->fam[l] = fam[l]; F->fam[l] = 0;
+    F->bold = (unsigned char)bold; F->italic = (unsigned char)italic; F->face = -1; F->state = 0;
+    if (fam_id(fam, (int)strlen_(fam)) < 0 && nfam < 16) { l = 0; for (; fam[l]; l++) fam_names[nfam][l] = fam[l]; fam_names[nfam][l] = 0; nfam++; }
+    F->famid = fam_id(fam, (int)strlen_(fam));
+    rc_nfonts++;
+}
+int rc_web_face(int family, int bold, int italic) {        // la cara cargada que mejor encaja (o -1)
+    int best = -1, bs = -1;
+    for (int i = 0; i < rc_nfonts; i++) {
+        if (rc_fonts[i].famid != family || rc_fonts[i].face < 0) continue;
+        int sc = (rc_fonts[i].bold == bold) * 2 + (rc_fonts[i].italic == italic);
+        if (sc > bs) { bs = sc; best = rc_fonts[i].face; }
+    }
+    return best;
+}
 void rc_reset(void) {
     ncp = nru = nde = ntx = nbe = nuniv = 0; order_ctr = 0;
     for (int i = 0; i < NB; i++) bk_head[i] = -1;
@@ -340,6 +396,7 @@ static void add_sheet(const char *s, int n, int origin, int depth) {
             if (s[i] == ';') { i++; continue; }
             int b0 = ++i, d = 1; while (i < n && d) { if (s[i] == '{') d++; else if (s[i] == '}') d--; i++; }
             const char *at = s + a + 1; int al = b0 - 1 - a - 1;
+            if (starts(at, al, "font-face")) { font_face(s + b0, i - 1 - b0); continue; }
             if (depth < 4 && starts(at, al, "media")) { if (media_ok(at + 5, al - 5, g_vw)) add_sheet(s + b0, i - 1 - b0, origin, depth + 1); }
             else if (depth < 4 && (starts(at, al, "supports") || starts(at, al, "layer") || starts(at, al, "container") || starts(at, al, "scope") || starts(at, al, "document"))) {
                 int notsup = starts(at, al, "supports") && (al > 13 && starts(at + 9, al - 9, "not"));
@@ -689,6 +746,8 @@ static int family_of(const char *v, int n) {
         const char *x = v + ws[i]; int xl = we[i] - ws[i];
         if (xl && (x[0] == '"' || x[0] == '\'')) { x++; xl -= 2; }
         if (xl <= 0) continue;
+        while (xl && x[xl - 1] == ',') xl--;
+        { int fid = fam_id(x, xl); if (fid >= 0) return fid; }      // letra de la propia página
         any = 1;
         if (eqn(x, xl, "monospace") || starts(x, xl, "courier") || starts(x, xl, "consolas") || starts(x, xl, "menlo") || starts(x, xl, "monaco") ||
             starts(x, xl, "sf mono") || starts(x, xl, "roboto mono") || starts(x, xl, "source code") || starts(x, xl, "fira code") || starts(x, xl, "fira mono") || starts(x, xl, "jetbrains") ||
@@ -790,7 +849,7 @@ static int bg_image_url(const char *v, int n) {             // url(...) -> image
         char u[300], abs[300]; int l = 0; for (int k = a; k < b; k++) u[l++] = v[k]; u[l] = 0;
         int dot = 0; for (int k = 0; k < l; k++) if (u[k] == '.') dot = k;
         if (l - dot <= 5 && (starts(u + dot, l - dot, ".svg"))) return -1;
-        web_resolve(u, abs);
+        if (rc_base) web_resolve_base(u, rc_base, abs); else web_resolve(u, abs);
         return web_img_slot(abs, 0, 0);
     }
     return -1;
