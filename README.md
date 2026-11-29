@@ -1101,6 +1101,23 @@ Tercera versión de **pulido**, a partir de un fallo de las pruebas de la 0.97:
   - si una conexión lleva más de 2 minutos sin que nadie la use (por ejemplo, porque la interfaz se cayó y se volvió a levantar), el núcleo la recupera cuando se llena.
 - Probado: 15 webs seguidas en pestañas nuevas y la última (arnauserver.me) carga bien.
 
+### Versión 1.0.2 — WebP, YouTube y maquetación ✅
+
+**Imágenes WebP, YouTube y mejor maquetación en Bega Web.**
+
+- **Imágenes WebP**: Bega ya lee el formato WebP (el que usan casi todas las webs modernas), con un decodificador escrito desde cero: con pérdida (VP8), sin pérdida (VP8L), con transparencia y el primer fotograma de los animados. Probado con más de 200 imágenes: sale idéntico píxel a píxel a la librería oficial. También vale para Fotos y el fondo de pantalla.
+- **YouTube vuelve a abrir**: el certificado de Google trae más de 100 nombres y Bega solo miraba los 12 primeros, así que youtube.com salía como «certificado de otra web». Ahora se comprueban todos.
+- **Vista de YouTube nueva**: barra con logo y buscador, temas, cuadrícula de miniaturas con duración, y ficha de cada vídeo con descripción. Sin anuncios ni rastreadores.
+- **Carga más rápida**: las imágenes que se ven en pantalla se descargan primero; las de más abajo, después.
+- **Maquetación más fiel a Chrome**:
+  - rejillas de hasta 24 columnas (la portada de la BBC sale a 3 columnas, como debe);
+  - `justify-items` y `justify-self` en rejillas;
+  - esquinas redondeadas distintas en cada esquina (`border-radius: 0 40px 40px 0`);
+  - los elementos posicionados se tratan como bloques (fondos de etiquetas encima de fotos);
+  - los botones centran su texto en vertical;
+  - arreglado el fondo con degradado que salía como barras naranjas en algunas webs;
+  - `font`, `background`, `background-size`, `:is()/:not()` vacíos, tablas (`cellspacing`, `cellpadding`, `border-spacing`) y modo «quirks» de páginas antiguas.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 

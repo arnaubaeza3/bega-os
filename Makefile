@@ -63,7 +63,7 @@ UPROGS  := hola mudo intruso bench fpu privilegiado eco cliente teclas ui
 UI_SRC  := $(wildcard user/ui/*.c)
 # QuickJS (motor de JavaScript completo, MIT) + biblioteca C mínima de Bega + matemáticas de musl (MIT)
 QJS_SRC := user/qjs/bega_js.c user/qjs/quickjs.c user/qjs/libregexp.c user/qjs/libunicode.c user/qjs/cutils.c user/qjs/dtoa.c \
-           user/ext/ext.c user/ext/video.c user/ext/mp3.c $(wildcard user/h264/*.c) user/libc/libc.c $(wildcard user/libc/math/*.c)
+           user/ext/ext.c user/ext/video.c user/ext/mp3.c user/ext/webp.c user/ext/webp_lossless.c $(wildcard user/h264/*.c) user/libc/libc.c $(wildcard user/libc/math/*.c)
 QJS_CFLAGS := -O2 -ffreestanding -fno-builtin -nostdlib -fno-stack-protector -fno-pic -isystem user/libc/include \
               -Iuser/libc/math -Iuser/ext -Iuser/h264 -D__BEGA__ -D_GNU_SOURCE -DCONFIG_VERSION=\"2026-06-04\" -w
 
