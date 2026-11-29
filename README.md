@@ -890,6 +890,16 @@ La pantalla de bloqueo ya no es solo una contraseña:
 - **Apps recientes en el buscador**: al abrir el buscador (Ctrl+Espacio o la tecla de Bega) sin escribir nada, arriba salen las cinco últimas apps que has abierto, la más nueva primero, marcadas como «Reciente». Intro abre la primera: volver a lo de antes es Ctrl+Espacio, Intro.
 - Se guardan por usuario en `~/.ajustes`, así que cada persona ve las suyas.
 
+### Versión 0.89 — Fotos ✅
+
+Nueva app **Fotos** (viene instalada, icono del marco con la montaña):
+
+- **Cuadrícula** con todas las imágenes de tu carpeta personal (PNG, JPEG, GIF y BMP, hasta 4 carpetas de profundidad), las más nuevas primero. Las miniaturas se recortan al cuadrado y se van haciendo poco a poco sin bloquear la ventana.
+- **Vista grande**: clic en una foto. Flechas ← → (o tocar los lados) para pasar, Esc para volver, nombre, posición y tamaño arriba.
+- **Pase de fotos**: botón o tecla P, una cada 4 segundos.
+- **Usar como fondo** y **Ver en Archivos** desde la propia foto.
+- Mei la abre con «abre fotos» y la Terminal con `abrir fotos`.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
