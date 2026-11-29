@@ -553,6 +553,12 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **El llavero del núcleo** comprueba a todos: guarda de cada usuario una **sal aleatoria y la huella** de su contraseña (la misma derivación lenta que la del administrador), nunca la contraseña. La interfaz guarda esas huellas en el disco (`/.usuarios`) y se las devuelve al llavero en cada arranque, **antes** del primer login (después ya no acepta más).
 - **Pantalla de entrada** con los usuarios para elegir (flechas o clic) y **carpeta personal propia** para cada uno (`/home/<nombre>` con Documentos, Descargas e Imágenes). Al cambiar de usuario se cierran las ventanas del anterior.
 
+### Versión 0.40 — Capturas de pantalla y fotos ✅
+- **Capturas**: tecla **Impr Pant** o **Ctrl+Mayús+S** guarda la pantalla entera como PNG en **Imágenes** ("Captura 01.38.05.png") y avisa. Codificador PNG propio (`user/ui/png.c`): filtro *Sub* por fila y deflate con rachas, ~440 KB una captura de 1920×1200.
+- **Fotos en Archivos**: al elegir una imagen (PNG, JPEG, GIF, BMP) se ve encajada en el panel, con su tamaño en píxeles.
+- Archivos se abre en tu carpeta personal.
+- *Cambio de orden:* la verificación de certificados TLS e IPv6 (antes previstas para la 0.40) necesitan más trabajo para hacerse con seguridad; pasan al final de la lista.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
