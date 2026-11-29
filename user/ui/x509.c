@@ -3,7 +3,7 @@
 // Del certificado que manda el servidor sacamos: para qué nombres vale (SAN y CN),
 // quién lo firmó (emisor) y entre qué fechas es válido. Con eso Bega Web
 // comprueba que el certificado es de ESTA web y que no ha caducado.
-// Lo que aún NO hace: comprobar la firma de toda la cadena hasta una raíz de confianza.
+// Desde 0.76 también lee la clave pública y la firma (x509_parse) para comprobar la cadena.
 #include "x509.h"
 
 // ---- DER: tipo, longitud, contenido ----
@@ -102,4 +102,77 @@ int x509_host_ok(const struct certinfo *ci, const char *host) {
     for (int i = 0; i < ci->nnames; i++) if (name_match(ci->names[i], host)) return 1;
     if (!ci->nnames && ci->cn[0] && name_match(ci->cn, host)) return 1;   // certificados antiguos sin SAN
     return 0;
+}
+
+// ---- Certificado completo: parte firmada, firma, clave pública y nombres ----
+#include "pki.h"
+static const u8 OID_RSA[] = { 0x2A,0x86,0x48,0x86,0xF7,0x0D,0x01,0x01,0x01 }, OID_ECPUB[] = { 0x2A,0x86,0x48,0xCE,0x3D,0x02,0x01 };
+static const u8 OID_P256[] = { 0x2A,0x86,0x48,0xCE,0x3D,0x03,0x01,0x07 }, OID_P384[] = { 0x2B,0x81,0x04,0x00,0x22 };
+static const u8 OID_BC[] = { 0x55,0x1D,0x13 };
+static void sigalg(struct der a, int *scheme, int *hash) {       // AlgorithmIdentifier -> esquema y hash
+    struct der o; int t; *scheme = 0; *hash = 0;
+    if (!der_next(&a, &t, &o) || t != 6) return;
+    if (o.n == 9 && o.p[0] == 0x2A && o.p[7] == 0x01) {                                   // 1.2.840.113549.1.1.x
+        int x = o.p[8];
+        if (x == 11) { *scheme = S_PKCS1; *hash = H_SHA256; } else if (x == 12) { *scheme = S_PKCS1; *hash = H_SHA384; }
+        else if (x == 13) { *scheme = S_PKCS1; *hash = H_SHA512; }
+        else if (x == 10) { *scheme = S_PSS; *hash = H_SHA256;                             // RSASSA-PSS: el hash va en los parámetros
+            struct der pr, f, h, ho; if (der_next(&a, &t, &pr) && t == 0x30 && der_next(&pr, &t, &f) && t == 0xA0 && der_next(&f, &t, &h) && der_next(&h, &t, &ho) && ho.n == 9) *hash = ho.p[8] == 2 ? H_SHA384 : ho.p[8] == 3 ? H_SHA512 : H_SHA256; }
+    }
+    // ecdsa-with-SHA256/384/512: 1.2.840.10045.4.3.2/3/4
+    if (o.n == 8 && o.p[0] == 0x2A && o.p[1] == 0x86 && o.p[2] == 0x48 && o.p[3] == 0xCE && o.p[4] == 0x3D && o.p[5] == 0x04 && o.p[6] == 0x03) {
+        *scheme = S_ECDSA; *hash = o.p[7] == 2 ? H_SHA256 : o.p[7] == 3 ? H_SHA384 : o.p[7] == 4 ? H_SHA512 : 0; if (!*hash) *scheme = 0; }
+}
+static void spki(struct der s, struct pubkey *k) {               // SubjectPublicKeyInfo
+    struct der alg, bits, o, prm; int t; k->type = K_NONE;
+    if (!der_next(&s, &t, &alg) || !der_next(&s, &t, &bits) || t != 3 || bits.n < 2) return;
+    if (!der_next(&alg, &t, &o) || t != 6) return;
+    bits.p++; bits.n--;                                           // bits sobrantes (0)
+    if (oid_is(o, OID_RSA, 9)) {
+        struct der seq, n, e; if (!der_next(&bits, &t, &seq) || t != 0x30 || !der_next(&seq, &t, &n) || t != 2 || !der_next(&seq, &t, &e) || t != 2) return;
+        while (n.n > 1 && !n.p[0]) { n.p++; n.n--; } while (e.n > 1 && !e.p[0]) { e.p++; e.n--; }
+        k->type = K_RSA; k->n = n.p; k->nlen = n.n; k->e = e.p; k->elen = e.n;
+    } else if (oid_is(o, OID_ECPUB, 7) && der_next(&alg, &t, &prm) && t == 6) {
+        k->curve = oid_is(prm, OID_P256, 8) ? 256 : oid_is(prm, OID_P384, 5) ? 384 : 0;
+        if (k->curve) { k->type = K_EC; k->q = bits.p; k->qlen = bits.n; }
+    }
+}
+int x509_parse(const u8 *der, int len, struct x509 *c) {
+    for (int i = 0; i < (int)sizeof *c; i++) ((u8 *)c)[i] = 0;
+    struct der d = { der, len }, cert, tbs, x, alg, sig; int t;
+    if (!der_next(&d, &t, &cert) || t != 0x30) return 0;
+    const u8 *tbs_start = cert.p;
+    if (!der_next(&cert, &t, &tbs) || t != 0x30) return 0;
+    c->tbs = tbs_start; c->tbslen = (int)(tbs.p + tbs.n - tbs_start);
+    if (!der_next(&cert, &t, &alg) || t != 0x30) return 0;
+    sigalg(alg, &c->sig_scheme, &c->sig_hash);
+    if (!der_next(&cert, &t, &sig) || t != 3 || sig.n < 2) return 0;
+    c->sig = sig.p + 1; c->siglen = sig.n - 1;
+    if (!der_next(&tbs, &t, &x)) return 0;
+    if (t == 0xA0 && !der_next(&tbs, &t, &x)) return 0;          // versión -> número de serie
+    if (!der_next(&tbs, &t, &x)) return 0;                        // algoritmo
+    struct der is, va, su, pk;
+    const u8 *ip = tbs.p; if (!der_next(&tbs, &t, &is)) return 0; c->issuer = ip; c->issuerlen = (int)(is.p + is.n - ip);
+    if (!der_next(&tbs, &t, &va)) return 0;
+    const u8 *sp = tbs.p; if (!der_next(&tbs, &t, &su)) return 0; c->subject = sp; c->subjectlen = (int)(su.p + su.n - sp);
+    if (!der_next(&tbs, &t, &pk) || t != 0x30) return 0;
+    spki(pk, &c->key);
+    while (der_next(&tbs, &t, &x)) {                              // extensiones: ¿es una autoridad (CA)?
+        if (t != 0xA3) continue;
+        struct der exts, ext, o, v; if (!der_next(&x, &t, &exts)) break;
+        while (der_next(&exts, &t, &ext)) {
+            if (!der_next(&ext, &t, &o) || !oid_is(o, OID_BC, 3)) continue;
+            if (!der_next(&ext, &t, &v)) continue; if (t == 1 && !der_next(&ext, &t, &v)) continue;
+            struct der bc, b; if (der_next(&v, &t, &bc) && t == 0x30 && der_next(&bc, &t, &b) && t == 1 && b.n == 1 && b.p[0]) c->is_ca = 1;
+        }
+    }
+    return 1;
+}
+// ¿firmó «up» el certificado «c»? (mismo nombre de emisor y firma buena)
+int x509_signed_by(const struct x509 *c, const struct x509 *up) {
+    if (c->issuerlen != up->subjectlen) return 0;
+    for (int i = 0; i < c->issuerlen; i++) if (c->issuer[i] != up->subject[i]) return 0;
+    if (!c->sig_scheme || !c->sig_hash) return 0;
+    u8 h[64]; pki_hash(c->sig_hash, c->tbs, c->tbslen, h);
+    return pki_verify(&up->key, c->sig_scheme, c->sig_hash, h, c->sig, c->siglen);
 }

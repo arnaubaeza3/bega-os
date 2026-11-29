@@ -14,6 +14,7 @@
 // es para ESTA web y que no ha caducado. Límite honesto: aún NO se comprueba la
 // firma de la cadena hasta una raíz de confianza.
 #include "tls.h"
+#include "pki.h"
 
 static void tcpy(void *d, const void *s, int n) { u8 *a = d; const u8 *b = s; while (n-- > 0) *a++ = *b++; }
 static void tset(void *d, int v, int n) { u8 *a = d; while (n-- > 0) *a++ = (u8)v; }
@@ -378,7 +379,7 @@ static void send_rec(struct tls *t, int type, const u8 *d, int n) {
 
 void tls_start(struct tls *t, const char *host, const u8 rnd[64]) {
     t->suite = 0; t->state = TS_HELLO; t->outlen = t->inlen = t->hslen = t->applen = 0; t->closed = 0; t->err[0] = 0;
-    t->rseq = t->wseq = 0; t->cert_seen = 0; t->cert.parsed = 0;
+    t->rseq = t->wseq = 0; t->cert_seen = 0; t->cert.parsed = 0; t->cv_ok = 0; t->ncert = 0;
     { int i = 0; while (host[i] && i < 127) { t->host[i] = host[i]; i++; } t->host[i] = 0; }
     tcpy(t->priv, rnd, 32);
     static const u8 base[32] = { 9 };
@@ -464,12 +465,33 @@ static void handshake_msg(struct tls *t, const u8 *m, int n) {
         return;
     }
     if (t->state == TS_HANDSHAKE) {
-        if (type == 11 && !t->cert_seen) {                     // Certificate: leer el primero (el de la web)
-            t->cert_seen = 1;
+        if (type == 11 && !t->cert_seen) {                     // Certificate: guardar la cadena y leer el de la web
+            t->cert_seen = 1; t->ncert = 0; int used = 0;
             if (n > 8) { int cl = m[4], p = 5 + cl + 3;
-                if (p + 3 <= n) { int l = m[p] << 16 | m[p + 1] << 8 | m[p + 2]; if (p + 3 + l <= n) x509_leaf(m + p + 3, l, &t->cert); } }
+                while (p + 3 <= n && t->ncert < 4) {
+                    int l = m[p] << 16 | m[p + 1] << 8 | m[p + 2]; if (p + 3 + l > n) break;
+                    if (used + l <= (int)sizeof t->chain) { tcpy(t->chain + used, m + p + 3, l); t->coff[t->ncert] = used; t->clen[t->ncert] = l; t->ncert++; used += l; }
+                    if (t->ncert == 1) x509_leaf(m + p + 3, l, &t->cert);
+                    p += 3 + l; if (p + 2 > n) break; p += 2 + (m[p] << 8 | m[p + 1]);          // extensiones del certificado
+                } }
+        }
+        if (type == 15) {                                      // CertificateVerify: ¿tiene de verdad la clave?
+            if (n < 8 || !t->ncert) { fail(t, "falta el certificado"); return; }
+            int scheme = m[4] << 8 | m[5], sl = m[6] << 8 | m[7]; if (8 + sl > n) { fail(t, "CertificateVerify roto"); return; }
+            int alg = 0, sch = 0;
+            if (scheme == 0x0403) { alg = H_SHA256; sch = S_ECDSA; } else if (scheme == 0x0503) { alg = H_SHA384; sch = S_ECDSA; }
+            else if (scheme == 0x0804) { alg = H_SHA256; sch = S_PSS; } else if (scheme == 0x0805) { alg = H_SHA384; sch = S_PSS; } else if (scheme == 0x0806) { alg = H_SHA512; sch = S_PSS; }
+            static struct x509 lc; if (!x509_parse(t->chain + t->coff[0], t->clen[0], &lc) || !alg) { fail(t, "certificado con una clave que Bega no sabe comprobar"); return; }
+            if ((sch == S_ECDSA) != (lc.key.type == K_EC) || (sch == S_ECDSA && lc.key.curve != (alg == H_SHA256 ? 256 : 384))) { fail(t, "la firma no casa con la clave del certificado"); return; }
+            static u8 content[64 + 34 + 32]; u8 th[32], dg[64];
+            tset(content, 0x20, 64); tcpy(content + 64, "TLS 1.3, server CertificateVerify", 33); content[97] = 0;
+            sha_done(&t->tr, th); tcpy(content + 98, th, 32);
+            pki_hash(alg, content, 130, dg);
+            if (!pki_verify(&lc.key, sch, alg, dg, m + 8, sl)) { fail(t, "el servidor no demuestra tener la clave de su certificado"); return; }
+            t->cv_ok = 1;
         }
         if (type != 20) { sha_add(&t->tr, m, n); return; }
+        if (!t->cv_ok) { fail(t, "el servidor no firmó el saludo"); return; }
         u8 fk[32], h[32], want[32];                           // Finished del servidor
         hkdf_label(t->shs, "finished", 0, 0, fk, 32);
         sha_done(&t->tr, h); hmac(fk, 32, h, 32, want);

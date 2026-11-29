@@ -15,5 +15,23 @@ struct certinfo {
     i64 not_before, not_after;           // segundos desde 1970 (UTC)
 };
 int x509_leaf(const u8 *der, int len, struct certinfo *ci);
+// Clave pública y firma de un certificado (para comprobar la cadena)
+enum { K_NONE = 0, K_RSA, K_EC };
+struct pubkey {
+    int type;                          // K_RSA o K_EC
+    const u8 *n, *e; int nlen, elen;   // RSA: módulo y exponente (big-endian, sin ceros delante)
+    int curve;                         // EC: 256 o 384
+    const u8 *q; int qlen;             // EC: punto 04 || x || y
+};
+struct x509 {
+    const u8 *tbs; int tbslen;         // la parte firmada
+    int sig_scheme, sig_hash;          // cómo está firmado (S_PKCS1/S_PSS/S_ECDSA, H_SHA*)
+    const u8 *sig; int siglen;
+    const u8 *issuer, *subject; int issuerlen, subjectlen;   // nombres en DER, para encadenar
+    struct pubkey key;
+    int is_ca;
+};
+int x509_parse(const u8 *der, int len, struct x509 *c);
+int x509_signed_by(const struct x509 *c, const struct x509 *up);   // 1 si «up» firmó «c»
 int x509_host_ok(const struct certinfo *ci, const char *host);   // 1 sí, 0 no, -1 no se pudo leer
 #endif
