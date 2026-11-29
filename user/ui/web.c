@@ -1170,6 +1170,7 @@ static struct { int node, state, w, h, n, dur, tpause, aud, afr, arate; struct f
 void snd_stop(void); void snd_play(const short *pcm, int frames, int rate, int from); int snd_pos(void); int snd_done(void);
 void snd_pause(void); void snd_resume(void); int snd_present(void);
 enum { V_NONE, V_LOAD, V_PLAY, V_PAUSE, V_ERR, V_END };
+void web_audio_stop(void) { if (V.aud) { snd_stop(); bm_close(); V.pcm = 0; V.aud = 0; V.node = -1; V.state = V_NONE; } }
 static void vid_stop(void) { fetch_reset(&V.f); bv_close(); if (V.aud) { snd_stop(); bm_close(); V.pcm = 0; } V.aud = 0; V.node = -1; V.state = V_NONE; V.frame = 0; }
 static int vid_src(int node, char *out) {
     const char *s = rh_attr(node, "src");
@@ -1199,6 +1200,7 @@ static void vid_click(int node) {
         if (V.state == V_LOAD) return;
     }
     vid_stop(); V.node = node; V.aud = R.n[node].tag == T_AUDIO;
+    if (V.aud) snd_stop();                                    // por si suena la app Música (comparten el decodificador)
     if (V.aud && !snd_present()) { V.state = V_ERR; ustrcpy(V.msg, "Este equipo no tiene una tarjeta de sonido que Bega conozca.", 110); return; }
     char url[300];
     if (!vid_src(node, url)) { V.state = V_ERR; ustrcpy(V.msg, "Este vídeo no tiene una dirección que Bega pueda abrir (usa streaming).", 110); return; }
@@ -1611,8 +1613,8 @@ no_refresh:
     js_stop();
     if (html && bl > 0 && !own_view && find_ci(body, bl, 0, "<script") >= 0) js_begin(body, bl);   // JavaScript (QuickJS)
     W->secure_page = W->https;
-    int is_video = pfx(ctype, "video/mp4") || pfx(ctype, "video/quicktime");
-    int is_audio = pfx(ctype, "audio/mpeg") || pfx(ctype, "audio/mp3");
+    int is_video = (pfx(ctype, "video/mp4") || pfx(ctype, "video/quicktime")) && !attach;
+    int is_audio = (pfx(ctype, "audio/mpeg") || pfx(ctype, "audio/mp3")) && !attach;
     if (is_audio) {
         char cur[300]; current_url(cur);
         static char ap[1400]; char *name = cur; for (char *q = cur; *q; q++) if (*q == '/') name = q + 1;

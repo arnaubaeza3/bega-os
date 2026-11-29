@@ -352,6 +352,10 @@ void icon_ex(Surf *s, int kind, int x, int y, int n, int active) {
         for (int k = 0; k <= u / 2; k++) rrect_line(s, x + m - R + k, y + m - R + k, 2 * (R - k), 2 * (R - k), R - k, w, 255);
         fill(s, x + m - u / 2, y + m - R * 6 / 10, u + 1, R * 6 / 10 + 1, w);
         fill(s, x + m, y + m - u / 2, R / 2, u + 1, w); } break;
+    case 11: {                                            // música: una corchea
+        int R = n / 9; rrect(s, x + m - n / 6 - R, y + m + n / 8 - R, 2 * R + 2, 2 * R, R, w, 255);
+        fill(s, x + m - n / 6 + R - u, y + m - n / 4, u + 1, n / 4 + n / 8, w);
+        for (int i = 0; i < n / 6; i++) fill(s, x + m - n / 6 + R - u + i, y + m - n / 4 + i / 2, 1, u + 1, w); } break;
     case 10: {                                            // editor: </>
         int L = n / 8, yc = y + m;
         for (int i = 0; i <= L; i++) { fill(s, x + m - n / 6 - i, yc - L + i, u + 1, u, w); fill(s, x + m - n / 6 - L + i - L, yc + i, u + 1, u, w); }

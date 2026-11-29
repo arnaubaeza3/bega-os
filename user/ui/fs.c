@@ -54,6 +54,7 @@ void fs_init(const char *user) {
     int docs = new_node("Documentos", home, 1);
     new_node("Descargas", home, 1);
     new_node("Imágenes", home, 1);
+    new_node("Música", home, 1);
     int sys = new_node("sistema", root, 1);
     put_file(home, "bienvenida.txt",
         "¡Bienvenido a Bega!\n\n"
@@ -77,7 +78,7 @@ void fs_set_user(const char *user) {                       // carpeta personal d
     int d = fs_lookup(h, u);
     if (d < 0) {
         d = new_node(u, h, 1); if (d < 0) return;
-        new_node("Documentos", d, 1); new_node("Descargas", d, 1); new_node("Imágenes", d, 1);
+        new_node("Documentos", d, 1); new_node("Descargas", d, 1); new_node("Imágenes", d, 1); new_node("Música", d, 1);
         put_file(d, "bienvenida.txt", "¡Bienvenido a Bega!\n\nEsta es tu carpeta personal: solo tú la ves al entrar con tu usuario.\n");
         dirty = 1;
     }
