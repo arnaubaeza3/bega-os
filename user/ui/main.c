@@ -715,6 +715,7 @@ static void launcher_search(void) {
     }
     for (int a = 0; a < APP_COUNT && nres < 12; a++) { if (!app_installed(a) || !contains(apps[a].name, lq)) continue;
         int dup = 0; for (int j = 0; j < nrecent; j++) if (lres[j] == a) dup = 1; if (!dup) lres[nres++] = a; }
+    if (lqlen >= 2) for (int a = 0; a < APP_COUNT && nres < 12; a++) if (!app_installed(a) && contains(apps[a].name, lq)) lres[nres++] = 400 + a;   // de la Tienda: «Instalar …»
     if (lqlen) for (int c = 0; c < NCMDS; c++) if (contains(cmd_names[c], lq)) lres[nres++] = 100 + c;
     if (lqlen >= 2 && state == ST_DESKTOP) { int nf = 0; find_files(fs_home(), 0, &nf); for (int i = 0; i < nf && nres < 7; i++) lres[nres++] = 300 + i; }
     if (lqlen) lres[nres++] = 200;
@@ -735,13 +736,14 @@ static void draw_launcher(Surf *s) {
         if (i == lsel) rrect(s, x + 8, ry, w - 16, 44, 10, C_HOVER, 255);
         char lab[120];
         if (id < APP_COUNT) { icon(s, id + 1, x + 20, ry + 8, 28); ustrcpy(lab, apps[id].name, 120); }
+        else if (id >= 400) { icon(s, id - 400 + 1, x + 20, ry + 8, 28); ustrcpy(lab, "Instalar ", 120); ustrcat(lab, apps[id - 400].name, 120); }
         else if (id < 200) { icon(s, 0, x + 20, ry + 8, 28); ustrcpy(lab, cmd_names[id - 100], 120); }
-        else if (id >= 300) { struct fnode *f = fs_node(lfile[id - 300]); icon(s, 6, x + 20, ry + 8, 28); ustrcpy(lab, f ? f->name : "?", 120);
+        else if (id >= 300 && id < 400) { struct fnode *f = fs_node(lfile[id - 300]); icon(s, 6, x + 20, ry + 8, 28); ustrcpy(lab, f ? f->name : "?", 120);
             if (f && f->parent >= 0) { struct fnode *p = fs_node(f->parent); if (p) { ustrcat(lab, "  ·  ", 120); ustrcat(lab, p->name[0] ? p->name : "/", 120); } } }
         else if (is_math(lq)) { icon(s, 8, x + 20, ry + 8, 28); char a[96]; mei_answer(lq, a, 96); ustrcpy(lab, a, 120); }
         else { icon(s, 3, x + 20, ry + 8, 28); ustrcpy(lab, "Preguntar a Mei: ", 120); ustrcat(lab, lq, 120); }
         text(s, &F16, x + 60, ry + 13, lab, C_TXT);
-        const char *kind = i < nrecent ? "Reciente" : id < APP_COUNT ? "App" : id < 200 ? "Sistema" : id >= 300 ? "Archivo" : is_math(lq) ? "Cuenta" : "Mei";
+        const char *kind = i < nrecent ? "Reciente" : id < APP_COUNT ? "App" : id >= 400 ? "Tienda" : id < 200 ? "Sistema" : id >= 300 ? "Archivo" : is_math(lq) ? "Cuenta" : "Mei";
         text(s, &F16, x + w - 24 - text_w(&F16, kind), ry + 13, kind, C_TXT3);
     }
 }
@@ -759,8 +761,10 @@ static void launcher_activate(void) {
     char q[64]; ustrcpy(q, lq, 64);
     launcher_toggle(0);
     if (id < APP_COUNT) win_open(id);
+    else if (id >= 400) { extern int store_install_by_name(const char *n); char nm[40]; fold(apps[id - 400].name, nm, 40);
+        if (store_install_by_name(nm) >= 0) { win_open(id - 400); notify("Tienda", "Instalado y en el dock."); } }
     else if (id >= 100 && id < 200) sys_action(id - 100);
-    else if (id >= 300) {                                    // archivo: texto al Editor; lo demás, en Archivos
+    else if (id >= 300 && id < 400) {                        // archivo: texto al Editor; lo demás, en Archivos
         int node = lfile[id - 300]; struct fnode *f = fs_node(node);
         extern void editor_open_node(int), files_reveal(int);
         int text = f && !f->dir && f->size < 400000; if (text && f->data) for (int i = 0; i < f->size && i < 512; i++) { u8 c = (u8)f->data[i]; if (c < 9 || (c > 13 && c < 32)) { text = 0; break; } }
