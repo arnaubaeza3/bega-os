@@ -610,6 +610,17 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - La memoria de la interfaz caída se libera entera (tras relanzarla, el Monitor marca lo mismo que al arrancar).
 - Para probarlo: en la Terminal, `simular-fallo`.
 
+### Versión 0.50 — Identidad de las webs (1.ª parte) ✅
+- **Bega Web lee el certificado** que presenta cada web (`user/ui/x509.c`, lector de X.509/DER escrito desde cero): para qué nombres vale (incluidos comodines `*.dominio` y direcciones IP), quién lo emitió y entre qué fechas es válido.
+- **Si el certificado es de otra web, no la abre**: «Este certificado no es de esta web» (posible suplantación). También para imágenes, estilos y scripts que la página pide a otros servidores.
+- **Si ha caducado** (o aún no vale), tampoco: «Certificado caducado». Solo se comprueba cuando Bega conoce la hora real.
+- **Clic en el candado**: de quién es el certificado, quién lo emitió y hasta cuándo vale.
+- Probado contra un servidor TLS 1.3 propio con tres certificados: bueno, caducado y de otro nombre.
+- **Límite honesto**: aún no se comprueba la firma de la cadena hasta una raíz de confianza (RSA/ECDSA). Es lo siguiente.
+
+### Resumen de 0.30 a 0.50
+Vídeo y sonido de verdad (HD Audio), pestañas, formularios completos y JavaScript con cookies, descargas, fuentes web, ventanas que se encajan y 4 escritorios, centro de control, varios usuarios, archivos, editor, música, agenda, Mei 2, Tienda con juegos, Terminal con pestañas, rendimiento, el guardián que relanza la interfaz y la identidad de las webs.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
@@ -619,5 +630,5 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 | 10 | ~~Programas fuera del núcleo + USB~~ ✅ | |
 | 11 | ~~Almacenamiento~~ ✅ (NVMe + BegaFS en disco) | falta: AHCI/SATA y virtio-blk |
 | 12 | ~~Red y navegador (HTTP)~~ ✅ | |
-| 13 | ~~HTTPS en el navegador~~ ✅ (cifrado, AES-GCM y ChaCha20) | falta: verificar certificados (RSA/ECDSA, raíces) |
+| 13 | ~~HTTPS en el navegador~~ ✅ (cifrado, AES-GCM y ChaCha20; nombre y fechas del certificado) | falta: firma de la cadena (RSA/ECDSA, raíces) |
 | 14 | Más tarjetas de red | virtio-net, vmxnet3 |
