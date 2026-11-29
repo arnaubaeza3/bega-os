@@ -979,6 +979,13 @@ Segunda versión de **pulido**. Esta vez he probado el **tema claro** en todas l
 - Tema claro revisado en Ajustes, Archivos, Notas, Agenda y Reloj: todo legible.
 - Ningún cierre inesperado en el registro tras las pruebas.
 
+### Versión 0.98 — Pulido: instalar desde el buscador ✅
+
+Tercera versión de **pulido**, a partir de un fallo de las pruebas de la 0.97:
+
+- **El buscador ofrece instalar lo que aún no tienes**: si escribes «bloq» y Bloques no está instalado, el primer resultado es «**Instalar Bloques**» (marcado como «Tienda»); Intro lo instala, lo pone en el dock y lo abre. Funciona con los cinco juegos de la Tienda.
+- Con eso se arregla una trampa: antes, al escribir el nombre de un juego sin instalar, el primer resultado podía ser «Bloquear la sesión», y con Intro se bloqueaba la pantalla por sorpresa. Ahora los comandos del sistema van detrás de las apps.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
