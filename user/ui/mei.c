@@ -60,7 +60,19 @@ static int has(const char *s, const char *w) {
 #define NT 8
 static struct { u64 due; char label[64]; } timers[NT];
 #define NN 12
-static char notes[NN][96]; static int nnotes;
+static char notes[NN][96]; static int nnotes, notes_loaded;
+#include "fs.h"
+static void notes_save(void) {                      // las notas se guardan en ~/.mei-notas
+    static char b[NN * 98]; int o = 0;
+    for (int i = 0; i < nnotes; i++) { for (int k = 0; notes[i][k] && o < (int)sizeof b - 2; k++) b[o++] = notes[i][k]; b[o++] = '\n'; }
+    int h = fs_home(), e; int f = fs_lookup(h, ".mei-notas"); if (f < 0) f = fs_create(h, ".mei-notas", 0, &e);
+    if (f >= 0) { fs_write(f, b, o, 0); fs_mark_dirty(); }
+}
+static void notes_load(void) {
+    if (notes_loaded) return; notes_loaded = 1;
+    int f = fs_lookup(fs_home(), ".mei-notas"); struct fnode *n = f >= 0 ? fs_node(f) : 0; if (!n || !n->data) return;
+    for (int i = 0; i < n->size && nnotes < NN;) { int k = 0; while (i < n->size && n->data[i] != '\n') { if (k < 95) notes[nnotes][k++] = n->data[i]; i++; } i++; notes[nnotes][k] = 0; if (k) nnotes++; }
+}
 static char last_answer[200];
 
 static u64 now_ns(void) { info_refresh(); return info.uptime_ns; }
@@ -160,7 +172,7 @@ static int timers_and_notes(const char *q, char *out, int max) {
         return 1;
     }
     if ((has(q, "borra") || has(q, "olvida")) && (has(q, "notas") || has(q, "nota"))) {
-        nnotes = 0; ustrcpy(out, "Notas borradas.", max); return 1;
+        nnotes = 0; notes_save(); ustrcpy(out, "Notas borradas.", max); return 1;
     }
     if (has(q, "que tengo hoy") || has(q, "mi agenda") || has(q, "tengo algo hoy") || has(q, "citas de hoy")) { cal_today(out, max); return 1; }
     if (has(q, "mis notas") || has(q, "que te pedi") || has(q, "que tengo apuntado") || has(q, "lee las notas") || has(q, "que recuerdas")) {
@@ -175,7 +187,7 @@ static int timers_and_notes(const char *q, char *out, int max) {
         for (int i = 0; q[i]; i++) if ((i == 0 || q[i - 1] == ' ') && !memcmp_s(q + i, keys[k])) { n = q + i + ustrlen(keys[k]); break; }
     if (n && *n) {
         if (nnotes == NN) { for (int i = 1; i < NN; i++) ustrcpy(notes[i - 1], notes[i], 96); nnotes--; }
-        ustrcpy(notes[nnotes++], n, 96);
+        ustrcpy(notes[nnotes++], n, 96); notes_save();
         ustrcpy(out, "Apuntado: ", max); ustrcat(out, n, max); ustrcat(out, ". Pregúntame «mis notas» cuando quieras.", max);
         return 1;
     }
@@ -244,9 +256,102 @@ static int app_in(const char *q) {
     if (has(q, "monitor")) return APP_MONITOR;
     if (has(q, "navegador") || has(q, "web") || has(q, "internet")) return APP_WEB;
     if (has(q, "terminal") || has(q, "consola")) return APP_TERMINAL;
+    if (has(q, "archivos") || has(q, "carpeta") || has(q, "ficheros")) return APP_FILES;
+    if (has(q, "ajustes") || has(q, "configuracion") || has(q, "preferencias")) return APP_SETTINGS;
+    if (has(q, "calculadora")) return APP_CALC;
+    if (has(q, "reloj") || has(q, "cronometro")) return APP_CLOCK;
+    if (has(q, "editor") || has(q, "codigo")) return APP_EDITOR;
+    if (has(q, "musica") || has(q, "reproductor")) return APP_MUSIC;
+    if (has(q, "agenda") || has(q, "calendario")) return APP_CALENDAR;
     if (has(q, "acerca") || has(q, "informacion")) return APP_ABOUT;
     if (has(q, "mei")) return APP_MEI;
     return -1;
+}
+// ---- Mei 2: manda sobre el sistema (volumen, tema, música, web, agenda, capturas) ----
+int ui_mei_ctl(int what, int v);
+void ui_set_theme(int theme, int acc); extern int ui_theme, ui_accent;
+int music_cmd(int c);
+void web_goto(const char *u);
+int cal_add(int day_off, int hh, int mm, const char *t);
+static const char *after_word(const char *q, const char *w) {
+    for (int i = 0; q[i]; i++) if ((i == 0 || q[i - 1] == ' ') && !memcmp_s(q + i, w)) { const char *r = q + i + ustrlen(w); while (*r == ' ') r++; return r; }
+    return 0;
+}
+static int first_num(const char *q) { for (int i = 0; q[i]; i++) if (q[i] >= '0' && q[i] <= '9') { int v = 0; while (q[i] >= '0' && q[i] <= '9') v = v * 10 + q[i++] - '0'; return v; } return -1; }
+static int actions(const char *q, char *out, int max) {
+    char n[16];
+    // volumen
+    if (has(q, "volumen") || has(q, "silencia") || has(q, "silencio") || (has(q, "sonido") && (has(q, "quita") || has(q, "activa")))) {
+        int v;
+        if (has(q, "silencia") || has(q, "silencio") || has(q, "quita")) { ui_mei_ctl(2, 1); ustrcpy(out, "Sonido silenciado.", max); return 1; }
+        if ((v = first_num(q)) >= 0) v = ui_mei_ctl(0, v);
+        else if (has(q, "sube") || has(q, "mas alto") || has(q, "aumenta")) v = ui_mei_ctl(1, 15);
+        else if (has(q, "baja") || has(q, "mas bajo") || has(q, "reduce")) v = ui_mei_ctl(1, -15);
+        else if (has(q, "activa")) { ui_mei_ctl(2, 0); ustrcpy(out, "Sonido activado.", max); return 1; }
+        else { v = ui_mei_ctl(1, 0); ustrcpy(out, "El volumen está al ", max); ustrcat(out, itoa_u(n, (u64)v), max); ustrcat(out, " %.", max); return 1; }
+        ustrcpy(out, "Volumen al ", max); ustrcat(out, itoa_u(n, (u64)v), max); ustrcat(out, " %.", max); return 1;
+    }
+    if (has(q, "no molestar")) {
+        int off = has(q, "quita") || has(q, "desactiva") || has(q, "apaga");
+        ui_mei_ctl(3, !off); ustrcpy(out, off ? "«No molestar» desactivado." : "«No molestar» activado: guardo los avisos sin interrumpirte.", max); return 1;
+    }
+    if (has(q, "modo oscuro") || has(q, "tema oscuro")) { ui_set_theme(0, ui_accent); ustrcpy(out, "Tema oscuro puesto.", max); return 1; }
+    if (has(q, "modo claro") || has(q, "tema claro")) { ui_set_theme(1, ui_accent); ustrcpy(out, "Tema claro puesto.", max); return 1; }
+    if (has(q, "captura") || has(q, "pantallazo")) { ui_mei_ctl(4, 0); ustrcpy(out, "Captura hecha. La tienes en Imágenes.", max); return 1; }
+    // música
+    if (has(q, "siguiente") || has(q, "pasa de cancion") || has(q, "otra cancion")) { int r = music_cmd(2); ustrcpy(out, r ? "Siguiente canción." : "No tengo canciones: pon tus MP3 en la carpeta Música.", max); return 1; }
+    if ((has(q, "pausa") && !has(q, "pasa")) || has(q, "para la musica") || has(q, "para la cancion")) { music_cmd(1); ustrcpy(out, "Música en pausa.", max); return 1; }
+    if (has(q, "pon musica") || has(q, "reproduce") || has(q, "pon algo") || has(q, "continua la musica") || has(q, "sigue la musica")) {
+        int r = music_cmd(0); ustrcpy(out, r ? "¡Música!" : "No encuentro canciones: pon tus MP3 en la carpeta Música.", max); return 1;
+    }
+    // agenda: «añade a la agenda mañana a las 10 dentista», «tengo cita el ... »
+    const char *a = 0;
+    if ((a = after_word(q, "anade a la agenda")) || (a = after_word(q, "apunta en la agenda")) || (a = after_word(q, "pon en la agenda")) || (a = after_word(q, "agenda una cita")) || (a = after_word(q, "crea una cita"))) {
+        int off = 0, hh = 9, mm = 0; const char *t = a;
+        for (int r = 0; r < 4; r++) {
+            while (*t == ' ') t++;
+            if (!memcmp_s(t, "pasado manana")) { off = 2; t += 13; }
+            else if (!memcmp_s(t, "manana")) { off = 1; t += 6; }
+            else if (!memcmp_s(t, "hoy")) { off = 0; t += 3; }
+            else if (!memcmp_s(t, "a las ") || !memcmp_s(t, "a la ")) {
+                t += t[4] == ' ' ? 5 : 6; int h = 0; while (*t >= '0' && *t <= '9') h = h * 10 + *t++ - '0';
+                int m = 0; if (*t == ' ' && t[1] >= '0' && t[1] <= '9' && t[2] >= '0') { t++; while (*t >= '0' && *t <= '9') m = m * 10 + *t++ - '0'; }
+                while (*t == ' ') t++;
+                if (!memcmp_s(t, "y media")) { m = 30; t += 7; } else if (!memcmp_s(t, "y cuarto")) { m = 15; t += 8; }
+                while (*t == ' ') t++;
+                if (!memcmp_s(t, "de la tarde") || !memcmp_s(t, "de la noche")) { if (h < 12) h += 12; t += 11; }
+                else if (!memcmp_s(t, "de la manana")) t += 12;
+                if (h < 24 && m < 60) { hh = h; mm = m; }
+            } else if (!memcmp_s(t, "para ") || !memcmp_s(t, "de ")) t += t[0] == 'p' ? 5 : 3;
+            else break;
+        }
+        while (*t == ' ') t++;
+        if (!*t) { ustrcpy(out, "¿Qué apunto? Ejemplo: «añade a la agenda mañana a las 10 dentista».", max); return 1; }
+        char ti[60]; ustrcpy(ti, t, 60); if (ti[0] >= 'a' && ti[0] <= 'z') ti[0] -= 32;
+        if (!cal_add(off, hh, mm, ti)) { ustrcpy(out, "La agenda está llena.", max); return 1; }
+        ustrcpy(out, "Apuntado en tu agenda: ", max); ustrcat(out, ti, max);
+        ustrcat(out, off == 0 ? ", hoy" : off == 1 ? ", mañana" : ", pasado mañana", max);
+        ustrcat(out, " a las ", max); ustrcat(out, itoa_u(n, (u64)hh), max); ustrcat(out, mm < 10 ? ":0" : ":", max); ustrcat(out, itoa_u(n, (u64)mm), max); ustrcat(out, ". Te aviso a esa hora.", max);
+        return 1;
+    }
+    // web: «busca recetas de lentejas», «abre wikipedia.org»
+    const char *b = 0;
+    if ((b = after_word(q, "busca en internet")) || (b = after_word(q, "buscame")) || (b = after_word(q, "busca")) || (b = after_word(q, "googlea"))) {
+        if (!*b) { ustrcpy(out, "¿Qué busco?", max); return 1; }
+        char u[300] = "https://lite.duckduckgo.com/lite/?q="; int k = ustrlen(u);
+        for (int i = 0; b[i] && k < 290; i++) u[k++] = b[i] == ' ' ? '+' : b[i]; u[k] = 0;
+        web_goto(u); ustrcpy(out, "Buscando «", max); ustrcat(out, b, max); ustrcat(out, "» en Bega Web.", max); return 1;
+    }
+    if ((b = after_word(q, "abre")) || (b = after_word(q, "ve a")) || (b = after_word(q, "entra en"))) {
+        int dot = 0; for (int i = 0; b[i] && b[i] != ' '; i++) if (b[i] == ' ') break;
+        char u[120]; int k = 0; for (int i = 0; b[i] && b[i] != ' ' && k < 110; i++) u[k++] = b[i]; u[k] = 0;
+        // norm() quita los puntos: «wikipedia org» -> wikipedia.org
+        const char *tld[] = { "com", "org", "es", "net", "cat", "io", "dev", "eu", 0 };
+        const char *r = b + k; while (*r == ' ') r++;
+        for (int j = 0; tld[j]; j++) if (!memcmp_s(r, tld[j]) && (r[ustrlen(tld[j])] == 0 || r[ustrlen(tld[j])] == ' ')) { dot = 1; u[k++] = '.'; ustrcpy(u + k, tld[j], 120 - k); break; }
+        if (dot) { web_goto(u); ustrcpy(out, "Abriendo ", max); ustrcat(out, u, max); ustrcat(out, ".", max); return 1; }
+    }
+    return 0;
 }
 
 static void answer(const char *question, char *out, int max) {
@@ -266,7 +371,9 @@ static void answer(const char *question, char *out, int max) {
     if (has(q, "repite") || has(q, "otra vez") || has(q, "que has dicho")) {
         ustrcpy(out, last_answer[0] ? last_answer : "Aún no te he dicho nada.", max); return;
     }
+    notes_load();
     if (timers_and_notes(q, out, max)) return;
+    if (actions(q, out, max)) return;
     if (calc(q, out, max)) return;
     if (has(q, "hola") || has(q, "buenas") || has(q, "hey") || has(q, "buenos")) {
         char t[16]; clock_str(t, 0);
@@ -334,7 +441,7 @@ static void answer(const char *question, char *out, int max) {
         ustrcpy(out, j[k++ % 3], max); return;
     }
     if (has(q, "ayuda") || has(q, "que puedes") || has(q, "que sabes")) {
-        ustrcpy(out, "Puedo decirte la hora, la fecha, la memoria y la CPU; abrir o cerrar apps; hacer cuentas (12 por 7); avisarte («avísame en 5 minutos de...»); apuntar notas («apunta...»); y apagar o reiniciar.", max); return;
+        ustrcpy(out, "Puedo abrir apps, buscar en internet («busca...»), poner música («pon música», «siguiente»), subir o bajar el volumen, cambiar a modo claro u oscuro, hacer capturas, apuntar citas («añade a la agenda mañana a las 10 dentista»), avisarte, apuntar notas, hacer cuentas y decirte la hora, la memoria o la CPU.", max); return;
     }
     ustrcpy(out, "Aún no sé responder a eso. Prueba: «¿cuánta memoria queda?», «avísame en 5 minutos», «apunta comprar pan» o «¿qué sabes hacer?».", max);
 }

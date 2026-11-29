@@ -730,6 +730,14 @@ static void cc_rect(int *x, int *y, int *h) {
 }
 static void cc_damage(void) { int x, y, h; cc_rect(&x, &y, &h); damage(x - 30, y - 30, CC_W + 60, h + 60); }
 static void cc_apply_volume(void) { extern void snd_volume(int); snd_volume(cc_mute ? 0 : cc_vol); fs_set[2] = cc_vol + 1; fs_set[3] = (cc_mute ? 2 : 1) | (dnd ? 4 : 0); fs_mark_dirty(); }
+// Para Mei: 0 volumen fijo, 1 subir/bajar, 2 silencio, 3 no molestar, 4 captura
+int ui_mei_ctl(int what, int v) {
+    if (what == 0 || what == 1) { cc_vol = what ? cc_vol + v : v; if (cc_vol < 0) cc_vol = 0; if (cc_vol > 100) cc_vol = 100; if (what == 0 || v) cc_mute = 0; cc_apply_volume(); cc_damage(); return cc_vol; }
+    if (what == 2) { cc_mute = v; cc_apply_volume(); cc_damage(); return 0; }
+    if (what == 3) { dnd = v; cc_apply_volume(); damage_all(); return 0; }
+    if (what == 4) { screenshot(); return 0; }
+    return 0;
+}
 static void cc_toggle(int on) { if (on == ccen) return; cc_damage(); ccen = on; if (on) unread = 0; cc_damage(); damage(isla_x, isla_y, isla_w, ISLA_H); }
 static void ago(char *b, u64 at) {
     u64 m = (now_ms() - at) / 60000; char n[16];

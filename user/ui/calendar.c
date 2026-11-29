@@ -32,6 +32,15 @@ static void save(void) {
     int f = file(1); if (f >= 0) { fs_write(f, b, o, 0); fs_mark_dirty(); }
 }
 static void today(int *y, int *m, int *d) { civil((i64)(ui_now_secs() / 86400), y, m, d); }
+static void sort_last(void) {
+    for (int i = nev - 1; i > 0; i--) { struct ev *a = &evs[i - 1], *b = &evs[i]; long ka = ((long)a->y * 400 + a->m * 32 + a->d) * 1440 + a->hh * 60 + a->mm, kb = ((long)b->y * 400 + b->m * 32 + b->d) * 1440 + b->hh * 60 + b->mm; if (ka <= kb) break; struct ev t = *a; *a = *b; *b = t; }
+}
+// Para Mei: «añade a la agenda mañana a las 10 dentista»
+int cal_add(int day_off, int hh, int mm, const char *t) {
+    load(); if (nev >= NEV) return 0;
+    struct ev *e = &evs[nev++]; civil((i64)(ui_now_secs() / 86400) + day_off, &e->y, &e->m, &e->d); e->hh = hh; e->mm = mm; ustrcpy(e->t, t, 60);
+    sort_last(); save(); return 1;
+}
 // Para Mei: «¿qué tengo hoy?»
 int cal_today(char *out, int max) {
     load(); int y, m, d; today(&y, &m, &d); int n = 0; out[0] = 0;

@@ -2669,3 +2669,5 @@ void web_hover(struct win *w, int x, int y) {
         damage(w->x, w->y + 38 + TOOL_H, w->w, w->h - 38 - TOOL_H);
     }
 }
+// Para Mei: abrir una dirección o una búsqueda en Bega Web
+void web_goto(const char *u) { extern void win_open(int a); win_open(APP_WEB); if (W) { go(u, 1); W->editing = 0; } }

@@ -18,7 +18,8 @@ static void rescan(struct mus *m) {
     int h = fs_home(), e; if (fs_lookup(h, "Música") < 0) fs_create(h, "Música", 1, &e);
     m->n = 0; scan(m, h, 0);
 }
-void music_open(struct win *w) { if (!w->state) { struct mus *m = w->state = ui_alloc(sizeof(struct mus)); m->cur = -1; } rescan(w->state); }
+static struct mus *M;
+void music_open(struct win *w) { if (!w->state) { struct mus *m = w->state = ui_alloc(sizeof(struct mus)); m->cur = -1; } M = w->state; rescan(w->state); }
 static void play(struct mus *m, int i) {
     if (i < 0 || i >= m->n) return;
     if (!snd_present()) { ustrcpy(m->msg, "Este equipo no tiene una tarjeta de sonido que Bega conozca.", 80); return; }
@@ -89,3 +90,15 @@ void music_tick(struct win *w) {
     damage_win(w);
 }
 void music_scroll(struct win *w, int d) { struct mus *m = w->state; if (m) { m->scroll -= d; damage_win(w); } }
+// Para Mei: 0 reproducir/seguir, 1 pausa, 2 siguiente. Devuelve 0 si no hay canciones.
+int music_cmd(int c) {
+    extern void win_open(int a);
+    if (!M) win_open(APP_MUSIC);
+    struct mus *m = M; if (!m) return 0;
+    if (c == 1) { if (snd_state() == 1) snd_pause(); return 1; }
+    if (!m->n) rescan(m);
+    if (!m->n) return 0;
+    if (c == 0) { if (snd_state() == 2) snd_resume(); else if (snd_state() != 1) play(m, m->cur < 0 ? 0 : m->cur); }
+    else play(m, m->cur + 1 < m->n ? m->cur + 1 : 0);
+    return 1;
+}
