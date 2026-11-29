@@ -19,6 +19,7 @@ struct fetch {
 extern void (*fetch_cookies)(const char *host, char *out, int max);
 extern void (*fetch_setcookie)(const char *host, const char *v);
 int  fetch_start(struct fetch *f, const char *url);
+const char *fetch_ua(const char *host, const char *path);
 int  fetch_poll(struct fetch *f);             // 1 = sigue trabajando
 int  fetch_busy(struct fetch *f);
 int  fetch_ok(struct fetch *f);

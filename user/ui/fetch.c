@@ -62,12 +62,23 @@ void (*fetch_cookies)(const char *host, char *out, int max);
 void (*fetch_setcookie)(const char *host, const char *v);
 #define REQMAX 12288
 static char reqbuf[REQMAX];
+// Agente de usuario. Bega Web se presenta como Bega; para el reproductor de YouTube (que solo sirve
+// su JavaScript moderno a navegadores que lo anuncian) usa el mismo texto que navigator.userAgent,
+// como hacen otros navegadores con sus listas de compatibilidad por web.
+#define UA_BEGA "Mozilla/5.0 (Bega OS) BegaWeb/1.2"
+#define UA_FULL "Mozilla/5.0 (Bega OS; BegaWeb) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+static int ends(const char *h, const char *d) { int a = ustrlen(h), b = ustrlen(d); return a >= b && !ustrcmp_(h + a - b, d) && (a == b || h[a - b - 1] == '.'); }
+const char *fetch_ua(const char *host, const char *path) {
+    if (ends(host, "youtube.com") || ends(host, "youtube-nocookie.com") || ends(host, "googlevideo.com") || ends(host, "ytimg.com") || ends(host, "googleapis.com") || ends(host, "gstatic.com")) return UA_FULL;
+    if (ends(host, "google.com") && path[0] == '/' && path[1] == 'j' && path[2] == 's' && path[3] == '/') return UA_FULL;
+    return UA_BEGA;
+}
 static void build(struct fetch *f, char *q, int *rl) {
     const int M = REQMAX - 1;
     q[0] = 0;
     ustrcpy(q, f->method[0] ? f->method : "GET", M); ustrcat(q, " ", M); ustrcat(q, f->path, M); ustrcat(q, " HTTP/1.1\r\nHost: ", M); ustrcat(q, f->host, M);
-    ustrcat(q, "\r\nUser-Agent: Mozilla/5.0 (Bega OS) BegaWeb/0.34\r\nAccept: */*\r\n"
-               "Accept-Encoding: gzip\r\nConnection: keep-alive\r\n", M);
+    ustrcat(q, "\r\nUser-Agent: ", M); ustrcat(q, fetch_ua(f->host, f->path), M);
+    ustrcat(q, "\r\nAccept: */*\r\nAccept-Encoding: gzip\r\nConnection: keep-alive\r\n", M);
     if (fetch_cookies) { char ck[1600]; ck[0] = 0; fetch_cookies(f->host, ck, sizeof ck); if (ck[0]) { ustrcat(q, "Cookie: ", M); ustrcat(q, ck, M); ustrcat(q, "\r\n", M); } }
     ustrcat(q, f->xhdr, M);
     int bl = f->pbody ? f->pblen : 0;

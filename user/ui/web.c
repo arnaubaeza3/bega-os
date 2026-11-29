@@ -773,11 +773,16 @@ static int query_param(const char *path, const char *name, char *out, int max) {
 static struct {
     int active, n, next, ready, fetching, req_id, req_busy, relayout, ran, failed;
     struct fetch f, rf;
+#define JREQ_MAX (16 << 20)
     char *html; int hlen;
     u64 last_layout, t_start;
     char req_url[400];
 } J;
+#define BEGA_APP_REFERER "https://io.github.arnaubaeza3.bega/"
+static int yt_embed(const char *host, const char *path);
+static void mse_close(void);
 static void js_stop(void) {
+    mse_close();
     if (J.active || bjs_active()) bjs_page_end();
     fetch_reset(&J.f); fetch_reset(&J.rf);
     if (J.html) { bjs_free(J.html); J.html = 0; }
@@ -793,6 +798,7 @@ static void js_status(void) {
 static void js_begin(const char *body, int bl) {
     js_stop();
     char url[300]; current_url(url);
+    bjs_set_referrer(yt_embed(W->host, W->path) ? BEGA_APP_REFERER : "");
     int n = bjs_page_begin(body, bl, url);
     if (n <= 0) { if (n == 0) bjs_page_end(); return; }
     J.active = 1; J.n = n; J.t_start = bega_time() / 1000000;
@@ -817,6 +823,7 @@ static int js_poll(void) {
         if (bjs_script_src(J.next, url, sizeof url)) {
             if (!J.fetching) { if (fetch_start(&J.f, url) == 0) J.fetching = 1; else { J.next++; J.failed++; continue; } }
             if (fetch_poll(&J.f)) break;                        // sigue descargando
+            { char nb[16]; logmsg("js-src: "); logmsg(url); logmsg(fetch_ok(&J.f) ? " ok " : " FALLO "); logmsg(itoa_u(nb, (u64)J.f.blen)); logmsg("\n"); }
             if (fetch_ok(&J.f) && J.f.blen > 0) { bjs_script_run_code(J.next, (const char *)J.f.body, J.f.blen); J.ran++; } else J.failed++;
             fetch_reset(&J.f); J.fetching = 0; J.next++;
         } else { bjs_script_run_inline(J.next); J.ran++; J.next++; }
@@ -825,24 +832,31 @@ static int js_poll(void) {
     if (J.next >= J.n && !J.ready) { bjs_page_ready(); J.ready = 1; js_status(); tdamage(); }
     // 2) temporizadores y promesas
     if (J.ready) bjs_tick();
+    { static char ln[300]; static int nl; while (bjs_take_log(ln, sizeof ln)) if (nl++ < 400) { logmsg("js: "); logmsg(ln); logmsg("\n"); } }   // al registro del sistema
     // 3) peticiones de red de la página (fetch / XMLHttpRequest), de una en una
     if (!J.req_busy) {
-        static char rq[10240];
-        if (bjs_take_request(&J.req_id, rq, sizeof rq)) {
+        static char rq[80 * 1024]; int rqn = 0;
+        if (bjs_take_request_bin(&J.req_id, rq, sizeof rq, &rqn)) {
             // "MÉTODO\nURL\nCabeceras (Nombre: valor\r\n...)\x01CUERPO"
             char *m = rq, *u = m; while (*u && *u != '\n') u++; if (*u) *u++ = 0;
             char *h = u; while (*h && *h != '\n') h++; if (*h) *h++ = 0;
             char *b = h; while (*b && *b != 1) b++; if (*b) *b++ = 0;
             ustrcpy(J.req_url, u, sizeof J.req_url);
-            static char jbody[8192]; int bl = ustrlen(b); if (bl > 8191) bl = 8191; mcpy(jbody, b, bl); jbody[bl] = 0;
+            static char jbody[64 * 1024]; int bl = (int)(rq + rqn - b); if (bl < 0) bl = 0; if (bl > (int)sizeof jbody - 1) bl = (int)sizeof jbody - 1; mcpy(jbody, b, bl); jbody[bl] = 0;
             ustrcpy(J.rf.method, (m[0] && m[0] != 'G') ? m : "", 8);
             J.rf.pbody = J.rf.method[0] ? jbody : 0; J.rf.pblen = J.rf.method[0] ? bl : 0;
             ustrcpy(J.rf.xhdr, h, sizeof J.rf.xhdr);
+            if (!has_sub(h, "Referer:") && ustrlen(J.rf.xhdr) + ustrlen(W->host) + 24 < (int)sizeof J.rf.xhdr) {   // como Chrome: el origen de la página
+                ustrcat(J.rf.xhdr, W->https ? "Referer: https://" : "Referer: http://", sizeof J.rf.xhdr); ustrcat(J.rf.xhdr, W->host, sizeof J.rf.xhdr); ustrcat(J.rf.xhdr, "/\r\n", sizeof J.rf.xhdr); }
+            if (!J.rf.buf) { J.rf.buf = ui_alloc((u64)JREQ_MAX + 16); if (J.rf.buf) J.rf.cap = JREQ_MAX; }   // trozos de vídeo de varios MB
             if (fetch_start(&J.rf, J.req_url) == 0) J.req_busy = 1; else bjs_request_done(J.req_id, 0, 0, 0, J.req_url);
         }
     } else if (!fetch_poll(&J.rf)) {
         int ok = fetch_ok(&J.rf);
-        bjs_request_done(J.req_id, ok ? (J.rf.code ? J.rf.code : 200) : 0, ok ? (const char *)J.rf.body : 0, ok ? J.rf.blen : 0, J.req_url);
+        char hj[120]; ustrcpy(hj, "{\"content-type\":\"", 120); int hl = ustrlen(hj);
+        for (int i = 0; J.rf.ctype[i] && hl < 110; i++) if (J.rf.ctype[i] != '"' && J.rf.ctype[i] != '\\') hj[hl++] = J.rf.ctype[i];
+        hj[hl] = 0; ustrcat(hj, "\"}", 120);
+        bjs_request_done2(J.req_id, ok ? (J.rf.code ? J.rf.code : 200) : 0, ok ? (const char *)J.rf.body : 0, ok ? J.rf.blen : 0, J.req_url, hj);
         fetch_reset(&J.rf); J.req_busy = 0;
     }
     // 4) lo que pide la página: navegar, avisos
@@ -1224,7 +1238,7 @@ void snd_stop(void); void snd_play(const short *pcm, int frames, int rate, int f
 void snd_pause(void); void snd_resume(void); int snd_present(void);
 enum { V_NONE, V_LOAD, V_PLAY, V_PAUSE, V_ERR, V_END };
 void web_audio_stop(void) { if (V.aud) { snd_stop(); bm_close(); V.pcm = 0; V.aud = 0; V.node = -1; V.state = V_NONE; } }
-static void vid_stop(void) { fetch_reset(&V.f); if (V.va) snd_stop(); V.va = 0; bv_close(); if (V.aud) { snd_stop(); bm_close(); V.pcm = 0; } V.aud = 0; V.node = -1; V.state = V_NONE; V.frame = 0; }
+static void vid_stop(void) { mse_close(); fetch_reset(&V.f); if (V.va) snd_stop(); V.va = 0; bv_close(); if (V.aud) { snd_stop(); bm_close(); V.pcm = 0; } V.aud = 0; V.node = -1; V.state = V_NONE; V.frame = 0; }
 static int vid_src(int node, char *out) {
     const char *s = rh_attr(node, "src");
     if (!s || !s[0]) for (int c = R.n[node].first; c >= 0; c = R.n[c].next) if (R.n[c].type == N_ELEM && R.n[c].tag == T_SOURCE) {
@@ -1242,8 +1256,11 @@ static void vid_begin(u64 now) {                                       // empeza
     if (V.va) { web_audio_stop(); snd_stop(); snd_play(pcm, fr, rate, 0); }
     V.state = V_PLAY; V.t0 = now;
 }
+static int is_mse_node(int node);
+void web_media_cmd(const char *cmd, double v);
 static void vid_click(int node) {
     u64 now = bega_time() / 1000000;
+    if (is_mse_node(node)) { int p; double o[10]; extern int web_media_state(double *); web_media_state(o); p = o[1] > 0; web_media_cmd(p ? "play" : "pause", 0); return; }
     if (V.node == node) {
         if (V.aud) {                                         // audio: el reloj lo lleva la tarjeta de sonido
             if (V.state == V_PLAY) { snd_pause(); V.state = V_PAUSE; }
@@ -1269,7 +1286,9 @@ static void vid_click(int node) {
     if (!V.f.buf || fetch_start(&V.f, url)) { V.state = V_ERR; ustrcpy(V.msg, "No se pudo empezar la descarga del vídeo.", 110); return; }
     V.state = V_LOAD;
 }
+static int mse_poll(void);
 static int vid_poll(void) {
+    if (mse_poll()) return 1;
     if (V.state == V_LOAD) {
         if (fetch_poll(&V.f)) { static u64 last; u64 n2 = bega_time() / 1000000; if (n2 - last > 250) { last = n2; wdamage(); } return 1; }
         if (fetch_ok(&V.f) && V.f.blen > 0 && V.aud) {
@@ -1300,13 +1319,102 @@ static int vid_poll(void) {
     return 0;
 }
 // Para el dibujo: la imagen actual del vídeo de ese nodo
+static const u32 *mse_video(int *w, int *h, int *state, int *pos, int *dur);
 const u32 *web_video(int node, int *w, int *h, int *state, int *pos, int *dur, const char **msg, int *kb) {
+    if (is_mse_node(node)) { *msg = ""; *kb = 0; return mse_video(w, h, state, pos, dur); }
     *state = V.node == node ? V.state : V_NONE;
     *w = V.w; *h = V.h; *msg = V.msg; *dur = V.dur; *kb = V.f.len / 1024;
     u64 now = bega_time() / 1000000;
     if (V.aud) { *pos = V.state == V_END ? V.dur : (V.state == V_PLAY || V.state == V_PAUSE) ? snd_pos() : 0; return 0; }
     *pos = V.state == V_PLAY ? vclock(now) : V.state == V_PAUSE ? V.tpause : V.state == V_END ? V.dur : 0;
     return V.node == node && V.state >= V_PLAY && V.state != V_ERR ? V.frame : 0;
+}
+
+// ---------------- Vídeo por streaming (MSE) ----------------
+static void mzero(void *p, int n) { unsigned char *q = p; while (n--) *q++ = 0; }
+// La página (YouTube, por ejemplo) mete los trozos de vídeo y sonido con MediaSource; aquí está el
+// reproductor: el reloj (lo lleva la tarjeta de sonido si hay audio), las esperas cuando faltan
+// datos, los saltos y la imagen del <video src="blob:bega-mse-...">.
+void snd_feed(const short *pcm, int frames, int shift);
+static struct { int on, paused, waiting, ended, va, arate, frames, w, h; double pos, a_t0; u64 t0; const u32 *frame; } M;
+static int is_mse_node(int node) {
+    if (!M.on || node < 0 || node >= R.nn || R.n[node].tag != T_VIDEO) return 0;
+    const char *s = rh_attr(node, "src"); return s && pfx(s, "blob:bega-mse");
+}
+static void mse_close(void) { if (!M.on) return; if (M.va) snd_stop(); bv_close(); mzero(&M, sizeof M); }
+void web_mse_open(void) { vid_stop(); bv_mse_open(); mzero(&M, sizeof M); M.on = 1; M.paused = 1; M.t0 = bega_time() / 1000000; }
+int web_mse_append(int kind, const unsigned char *d, long n) { if (!M.on) return -1; int r = bv_mse_append(kind, d, n); M.ended = 0; return r; }
+static double mse_now(u64 now) {                                       // posición en ms
+    if (M.va) return M.a_t0 + snd_pos();
+    if (M.paused || M.waiting) return M.pos;
+    return M.pos + (double)(now - M.t0);
+}
+void web_media_cmd(const char *cmd, double v) {
+    if (!M.on) return;
+    u64 now = bega_time() / 1000000;
+    if (!ustrcmp_(cmd, "play")) {
+        if (M.ended) { M.ended = 0; bv_mse_seek(0); M.pos = 0; if (M.va) { snd_stop(); M.va = 0; } }
+        if (M.paused) { M.paused = 0; M.t0 = now; if (M.va && !M.waiting) snd_resume(); }
+    } else if (!ustrcmp_(cmd, "pause")) {
+        if (!M.paused) { M.pos = mse_now(now); M.paused = 1; if (M.va) snd_pause(); }
+    } else if (!ustrcmp_(cmd, "seek")) {
+        if (M.va) { snd_stop(); M.va = 0; }
+        bv_mse_seek(v); M.pos = v * 1000; M.t0 = now; M.ended = 0; M.waiting = 1;
+    } else if (!ustrcmp_(cmd, "eos")) bv_mse_eos((int)v);
+    else if (!ustrcmp_(cmd, "duration")) bv_mse_set_duration(v);
+    else if (!ustrcmp_(cmd, "close")) mse_close();
+    wdamage();
+}
+// [tiempo s, en pausa, ancho, alto, esperando, terminado, duración s, hay imagen]
+int web_media_state(double *o) {
+    u64 now = bega_time() / 1000000;
+    o[0] = M.on ? mse_now(now) / 1000.0 : 0; o[1] = M.paused; o[2] = M.w; o[3] = M.h; o[4] = M.waiting; o[5] = M.ended;
+    o[6] = M.on ? bv_duration() / 1000.0 : 0; o[7] = M.frame != 0;
+    return M.on;
+}
+static int mse_poll(void) {
+    if (!M.on) return 0;
+    static u64 last; u64 now = bega_time() / 1000000;
+    if (now - last < 15) return 1;
+    last = now;
+    // sonido: se decodifica lo que va llegando y se le da a la tarjeta
+    int has_a = bv_mse_has(2) && snd_present();
+    const short *pcm; int fr = 0, rate = 0; double t0 = 0;
+    int ha = has_a && bv_mse_audio(&pcm, &fr, &rate, &t0);
+    if (ha) {
+        if (!M.va) {
+            int from = (int)((M.pos - t0) * rate / 1000); if (from < 0) from = 0; if (from > fr) from = fr;
+            web_audio_stop(); snd_stop(); snd_play(pcm, fr, rate, from); snd_feed(pcm, fr, 0);
+            M.va = 1; M.arate = rate; M.a_t0 = t0;
+            if (M.paused || M.waiting) snd_pause();
+        } else {
+            snd_feed(pcm, fr, 0); M.a_t0 = t0;
+            int played = snd_pos();                                   // ya sonado: quitar lo viejo (más de 20 s)
+            if (played > 40000) { int sh = (played - 20000) * rate / 1000; bv_mse_audio_trim(sh); bv_mse_audio(&pcm, &fr, &rate, &t0); snd_feed(pcm, fr, sh); M.a_t0 = t0; }
+        }
+    }
+    double t = mse_now(now);
+    int done = 0;
+    if (bv_mse_has(1)) { M.frame = bv_at((int)t, &done); bv_mse_size(&M.w, &M.h); }
+    // ¿faltan datos para seguir?
+    int need = 0;
+    if (bv_mse_has(1) && bv_mse_waiting()) need = 1;
+    if (has_a && !M.va) need = 1;
+    if (M.va && ha) { double end = M.a_t0 + (double)fr * 1000.0 / (M.arate ? M.arate : 1); if (end - t < 120 && !bv_mse_eos_on()) need = 1; }
+    if (!bv_mse_has(1) && !has_a) need = 1;
+    int dur = bv_duration();
+    double aend = M.va && ha ? M.a_t0 + (double)fr * 1000.0 / (M.arate ? M.arate : 1) : 1e18;
+    if (bv_mse_eos_on() && ((dur > 0 && t >= dur - 60) || t >= aend - 30)) { if (!M.ended) { M.ended = 1; M.pos = dur; if (!M.paused) { M.paused = 1; if (M.va) snd_pause(); } } need = 0; }
+    if (need && !M.waiting) { M.pos = t; M.waiting = 1; if (M.va && !M.paused) snd_pause(); }
+    else if (!need && M.waiting) { M.waiting = 0; M.pos = t; M.t0 = now; if (M.va && !M.paused) snd_resume(); }
+    if (!M.paused && !M.waiting && W && W->w) damage(W->w->x, W->w->y + 38 + TOOL_H, W->w->w, W->w->h - 38 - TOOL_H);
+    return 1;
+}
+static const u32 *mse_video(int *w, int *h, int *state, int *pos, int *dur) {
+    u64 now = bega_time() / 1000000;
+    *w = M.w; *h = M.h; *pos = (int)mse_now(now); *dur = bv_duration();
+    *state = M.ended ? V_END : M.paused ? V_PAUSE : M.waiting && !M.frame ? V_LOAD : V_PLAY;
+    return M.frame;
 }
 
 // ---------------- Carga ----------------
@@ -1832,11 +1940,19 @@ void web_ls_save(const char *origin, const char *json, int len) {
     if (len > 512 * 1024) return;                                   // como mucho 512 KB por web
     int f = data_file(nm, 1); if (f >= 0) { fs_write(f, json, len, 0); fs_mark_dirty(); }
 }
+static int yt_embed(const char *host, const char *path) {
+    return (!ustrcmp_(host, "www.youtube.com") || !ustrcmp_(host, "youtube.com") || !ustrcmp_(host, "www.youtube-nocookie.com")) && pfx(path, "/embed/");
+}
 static void build_req(void) {
     char *q = W->req; int M = sizeof W->req;
     ustrcpy(q, W->postlen ? "POST " : "GET ", M); ustrcat(q, W->path, M); ustrcat(q, " HTTP/1.1\r\nHost: ", M); ustrcat(q, W->host, M);
-    ustrcat(q, "\r\nUser-Agent: Mozilla/5.0 (Bega OS) BegaWeb/0.21\r\nAccept: text/html,text/plain;q=0.9,*/*;q=0.5\r\n"
+    int embed = yt_embed(W->host, W->path);
+    ustrcat(q, "\r\nUser-Agent: ", M); ustrcat(q, embed ? fetch_ua(W->host, W->path) : "Mozilla/5.0 (Bega OS) BegaWeb/1.2", M);
+    ustrcat(q, "\r\nAccept: text/html,text/plain;q=0.9,*/*;q=0.5\r\n"
                "Accept-Language: es-ES,es;q=0.9,en;q=0.7\r\nAccept-Encoding: gzip\r\nConnection: close\r\n", M);
+    // YouTube pide que quien muestra su reproductor se identifique con la cabecera Referer; las apps
+    // de escritorio usan https://<id de la app>. El de Bega Web es io.github.arnaubaeza3.bega.
+    if (embed) ustrcat(q, "Referer: " BEGA_APP_REFERER "\r\n", M);
     { char ck[1600]; cookies_for(W->host, ck, sizeof ck); if (ck[0] && ustrlen(q) + ustrlen(ck) + 16 < M) { ustrcat(q, "Cookie: ", M); ustrcat(q, ck, M); ustrcat(q, "\r\n", M); } }
     if (W->postlen) {
         char n[12]; ustrcat(q, "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: ", M); ustrcat(q, itoa_u(n, (u64)W->postlen), M);

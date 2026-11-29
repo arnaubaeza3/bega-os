@@ -203,7 +203,7 @@ static const char *YT_CSS =
     ".tt{font-size:16px;font-weight:500;line-height:22px;color:#0f0f0f;display:block;max-height:44px;overflow:hidden}"
     ".ch{color:#606060;font-size:14px;line-height:20px}.empty{padding:80px 24px;text-align:center;color:#606060;font-size:16px}"
     ".hello{font-size:24px;color:#0f0f0f;margin-bottom:8px}"
-    ".w{max-width:1000px;padding:24px}.big{position:relative;border-radius:12px;overflow:hidden;background:#000;aspect-ratio:16/9}"
+    ".w{max-width:1000px;padding:24px}.big{display:block;position:relative;border-radius:12px;overflow:hidden;background:#000;aspect-ratio:16/9}"
     ".big img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;opacity:.75}"
     ".pbtn{position:absolute;left:50%;top:50%;width:68px;height:48px;margin:-24px 0 0 -34px}"
     ".note{position:absolute;left:0;right:0;bottom:16px;text-align:center;color:#fff;font-size:14px}"
@@ -289,9 +289,12 @@ static int yt_watch(const char *path, const char *h, int n, struct sb *b) {
         if (!title[0]) { struct sb tb = { title, 0, 300 }; put(&tb, "Vídeo de YouTube"); }
     }
     head(b, title, YT_CSS); yt_header(b, ""); put(b, "<div class=\"w\">");
-    put(b, "<div class=\"big\">");
+    // Al pulsar, se abre el reproductor oficial de YouTube (la página /embed), que Bega ejecuta como un navegador
+    if (id[0]) { put(b, "<a class=\"big\" href=\"https://www.youtube.com/embed/"); put(b, id); put(b, "?autoplay=1\">"); }
+    else put(b, "<div class=\"big\">");
     if (id[0]) { put(b, "<img src=\"https://i.ytimg.com/vi/"); put(b, id); put(b, "/hqdefault.jpg\" alt=\"\">"); }
-    put(b, "<svg class=\"pbtn\" viewBox=\"0 0 68 48\"><rect width=\"68\" height=\"48\" rx=\"14\" fill=\"#ff0033\"/><polygon points=\"27,14 45,24 27,34\" fill=\"#fff\"/></svg><div class=\"note\">La reproducción de vídeos de YouTube aún no está disponible en Bega</div></div>");
+    put(b, "<svg class=\"pbtn\" viewBox=\"0 0 68 48\"><rect width=\"68\" height=\"48\" rx=\"14\" fill=\"#ff0033\"/><polygon points=\"27,14 45,24 27,34\" fill=\"#fff\"/></svg><div class=\"note\">Pulsa para verlo con el reproductor de YouTube</div>");
+    put(b, id[0] ? "</a>" : "</div>");
     put(b, "<div class=\"vt\">"); put_esc(b, title); put(b, "</div><div class=\"info\" style=\"margin-top:0\"><div class=\"av\">"); yt_initial(b, author);
     put(b, "</div><div><b style=\"font-size:16px\">"); put_esc(b, author); put(b, "</b><div class=\"ch\">");
     int any = 0;
