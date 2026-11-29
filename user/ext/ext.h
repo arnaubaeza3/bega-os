@@ -6,6 +6,8 @@ int  bf_face(int family, int bold, int italic);     // familia: 0 sin serifa, 1 
 void bf_metrics(int face, int px, int *asc, int *desc, int *lineh);
 const struct bglyph *bf_glyph(int face, int px, int cp);
 int  bf_kern64(int face, int px, int a, int b);
+int  bf_add(const unsigned char *data, int len);     // letra de una web (TTF, OTF o WOFF): nº de cara o -1
+void bf_web_reset(void);
 int  bimg_decode(const unsigned char *d, int n, int *w, int *h, int *alpha, unsigned **px);   // ARGB
 int  bimg_info(const unsigned char *d, int n, int *w, int *h);
 void bimg_free(void *p);

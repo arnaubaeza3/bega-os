@@ -27,7 +27,9 @@
 
 // ---------------- Letras ----------------
 #define NFACE 7
-static stbtt_fontinfo faces[NFACE];
+#define NWEB 24                                           // letras que trae la página (@font-face)
+static stbtt_fontinfo faces[NFACE + NWEB];
+static unsigned char *webdata[NWEB]; static int nweb;
 static int faces_ok;
 static int init_faces(void) {
     if (faces_ok) return faces_ok > 0;
@@ -36,12 +38,61 @@ static int init_faces(void) {
         if (!stbtt_InitFont(&faces[i], bega_ttf[i], stbtt_GetFontOffsetForIndex(bega_ttf[i], 0))) faces_ok = -1;
     return faces_ok > 0;
 }
+static void gc_clear(void);
+// WOFF 1.0 -> TrueType/OpenType (tablas comprimidas con zlib)
+static unsigned char *woff_to_sfnt(const unsigned char *d, int len, int *outlen) {
+    #define R32(p) ((unsigned)(p)[0] << 24 | (unsigned)(p)[1] << 16 | (unsigned)(p)[2] << 8 | (p)[3])
+    #define R16(p) ((unsigned)(p)[0] << 8 | (p)[1])
+    if (len < 44) return 0;
+    int nt = (int)R16(d + 12); unsigned total = R32(d + 16);
+    if (nt <= 0 || nt > 64 || total > 8u << 20 || 44 + nt * 20 > len) return 0;
+    unsigned char *o = calloc(1, total + 16); if (!o) return 0;
+    memcpy(o, d + 4, 4);                                       // flavor
+    o[4] = (unsigned char)(nt >> 8); o[5] = (unsigned char)nt;
+    int es = 1, lg = 0; while (es * 2 <= nt) { es *= 2; lg++; }
+    o[6] = (unsigned char)((es * 16) >> 8); o[7] = (unsigned char)(es * 16); o[8] = 0; o[9] = (unsigned char)lg;
+    o[10] = (unsigned char)((nt * 16 - es * 16) >> 8); o[11] = (unsigned char)(nt * 16 - es * 16);
+    unsigned off = 12 + (unsigned)nt * 16;
+    for (int i = 0; i < nt; i++) {
+        const unsigned char *e = d + 44 + i * 20;
+        unsigned toff = R32(e + 4), clen = R32(e + 8), olen = R32(e + 12);
+        if (toff + clen > (unsigned)len || off + olen > total) { free(o); return 0; }
+        unsigned char *dir = o + 12 + i * 16;
+        memcpy(dir, e, 4); memcpy(dir + 4, e + 16, 4);
+        dir[8] = (unsigned char)(off >> 24); dir[9] = (unsigned char)(off >> 16); dir[10] = (unsigned char)(off >> 8); dir[11] = (unsigned char)off;
+        memcpy(dir + 12, e + 12, 4);
+        if (clen < olen) { if (stbi_zlib_decode_buffer((char *)o + off, (int)olen, (const char *)d + toff, (int)clen) != (int)olen) { free(o); return 0; } }
+        else memcpy(o + off, d + toff, olen);
+        off += (olen + 3) & ~3u;
+    }
+    *outlen = (int)total; return o;
+    #undef R32
+    #undef R16
+}
+int bf_add(const unsigned char *data, int len) {           // devuelve la cara nueva (o -1)
+    if (!init_faces() || nweb >= NWEB || len < 12) return -1;
+    unsigned char *c = 0; int cl = len;
+    if (data[0] == 'w' && data[1] == 'O' && data[2] == 'F' && data[3] == 'F') c = woff_to_sfnt(data, len, &cl);
+    else if (data[0] == 'w' && data[1] == 'O' && data[2] == 'F' && data[3] == '2') return -1;   // WOFF2 (Brotli): todavía no
+    else { c = malloc((size_t)len); if (c) memcpy(c, data, (size_t)len); }
+    if (!c) return -1;
+    int off = stbtt_GetFontOffsetForIndex(c, 0);
+    if (off < 0 || !stbtt_InitFont(&faces[NFACE + nweb], c, off)) { free(c); return -1; }
+    webdata[nweb] = c; (void)cl;
+    return NFACE + nweb++;
+}
+void bf_web_reset(void) {                                   // página nueva: fuera sus letras
+    if (!nweb) return;
+    for (int i = 0; i < nweb; i++) { free(webdata[i]); webdata[i] = 0; }
+    nweb = 0; gc_clear();
+}
 int bf_face(int family, int bold, int italic) {          // 0 sans, 1 serif, 2 mono
     if (family == 2) return 6;
     if (family == 1) return bold ? 5 : 4;
     return bold ? (italic ? 3 : 1) : (italic ? 2 : 0);
 }
 void bf_metrics(int face, int px, int *asc, int *desc, int *lineh) {
+    if (face < 0 || face >= NFACE + nweb) face = 0;
     if (!init_faces()) { *asc = px * 4 / 5; *desc = px / 5; *lineh = px * 115 / 100; return; }
     int a, d, g; stbtt_GetFontVMetrics(&faces[face], &a, &d, &g);
     float s = stbtt_ScaleForMappingEmToPixels(&faces[face], (float)px);
@@ -52,6 +103,7 @@ void bf_metrics(int face, int px, int *asc, int *desc, int *lineh) {
 struct gent { unsigned long long key; struct bglyph g; };
 static struct gent *gc; static int gc_used;
 static unsigned char *gpool; static int gpool_used, gpool_cap;
+static void gc_clear(void) { if (gc) memset(gc, 0, GC_SIZE * sizeof *gc); gc_used = 0; gpool_used = 0; }
 static void *gpool_alloc(int n) {
     if (!gpool || gpool_used + n > gpool_cap) {
         gpool_cap = 1 << 20; gpool = malloc((size_t)gpool_cap); gpool_used = 0;
@@ -66,6 +118,7 @@ static int glyph_index(int *face, int cp) {
     return 0;
 }
 const struct bglyph *bf_glyph(int face, int px, int cp) {
+    if (face < 0 || face >= NFACE + nweb) face = 0;
     if (px < 4) px = 4;
     if (px > 200) px = 200;
     if (!init_faces()) return 0;
@@ -92,7 +145,7 @@ const struct bglyph *bf_glyph(int face, int px, int cp) {
     return g;
 }
 int bf_kern64(int face, int px, int a, int b) {
-    if (!init_faces() || face == 6) return 0;
+    if (!init_faces() || face == 6 || face >= NFACE + nweb) return 0;
     int k = stbtt_GetCodepointKernAdvance(&faces[face], a, b);
     if (!k) return 0;
     return (int)(k * stbtt_ScaleForMappingEmToPixels(&faces[face], (float)px) * 64);
