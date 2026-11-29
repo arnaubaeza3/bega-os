@@ -107,6 +107,8 @@ struct anim { u64 t0; int dur, dir; };
 struct win {
     int app, x, y, w, h, open, minimized;
     int show_perms, closing;          // closing: 1 cerrándose, 2 minimizándose (animación de salida)
+    int desk;                         // escritorio virtual (0..3)
+    int snap, rx, ry, rw, rh;         // snap: 0 libre, 1 izquierda, 2 derecha, 3 maximizada; r*: tamaño antes de encajar
     struct anim an;
     void *state;
 };

@@ -259,9 +259,33 @@ static void raise(int app) {
     zorder[j++] = app; nz = j; focus = app;
 }
 
+// ---- Escritorios virtuales y ventanas encajadas ----
+#define NDESK 4
+static int cur_desk; static u64 desk_osd_t;
+static int vis(struct win *w) { return w->open && !w->minimized && w->desk == cur_desk; }
+static void work_area(int *x, int *y, int *w, int *h) { *x = 8; *y = 8; *w = screen_w - 16; *h = screen_h - ISLA_H - 14 - 22; }
+static void win_snap(struct win *w, int how) {               // 1 mitad izquierda, 2 derecha, 3 pantalla completa, 0 volver
+    damage_win(w);
+    if (how && !w->snap) { w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h; }
+    int ax, ay, aw, ah; work_area(&ax, &ay, &aw, &ah);
+    if (how == 1) { w->x = ax; w->y = ay; w->w = aw / 2 - 4; w->h = ah; }
+    else if (how == 2) { w->x = ax + aw / 2 + 4; w->y = ay; w->w = aw / 2 - 4; w->h = ah; }
+    else if (how == 3) { w->x = ax; w->y = ay; w->w = aw; w->h = ah; }
+    else if (w->snap) { w->x = w->rx; w->y = w->ry; w->w = w->rw; w->h = w->rh; }
+    w->snap = how;
+    damage_win(w);
+}
+static void refocus(void);
+static void desk_switch(int d) {
+    if (d < 0 || d >= NDESK || d == cur_desk) return;
+    cur_desk = d; desk_osd_t = now_ms() ? now_ms() : 1;
+    refocus(); damage_all();
+}
 void win_open(int a) {
     struct win *w = &wins[a];
+    if (w->open && w->desk != cur_desk) { w->desk = cur_desk; damage_all(); }   // la ventana viene al escritorio actual
     if (!w->open) {
+        w->desk = cur_desk; w->snap = 0;
         w->app = a; w->open = 1; w->minimized = 0; w->show_perms = 0;
         w->w = apps[a].w; w->h = apps[a].h;
         if (w->w > screen_w - 40) w->w = screen_w - 40;
@@ -281,7 +305,7 @@ void win_open(int a) {
 }
 static void refocus(void) {
     focus = -1;
-    for (int i = nz - 1; i >= 0; i--) if (!wins[zorder[i]].minimized && !wins[zorder[i]].closing) { focus = zorder[i]; break; }
+    for (int i = nz - 1; i >= 0; i--) if (!wins[zorder[i]].minimized && !wins[zorder[i]].closing && wins[zorder[i]].desk == cur_desk) { focus = zorder[i]; break; }
 }
 // Cerrar o minimizar: primero la animación de salida; al terminar, se aplica
 static void win_leave(int a, int how) {
@@ -568,11 +592,30 @@ static void draw_launcher_anim(Surf *s) {
         fade_end(s, v * 255 / 256);
     }
 }
+static int snap_hint;
+static void draw_snap_hint(Surf *s) {                         // vista previa al llevar una ventana al borde
+    if (!snap_hint || drag < 0) return;
+    int ax, ay, aw, ah; work_area(&ax, &ay, &aw, &ah);
+    int x = ax, w = aw; if (snap_hint == 1) w = aw / 2 - 4; else if (snap_hint == 2) { x = ax + aw / 2 + 4; w = aw / 2 - 4; }
+    rrect(s, x, ay, w, ah, 14, accent, 40); rrect_line(s, x, ay, w, ah, 14, accent, 160);
+}
+static void draw_desk_osd(Surf *s) {                          // "Escritorio 2" al cambiar
+    if (!desk_osd_t) return;
+    u64 t = now_ms() - desk_osd_t; if (t > 900) { desk_osd_t = 0; return; }
+    int a = t < 650 ? 230 : (int)(230 * (900 - t) / 250);
+    int W = 260, H = 96, x = (screen_w - W) / 2, y = (screen_h - H) / 2 - 40;
+    rrect(s, x, y, W, H, 18, 0x1C1C20, a);
+    char b[32] = "Escritorio "; char nb[8]; ustrcat(b, itoa_u(nb, (u64)(cur_desk + 1)), 32);
+    text_c(s, &B16, x + W / 2, y + 22, b, C_TXT);
+    for (int i = 0; i < NDESK; i++) { int cx = x + W / 2 - 54 + i * 36; rrect(s, cx, y + 58, 28, 18, 5, i == cur_desk ? C_TXT : 0x48484E, a); }
+}
 static void draw_desktop(Surf *s) {
     blit(s, 0, 0, &wall, 0, 0, screen_w, screen_h);
     int v = anim_vis(&ian);                                    // entrada: el escritorio aparece suave
     if (fade_begin(s, 0, 0, 420, screen_h - ISLA_H - 40)) { draw_widget(s); if (ui_widgets_on) widgets_draw(s); fade_end(s, v * 255 / 256); }
-    for (int i = 0; i < nz; i++) if (!wins[zorder[i]].minimized) draw_window(s, &wins[zorder[i]]);
+    for (int i = 0; i < nz; i++) if (!wins[zorder[i]].minimized && wins[zorder[i]].desk == cur_desk) draw_window(s, &wins[zorder[i]]);
+    draw_snap_hint(s);
+    draw_desk_osd(s);
     if (v >= 256) draw_isla(s);
     else if (fade_begin(s, isla_x - 30, isla_y - 30, isla_w + 60, ISLA_H + 120)) {
         int off = (256 - v) * 60 / 256;
@@ -653,7 +696,7 @@ void present(void) {
 // ================= Teclado español =================
 static const char *km_n = "\0\0" "1234567890'\xA1" "\0\0" "qwertyuiop`+" "\0\0" "asdfghjkl\xF1\xB4\xBA" "\0\xE7" "zxcvbnm,.-";
 static const char *km_s = "\0\0" "!\"\xB7$%&/()=?\xBF" "\0\0" "QWERTYUIOP^*" "\0\0" "ASDFGHJKL\xD1\xA8\xAA" "\0\xC7" "ZXCVBNM;:_";
-static int shift, ctrl, altgr, caps;
+static int shift, ctrl, altgr, caps, alt;
 static int keymap(int code) {
     if (code == 57) return ' ';
     if (code == 86) return shift ? '>' : '<';
@@ -683,7 +726,7 @@ static struct win *win_at(int x, int y) {
     if (launcher || smenu) return 0;
     for (int i = nz - 1; i >= 0; i--) {
         struct win *w = &wins[zorder[i]];
-        if (w->minimized || w->closing || x < w->x || x >= w->x + w->w || y < w->y || y >= w->y + w->h) continue;
+        if (w->minimized || w->closing || w->desk != cur_desk || x < w->x || x >= w->x + w->w || y < w->y || y >= w->y + w->h) continue;
         return w;
     }
     return 0;
@@ -730,9 +773,14 @@ static void on_click(int x, int y) {
     if (!win_at(x, y) && ui_widgets_on && widgets_click(x, y)) return;      // tarjetas del escritorio
     for (int i = nz - 1; i >= 0; i--) {                     // de arriba a abajo
         struct win *w = &wins[zorder[i]];
-        if (w->minimized || w->closing || x < w->x || x >= w->x + w->w || y < w->y || y >= w->y + w->h) continue;
+        if (w->minimized || w->closing || w->desk != cur_desk || x < w->x || x >= w->x + w->w || y < w->y || y >= w->y + w->h) continue;
         if (focus != w->app) { raise(w->app); damage_win(w); }
         if (y < w->y + TITLE_H) {
+            static u64 last_t; static int last_app = -1;              // doble clic en la barra: pantalla completa
+            u64 tnow = now_ms();
+            int dbl = last_app == w->app && tnow - last_t < 400 && x < w->x + w->w - 70;
+            last_t = tnow; last_app = w->app;
+            if (dbl) { int kx, kw; perm_pill(w, &kx, &kw); if (!(x >= kx && x < kx + kw)) { win_snap(w, w->snap == 3 ? 0 : 3); last_app = -1; return; } }
             if (x >= w->x + w->w - 36) { win_close(w->app); return; }
             if (x >= w->x + w->w - 64) { win_minimize(w->app); return; }
             { int kx, kw; perm_pill(w, &kx, &kw);
@@ -757,6 +805,7 @@ static void on_key(int code, int val) {
     if (code == 42 || code == 54) { shift = val != 0; return; }
     if (code == 29 || code == 97) { ctrl = val != 0; return; }
     if (code == 100) { altgr = val != 0; return; }
+    if (code == 56) { alt = val != 0; return; }
     if (!val) return;
     if (code == 58) { caps = !caps; return; }
     int cp = keymap(code);
@@ -769,6 +818,19 @@ static void on_key(int code, int val) {
         if (login_msg_color == C_ERR) login_msg[0] = 0;
         damage(screen_w / 2 - 240, screen_h / 2 - 140, 480, 340);
         return;
+    }
+    if (ctrl && alt && !launcher) {                                // escritorios y ventanas
+        struct win *fw = focus >= 0 && wins[focus].open ? &wins[focus] : 0;
+        if (code == K_LEFT || code == K_RIGHT) {
+            int d = cur_desk + (code == K_LEFT ? -1 : 1); if (d < 0 || d >= NDESK) return;
+            if (shift && fw) { fw->desk = d; }                           // Ctrl+Alt+Mayús: llevarse la ventana
+            desk_switch(d); if (shift && fw) { raise(fw->app); damage_all(); }
+            return;
+        }
+        if (code >= 2 && code <= 5) { desk_switch(code - 2); return; }   // Ctrl+Alt+1..4
+        if (fw && code == K_UP) { win_snap(fw, fw->snap == 3 ? 0 : 3); return; }
+        if (fw && code == K_DOWN) { win_snap(fw, 0); return; }
+        if (fw && (code == 30 || code == 32)) { win_snap(fw, code == 30 ? 1 : 2); return; }   // Ctrl+Alt+A / D: mitades
     }
     if (ctrl && code == 57) { launcher_toggle(!launcher); return; }   // Ctrl+Espacio (la tecla Super, arriba)
     if (smenu && code == K_ESC) { smenu_toggle(0); return; }
@@ -870,6 +932,7 @@ int main(void) {
         if (web_poll()) busy = 1;                       // el navegador está cargando
         { extern int mei_animating(void); if (mei_animating()) busy = 1; }   // el núcleo de Mei se mueve
         if (state == ST_DESKTOP && widgets_poll()) busy = 1;
+        if (desk_osd_t) { busy = 1; damage(screen_w / 2 - 150, screen_h / 2 - 110, 300, 140); }   // aviso de escritorio
         extern int snd_poll(void), snd_state(void); snd_poll(); int sbusy = snd_state() == 1;   // alimentar el sonido
         int dirty = busy || dmg_any || cur_x != mx || cur_y != my;
         if (dirty && frame_now - last_present >= 16) {
@@ -898,7 +961,8 @@ int main(void) {
                 if (ev[i].code == 0) mx = ev[i].value * screen_w / 32768;
                 else if (ev[i].code == 1) my = ev[i].value * screen_h / 32768;
             } else if (ev[i].type == 1 && ev[i].code == 0x110) {
-                if (ev[i].value) on_click(mx, my); else drag = -1;
+                if (ev[i].value) on_click(mx, my);
+                else { if (drag >= 0 && snap_hint) { win_snap(&wins[drag], snap_hint); snap_hint = 0; damage_all(); } drag = -1; }
                 buttons = ev[i].value;
             } else if (ev[i].type == 1 && ev[i].code < 0x100) on_key(ev[i].code, ev[i].value);
             else if (ev[i].type == 0x20) on_tick();
@@ -917,6 +981,12 @@ int main(void) {
         }
         if (drag >= 0 && buttons) {                        // arrastrar ventana
             struct win *w = &wins[drag];
+            if (w->snap && (mx != omx || my != omy)) {        // al despegarla recupera su tamaño, bajo el ratón
+                int fx = drag_dx * 1000 / (w->w ? w->w : 1);
+                damage_win(w); w->snap = 0; w->w = w->rw; w->h = w->rh; drag_dx = fx * w->w / 1000; damage_win(w);
+            }
+            int hint = mx <= 2 ? 1 : mx >= screen_w - 3 ? 2 : my <= 2 ? 3 : 0;
+            if (hint != snap_hint) { snap_hint = hint; damage_all(); }
             int nx = mx - drag_dx, ny = my - drag_dy;
             if (ny < 0) ny = 0;
             if (nx != w->x || ny != w->y) { damage_win(w); w->x = nx; w->y = ny; damage_win(w); }
