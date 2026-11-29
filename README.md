@@ -844,6 +844,12 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
   - dice cuántas veces aparece y Esc cierra.
 - La búsqueda no distingue mayúsculas y se cierra sola al cambiar de página.
 
+### Versión 0.82 — Selector de ventanas (Alt+Tab) ✅
+
+- **Selector de ventanas**: con **Alt+Tab** (o Ctrl+Tab si la app no lo usa para sus pestañas) aparece en el centro una tira con los iconos grandes de las ventanas abiertas, ordenadas de la última usada a la primera.
+- Cada Tab avanza (Mayús+Tab retrocede); al soltar Alt se va a esa ventana, y si estaba minimizada vuelve. Esc cancela.
+- La Bienvenida y Ajustes → Escritorio enseñan el atajo nuevo.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
