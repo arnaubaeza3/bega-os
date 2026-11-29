@@ -564,6 +564,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Color de acento** (gris, azul, violeta, verde, naranja o rosa): avisos del reloj, vista previa al encajar ventanas, enlaces de "Borrar todo"...
 - Se guarda con los demás ajustes.
 
+### Versión 0.42 — Editor de texto y código ✅
+- **Nueva app Editor** (`user/ui/editor.c`, icono `</>` en el dock): números de línea, línea actual resaltada, **colores de sintaxis** para C, JavaScript y Python (palabras clave, cadenas, comentarios, números), sangría automática al pulsar Intro (y un nivel más tras `{` o `:`), Tab = 4 espacios, UTF-8, clic para colocar el cursor, rueda, Inicio/Fin/RePág/AvPág.
+- **Ctrl+S guarda**; un archivo nuevo va a Documentos. La barra de abajo dice línea, columna, lenguaje y si hay cambios sin guardar.
+- En **Archivos**, el botón "Abrir en Editor" abre el archivo de texto elegido.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
