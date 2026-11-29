@@ -1213,6 +1213,7 @@ static void on_key(int code, int val) {
     if (ctrl && !launcher && focus == APP_WEB && wins[APP_WEB].open) {   // pestañas, marcadores, historial
         extern int web_shortcut(int); if (web_shortcut(code)) { damage_win(&wins[APP_WEB]); return; }
     }
+    if (ctrl && (code == 46 || code == 45 || code == 47) && !launcher && focus == APP_FILES && wins[APP_FILES].open) { extern int files_clip(int); if (files_clip(code)) return; }
     if (ctrl && (code == 46 || code == 45 || code == 47)) { clip_key(code); return; }   // Ctrl+C / X / V
     if (ctrl && !launcher && focus == APP_TERMINAL && wins[APP_TERMINAL].open) {   // pestañas de la Terminal
         extern int term_shortcut(struct win *, int); if (term_shortcut(&wins[APP_TERMINAL], code)) { damage_win(&wins[APP_TERMINAL]); return; }

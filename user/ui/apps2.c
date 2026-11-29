@@ -10,7 +10,7 @@ static void button(Surf *s, int x, int y, int w, int h, const char *t, int on) {
 }
 
 // =================== Archivos ===================
-struct files { int dir, sel, scroll, kids[160], nk; int pv_node, pv_size, pv_w, pv_h; unsigned *pv; int edit, nl, confirm; char nm[64], msg[96]; };
+struct files { int dir, sel, scroll, kids[160], nk, sort; int pv_node, pv_size, pv_w, pv_h; unsigned *pv; int edit, nl, confirm; char nm[64], msg[96]; };
 int  bimg_decode(const unsigned char *d, int n, int *w, int *h, int *alpha, unsigned **px);
 void bimg_free(void *p);
 static int is_image(const struct fnode *n) {
@@ -48,19 +48,28 @@ void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     fill(s, x, y, ww, 52, C_PANEL2); fill(s, x, y + 52, ww, 1, C_LINE);
     button(s, x + 12, y + 10, 82, 32, "Subir", 0);
     button(s, x + 100, y + 10, 92, 32, "Inicio", 0);
+    static const char *SO[3] = { "Por nombre", "Por tamaño", "Recientes" };
+    button(s, x + 198, y + 10, 108, 32, SO[f->sort], 0);
     int bx = x + ww - 12 - 3 * 112;                                     // a la derecha: nueva carpeta, renombrar, eliminar
     button(s, bx, y + 10, 104, 32, "Nueva carpeta", f->edit == 1);
     button(s, bx + 112, y + 10, 104, 32, "Renombrar", f->edit == 2);
     button(s, bx + 224, y + 10, 104, 32, f->confirm ? "¿Seguro?" : "Eliminar", f->confirm);
     if (f->edit) {                                                       // escribir el nombre
-        rrect(s, x + 204, y + 10, bx - x - 216, 32, 10, C_BG, 255); rrect_line(s, x + 204, y + 10, bx - x - 216, 32, 10, C_TXT2, 255);
-        text(s, &F16, x + 216, y + 17, f->nl ? f->nm : (f->edit == 1 ? "Nombre de la carpeta" : "Nuevo nombre"), f->nl ? C_TXT : C_TXT3);
-        fill(s, x + 217 + (f->nl ? text_w(&F16, f->nm) : 0), y + 17, 1, 18, C_TXT);
-    } else if (f->msg[0]) text(s, &F16, x + 206, y + 17, f->msg, C_TXT2);
-    else { char p[200]; fs_path(f->dir, p, 200); while (ustrlen(p) > 4 && text_w(&F16, p) > bx - x - 220) { int k = 0; while (p[k + 1]) { p[k] = p[k + 1]; k++; } p[k] = 0; }
-        text(s, &F16, x + 206, y + 17, p, C_TXT2); }
+        rrect(s, x + 314, y + 10, bx - x - 326, 32, 10, C_BG, 255); rrect_line(s, x + 314, y + 10, bx - x - 326, 32, 10, C_TXT2, 255);
+        text(s, &F16, x + 326, y + 17, f->nl ? f->nm : (f->edit == 1 ? "Nombre de la carpeta" : "Nuevo nombre"), f->nl ? C_TXT : C_TXT3);
+        fill(s, x + 327 + (f->nl ? text_w(&F16, f->nm) : 0), y + 17, 1, 18, C_TXT);
+    } else if (f->msg[0]) text(s, &F16, x + 316, y + 17, f->msg, C_TXT2);
+    else { char p[200]; fs_path(f->dir, p, 200); while (ustrlen(p) > 4 && text_w(&F16, p) > bx - x - 330) { int k = 0; while (p[k + 1]) { p[k] = p[k + 1]; k++; } p[k] = 0; }
+        text(s, &F16, x + 316, y + 17, p, C_TXT2); }
     // lista
     f->nk = fs_children(f->dir, f->kids, 160);
+    if (f->sort) for (int i = 1; i < f->nk; i++) {                  // orden: 1 tamaño, 2 más recientes (carpetas siempre primero)
+        int v = f->kids[i], j = i - 1; struct fnode *b = fs_node(v);
+        while (j >= 0) { struct fnode *a = fs_node(f->kids[j]);
+            int before = a->dir != b->dir ? a->dir : f->sort == 1 ? a->size >= b->size : a->mtime >= b->mtime;
+            if (before) break; f->kids[j + 1] = f->kids[j]; j--; }
+        f->kids[j + 1] = v;
+    }
     int ly = y + 60, lh = hh - 60, rows = lh / FROW;
     if (f->scroll > f->nk - rows) f->scroll = f->nk - rows; if (f->scroll < 0) f->scroll = 0;
     if (!f->nk) text(s, &F16, x + 20, ly + 10, "Carpeta vacía", C_TXT3);
@@ -89,6 +98,8 @@ void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         text(s, &F16, px, ly + 96, b, C_TXT3);
         char ds[120]; fs_disk_status(ds, 120); text(s, &F16, px, ly + 118, ds, C_TXT3);
         text(s, &F16, px, ly + 140, "En la Terminal: ls, cd, mkdir, eco hola > a.txt", C_TXT3);
+        text(s, &F16, px, ly + 178, "Flechas para moverte, Intro para abrir.", C_TXT3);
+        text(s, &F16, px, ly + 200, "Ctrl+C / Ctrl+X y Ctrl+V copian o mueven archivos.", C_TXT3);
         return;
     }
     text(s, &B16, px, ly + 8, sn->name, C_TXT);
@@ -153,6 +164,17 @@ void files_key(struct win *w, int cp, int code) {
     } else if (code == 60) { struct fnode *n = fs_node(f->sel); if (n) { f->edit = 2; ustrcpy(f->nm, n->name, 64); f->nl = ustrlen(f->nm); } }   // F2
     else if (code == 111) { if (f->confirm) { files_delete(f); f->confirm = 0; } else f->confirm = 1; }        // Supr (dos veces)
     else if (code == K_BACKSPACE) { struct fnode *n = fs_node(f->dir); if (n && n->parent >= 0) { f->sel = f->dir; f->dir = n->parent; f->scroll = 0; } }
+    else if (code == K_UP || code == K_DOWN) {                       // flechas: elegir
+        int i = -1; for (int k = 0; k < f->nk; k++) if (f->kids[k] == f->sel) i = k;
+        i = code == K_UP ? (i <= 0 ? 0 : i - 1) : (i + 1 < f->nk ? i + 1 : f->nk - 1);
+        if (i >= 0 && i < f->nk) { f->sel = f->kids[i]; int rows = (w->h - 38 - 7 - 60) / FROW; if (i < f->scroll) f->scroll = i; if (i >= f->scroll + rows) f->scroll = i - rows + 1; }
+    }
+    else if (code == K_ENTER) {                                       // Intro: entrar en la carpeta o abrir el archivo
+        struct fnode *n = fs_node(f->sel);
+        if (n && n->dir) { f->dir = f->sel; f->sel = -1; f->scroll = 0; }
+        else if (n && is_image(n)) { }
+        else if (n) { editor_open_node(f->sel); return; }
+    }
     damage_win(w);
 }
 void files_click(struct win *w, int x, int y) {
@@ -169,6 +191,7 @@ void files_click(struct win *w, int x, int y) {
     if (y < 52) {
         if (inr(x, y, 12, 10, 82, 32)) { struct fnode *n = fs_node(f->dir); if (n && n->parent >= 0) { f->sel = f->dir; f->dir = n->parent; f->scroll = 0; } }
         else if (inr(x, y, 100, 10, 92, 32)) { f->dir = fs_home(); f->sel = -1; f->scroll = 0; }
+        else if (inr(x, y, 198, 10, 108, 32)) f->sort = (f->sort + 1) % 3;
         damage_win(w); return;
     }
     { struct fnode *sn = fs_node(f->sel); int pw = w->w - 2 - FLIST_W - 24;
@@ -183,6 +206,31 @@ void files_click(struct win *w, int x, int y) {
         }
     }
     damage_win(w);
+}
+// Copiar / cortar y pegar archivos (Ctrl+C, Ctrl+X, Ctrl+V con Archivos delante)
+static int fclip = -1, fcut;
+int files_clip(int code) {
+    if (!FW || !FW->state) return 0;
+    struct files *f = FW->state;
+    if (code != 47) {
+        struct fnode *n = fs_node(f->sel); if (!n || f->sel == fs_home()) { ustrcpy(f->msg, "Elige primero un archivo o una carpeta.", 96); damage_win(FW); return 1; }
+        fclip = f->sel; fcut = code == 45; ustrcpy(f->msg, fcut ? "Cortado: " : "Copiado: ", 96); ustrcat(f->msg, n->name, 96); ustrcat(f->msg, " (Ctrl+V para pegar)", 96);
+        damage_win(FW); return 1;
+    }
+    struct fnode *n = fs_node(fclip); if (!n || !n->used) { ustrcpy(f->msg, "No hay nada que pegar.", 96); damage_win(FW); return 1; }
+    char nm[64]; ustrcpy(nm, n->name, 64);
+    if (fs_lookup(f->dir, nm) >= 0) {                                 // mismo nombre: «nombre (copia).ext»
+        if (fcut && n->parent == f->dir) { ustrcpy(f->msg, "Ya está en esta carpeta.", 96); damage_win(FW); return 1; }
+        int dot = -1; for (int i = 0; nm[i]; i++) if (nm[i] == '.') dot = i;
+        char ext[16] = ""; if (dot > 0) { ustrcpy(ext, nm + dot, 16); nm[dot] = 0; }
+        ustrcat(nm, " (copia)", 64); ustrcat(nm, ext, 64);
+        for (int k = 2; fs_lookup(f->dir, nm) >= 0 && k < 50; k++) { char z[8]; ustrcpy(nm, n->name, 64); if (dot > 0) nm[dot] = 0; ustrcat(nm, " (copia ", 64); ustrcat(nm, itoa_u(z, (u64)k), 64); ustrcat(nm, ")", 64); ustrcat(nm, ext, 64); }
+    }
+    int r = fcut ? fs_move(fclip, f->dir, nm) : fs_copy(fclip, f->dir, nm);
+    if (r == -3) ustrcpy(f->msg, "No puedes meter una carpeta dentro de sí misma.", 96);
+    else if (r < 0) ustrcpy(f->msg, "No se puede pegar aquí.", 96);
+    else { ustrcpy(f->msg, fcut ? "Movido aquí: " : "Pegado: ", 96); ustrcat(f->msg, nm, 96); f->sel = fs_lookup(f->dir, nm); if (fcut) fclip = -1; fs_mark_dirty(); }
+    damage_win(FW); return 1;
 }
 void files_scroll(struct win *w, int d) { struct files *f = w->state; f->scroll -= d; damage_win(w); }
 

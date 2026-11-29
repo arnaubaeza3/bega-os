@@ -161,6 +161,7 @@ int fs_move(int node, int np, const char *name) {
 }
 int fs_copy(int node, int np, const char *name) {
     if (read_only(np)) return -2;
+    if (N[node].dir) for (int i = np; i >= 0; i = N[i].parent) if (i == node) return -3;   // una carpeta dentro de sí misma
     if (child(np, name) >= 0) return -1;
     int c = new_node(name, np, N[node].dir); if (c < 0) return -4;
     if (!N[node].dir) { if (N[node].size) fs_write(c, N[node].data, N[node].size, 0); return 0; }
