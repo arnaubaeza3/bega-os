@@ -94,7 +94,8 @@ void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
             for (int xx = ox > s->cx0 ? ox : s->cx0; xx < ox + tw && xx < s->cx1; xx++) { u32 c = src[(long)(xx - ox) * f->pv_w / tw]; dst[xx] = c & 0xFFFFFF; }
         }
         char b[48], z[16]; ustrcpy(b, itoa_u(z, (u64)f->pv_w), 48); ustrcat(b, " × ", 48); ustrcat(b, itoa_u(z, (u64)f->pv_h), 48);
-        text(s, &F16, px + pw - text_w(&F16, b), ly + 8, b, C_TXT3);
+        button(s, px + pw - 150, ly + 2, 150, 30, "Usar como fondo", 0);
+        text(s, &F16, px + pw - 164 - text_w(&F16, b), ly + 8, b, C_TXT3);
         return;
     }
     button(s, px + pw - 150, ly + 2, 150, 30, "Abrir en Editor", 0);
@@ -118,7 +119,8 @@ void files_click(struct win *w, int x, int y) {
         damage_win(w); return;
     }
     { struct fnode *sn = fs_node(f->sel); int pw = w->w - 2 - FLIST_W - 24;
-      if (sn && !sn->dir && !is_image(sn) && inr(x, y, FLIST_W + 12 + pw - 150, 62, 150, 30)) { editor_open_node(f->sel); return; } }
+      if (sn && !sn->dir && !is_image(sn) && inr(x, y, FLIST_W + 12 + pw - 150, 62, 150, 30)) { editor_open_node(f->sel); return; }
+      if (sn && is_image(sn) && inr(x, y, FLIST_W + 12 + pw - 150, 62, 150, 30)) { extern void ui_wallpaper_image(int); ui_wallpaper_image(f->sel); return; } }
     if (x < FLIST_W) {
         int i = f->scroll + (y - 60) / FROW;
         if (y >= 60 && i >= 0 && i < f->nk) {

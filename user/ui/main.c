@@ -99,7 +99,34 @@ static void damage_all(void) { damage(0, 0, screen_w, screen_h); }
 // ---------- Fondo Grafito: carbón casi liso, con una luz muy suave arriba ----------
 int ui_wallpaper = 0, ui_widgets_on = 1;
 static const u32 wall_glow[] = { 0x2A2A2F, 0x1E2A4A, 0x1F3D3A, 0x4A2A2A, 0x22351F };
+// Fondo con una foto tuya (Archivos → «Usar como fondo»): se guarda en ~/.fondo
+int  bimg_decode(const unsigned char *d, int n, int *w, int *h, int *alpha, unsigned **px);
+void bimg_free(void *p);
+static int photo_wallpaper(void) {
+    int f = fs_lookup(fs_home(), ".fondo"); struct fnode *n = f >= 0 ? fs_node(f) : 0;
+    if (!n || !n->data || n->size < 8) return 0;
+    int iw, ih, a; unsigned *px = 0;
+    if (bimg_decode((const unsigned char *)n->data, n->size, &iw, &ih, &a, &px) || !px || iw < 1 || ih < 1) return 0;
+    int W = screen_w, H = screen_h;
+    long sw = (long)iw * H, sh = (long)ih * W;                  // «cubrir»: llena la pantalla y recorta lo que sobra
+    int cw, ch; if (sw > sh) { ch = ih; cw = (int)((long)ih * W / H); } else { cw = iw; ch = (int)((long)iw * H / W); }
+    int ox = (iw - cw) / 2, oy = (ih - ch) / 2;
+    for (int y = 0; y < H; y++) {
+        u32 *row = wall.px + (long)y * wall.stride; const unsigned *src = px + (long)(oy + (long)y * ch / H) * iw + ox;
+        for (int x = 0; x < W; x++) row[x] = mix(src[(long)x * cw / W] & 0xFFFFFF, 0x000000, 70);   // un poco oscurecida: el texto se lee
+    }
+    bimg_free(px);
+    return 1;
+}
+void ui_wallpaper_image(int node) {
+    struct fnode *n = fs_node(node); if (!n || !n->data) return;
+    int h = fs_home(), e; int f = fs_lookup(h, ".fondo"); if (f < 0) f = fs_create(h, ".fondo", 0, &e);
+    if (f < 0 || fs_write(f, n->data, n->size, 0) < 0) { notify("Fondo", "No se pudo guardar la imagen."); return; }
+    ui_set_wallpaper(5);
+    if (ui_wallpaper != 5) notify("Fondo", "No se puede usar esta imagen como fondo.");
+}
 static void make_wallpaper(void) {
+    if (ui_wallpaper == 5) { if (photo_wallpaper()) { blit(&login_bg, 0, 0, &wall, 0, 0, screen_w, screen_h); return; } ui_wallpaper = 0; }
     int W = screen_w, H = screen_h, cx = W / 2, cy = -H / 3, R = W;
     u32 glow = wall_glow[ui_wallpaper % 5]; int strength = ui_wallpaper ? 1 : 3;   // los de color, bien visibles
     for (int y = 0; y < H; y++) {
@@ -701,7 +728,7 @@ static void smenu_toggle(int on) {
     smenu_damage();
 }
 static void power_now(int reboot);
-void ui_set_wallpaper(int k) { ui_wallpaper = k; make_wallpaper(); damage_all(); fs_set[0] = k + 1; fs_mark_dirty(); }
+void ui_set_wallpaper(int k) { ui_wallpaper = k; make_wallpaper(); damage_all(); fs_set[0] = ui_wallpaper + 1; fs_mark_dirty(); }
 void ui_set_theme(int theme, int acc) {
     if (theme < 0 || theme > 1) theme = 0; if (acc < 0 || acc > 5) acc = 0;
     ui_theme = theme; ui_accent = acc;
@@ -886,7 +913,7 @@ static void desktop_enter(void) {
     { extern void snd_chime(void); snd_chime(); }            // sonido de bienvenida
     info_refresh();
     fs_init(info.user);                                   // archivos (y ajustes) desde el disco, si lo hay
-    if (fs_set[0] > 0 && fs_set[0] <= 5 && fs_set[0] - 1 != ui_wallpaper) { ui_wallpaper = fs_set[0] - 1; make_wallpaper(); }
+    if (fs_set[0] > 0 && fs_set[0] <= 6 && fs_set[0] - 1 != ui_wallpaper) { ui_wallpaper = fs_set[0] - 1; make_wallpaper(); }
     if (fs_set[1]) ui_widgets_on = fs_set[1] == 1;
     if (fs_set[2] > 0 && fs_set[2] <= 101) cc_vol = fs_set[2] - 1;
     if (fs_set[4] > 0) ui_set_theme((fs_set[4] - 1) & 1, (fs_set[4] - 1) >> 1);
