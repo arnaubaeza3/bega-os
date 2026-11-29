@@ -1155,6 +1155,15 @@ Tercera versión de **pulido**, a partir de un fallo de las pruebas de la 0.97:
 - Corregido: en `::before`/`::after` las propiedades de letra se aplicaban dos veces.
 - Más tiempo para los scripts grandes (el reproductor de YouTube pesa ~2 MB) antes de cortarlos.
 
+### Versión 1.4 — Barra de direcciones, reproductor de YouTube y consola ✅
+
+- **Barra de direcciones editable**: al pulsarla sale la dirección actual seleccionada (escribir la sustituye) y se puede mover el cursor con ← →, Inicio, Fin, borrar con Retroceso y Supr, como en Chrome.
+- **Reproductor de YouTube completo a la vista**: miniatura del vídeo, título, botón rojo, compartir y «Ver en YouTube». Los iconos SVG heredan el `fill` del HTML que los contiene (`fill: currentcolor`) y un `fill=""` vacío ya no los vuelve invisibles.
+- **El clic en un vídeo de la página llega a su JavaScript**: los reproductores por streaming (YouTube) reciben el clic en vez del aviso «Este vídeo no tiene una dirección que Bega pueda abrir».
+- **Consola de la página**: pulsando «JS … · N errores» en la barra se abre un panel con lo último que ha escrito la web (errores en rojo).
+- **YouTube: botón «Iniciar sesión»** arriba a la derecha, que abre el inicio de sesión de Google.
+- Bega Render: el fondo de los elementos en línea (`<code>`, `<mark>`, etiquetas…) se pinta debajo del texto; antes lo tapaba y se veían cajas vacías.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
