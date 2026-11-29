@@ -777,16 +777,29 @@ static void draw_launcher_anim(Surf *s) {
     }
 }
 
+// ---- Luz nocturna: tonos cálidos (menos azul) para la noche. 0 no, 1 sí, 2 automática (21:00-7:00) ----
+int ui_night_mode; static int night_on;
+static int night_should(void) {
+    if (ui_night_mode == 1) return 1; if (ui_night_mode != 2) return 0;
+    char t[16]; clock_str(t, 0); if (t[0] < '0' || t[0] > '9') return 0;
+    int h = (t[0] - '0') * 10 + (t[1] - '0'); return h >= 21 || h < 7;
+}
+static void night_update(void) { int n = night_should(); if (n != night_on) { night_on = n; damage_all(); } }
+void ui_set_night(int m) { ui_night_mode = m; fs_set[3] = (fs_set[3] & 7) | (m << 3); fs_mark_dirty(); night_update(); }
+static void night_tint(Surf *s, int x0, int y0, int x1, int y1) {
+    for (int y = y0; y < y1; y++) { u32 *p = s->px + (long)y * s->stride + x0;
+        for (int x = x0; x < x1; x++, p++) { u32 c = *p; u32 r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255; *p = r << 16 | (g * 225 >> 8) << 8 | (b * 165 >> 8); } }
+}
 // ---- Centro de control (clic en el reloj del dock) ----
 static int ccen, cc_vol = 80, cc_mute, cc_drag;
 #define CC_W 380
 static void cc_rect(int *x, int *y, int *h) {
-    *h = 300 + (nnot ? (nnot < 5 ? nnot : 5) * 58 : 46);
+    *h = 370 + (nnot ? (nnot < 5 ? nnot : 5) * 58 : 46);
     *x = isla_x + isla_w - CC_W; if (*x + CC_W > screen_w - 10) *x = screen_w - 10 - CC_W; if (*x < 10) *x = 10;
     *y = isla_y - 12 - *h;
 }
 static void cc_damage(void) { int x, y, h; cc_rect(&x, &y, &h); damage(x - 30, y - 30, CC_W + 60, h + 60); }
-static void cc_apply_volume(void) { extern void snd_volume(int); snd_volume(cc_mute ? 0 : cc_vol); fs_set[2] = cc_vol + 1; fs_set[3] = (cc_mute ? 2 : 1) | (dnd ? 4 : 0); fs_mark_dirty(); }
+static void cc_apply_volume(void) { extern void snd_volume(int); snd_volume(cc_mute ? 0 : cc_vol); fs_set[2] = cc_vol + 1; fs_set[3] = (cc_mute ? 2 : 1) | (dnd ? 4 : 0) | (ui_night_mode << 3); fs_mark_dirty(); }
 // Para Mei: 0 volumen fijo, 1 subir/bajar, 2 silencio, 3 no molestar, 4 captura
 int ui_mei_ctl(int what, int v) {
     if (what == 0 || what == 1) { cc_vol = what ? cc_vol + v : v; if (cc_vol < 0) cc_vol = 0; if (cc_vol > 100) cc_vol = 100; if (what == 0 || v) cc_mute = 0; cc_apply_volume(); cc_damage(); return cc_vol; }
@@ -818,8 +831,10 @@ static void draw_ccen(Surf *s) {
     char b[40], n[16]; ustrcpy(b, "Escritorio ", 40); ustrcat(b, itoa_u(n, (u64)(cur_desk + 1)), 40); ustrcat(b, " de 4", 40);
     cc_tile(s, x + 18, y + 118, tw, "Escritorios", b, 0);
     cc_tile(s, x + 28 + tw, y + 118, tw, "Widgets", ui_widgets_on ? "Visibles" : "Ocultos", ui_widgets_on);
+    cc_tile(s, x + 18, y + 188, tw, "Luz nocturna", ui_night_mode == 1 ? "Activada" : ui_night_mode == 2 ? "Automática (21-7 h)" : "Desactivada", ui_night_mode != 0);
+    cc_tile(s, x + 28 + tw, y + 188, tw, "Captura", "Guardar la pantalla", 0);
     // volumen
-    int vy = y + 196;
+    int vy = y + 266;
     text(s, &F16, x + 18, vy, "Volumen", C_TXT2);
     ustrcpy(b, itoa_u(n, (u64)cc_vol), 40); ustrcat(b, " %", 40); text(s, &F16, x + CC_W - 18 - text_w(&F16, b), vy, b, C_TXT3);
     int sx = x + 18, sw = CC_W - 36, sy = vy + 30;
@@ -827,7 +842,7 @@ static void draw_ccen(Surf *s) {
     int f = sw * cc_vol / 100; if (f > 0) rrect(s, sx, sy, f, 8, 4, cc_mute ? C_TXT3 : C_TXT, 255);
     rrect(s, sx + f - 9, sy - 5, 18, 18, 9, 0xFFFFFF, 255);
     // notificaciones
-    int ny = y + 258;
+    int ny = y + 328;
     fill(s, x + 18, ny - 8, CC_W - 36, 1, C_LINE);
     text(s, &B16, x + 18, ny + 4, "Notificaciones", C_TXT);
     if (nnot) text(s, &F16, x + CC_W - 18 - text_w(&F16, "Borrar todo"), ny + 4, "Borrar todo", accent);
@@ -848,8 +863,9 @@ static int cc_click(int px, int py) {                          // 1 si el clic e
     int tw = (CC_W - 36 - 10) / 2, rx = px - x, ry = py - y;
     if (ry >= 48 && ry < 108) { if (rx < 18 + tw) { dnd = !dnd; cc_apply_volume(); } else { cc_mute = !cc_mute; cc_apply_volume(); } }
     else if (ry >= 118 && ry < 178) { if (rx < 18 + tw) desk_switch((cur_desk + 1) % NDESK); else ui_set_widgets(!ui_widgets_on); }
-    else if (ry >= 214 && ry < 246) { int v = (rx - 18) * 100 / (CC_W - 36); if (v < 0) v = 0; if (v > 100) v = 100; cc_vol = v; cc_mute = 0; cc_apply_volume(); cc_drag = 1; }
-    else if (ry >= 258 && ry < 290 && nnot && rx > CC_W - 18 - text_w(&F16, "Borrar todo")) { nnot = 0; unread = 0; }
+    else if (ry >= 188 && ry < 248) { if (rx < 18 + tw) ui_set_night((ui_night_mode + 1) % 3); else { cc_toggle(0); screenshot(); return 1; } }
+    else if (ry >= 284 && ry < 316) { int v = (rx - 18) * 100 / (CC_W - 36); if (v < 0) v = 0; if (v > 100) v = 100; cc_vol = v; cc_mute = 0; cc_apply_volume(); cc_drag = 1; }
+    else if (ry >= 328 && ry < 360 && nnot && rx > CC_W - 18 - text_w(&F16, "Borrar todo")) { nnot = 0; unread = 0; }
     cc_damage(); return 1;
 }
 static int snap_hint;
@@ -919,7 +935,7 @@ static void desktop_enter(void) {
     if (fs_set[2] > 0 && fs_set[2] <= 101) cc_vol = fs_set[2] - 1;
     if (fs_set[4] > 0) ui_set_theme((fs_set[4] - 1) & 1, (fs_set[4] - 1) >> 1);
     isla_layout();                                       // apps instaladas desde la Tienda
-    if (fs_set[3]) { cc_mute = (fs_set[3] & 3) == 2; dnd = (fs_set[3] & 4) != 0; }
+    if (fs_set[3]) { cc_mute = (fs_set[3] & 3) == 2; dnd = (fs_set[3] & 4) != 0; ui_night_mode = (fs_set[3] >> 3) & 3; night_update(); }
     if (fs_set[7] > 0) ui_autolock = fs_set[7] - 1;
     last_input = now_ms();
     { extern void snd_volume(int); snd_volume(cc_mute ? 0 : cc_vol); }
@@ -958,6 +974,7 @@ void present(void) {
             else if (state == ST_DESKTOP) draw_desktop(&back);
             else draw_off(&back, state == ST_OFF);
             s_noclip(&back);
+            if (night_on) night_tint(&back, x0, y0, x1, y1);
             u64 t1 = bega_time();
             s_clip(&fb, x0, y0, x1, y1);
             blit(&fb, x0, y0, &back, x0, y0, x1 - x0, y1 - y0);   // solo la zona cambiada
@@ -1190,6 +1207,7 @@ int cpu_pct[16];
 static u64 last_idle[16], last_up;
 static void on_tick(void) {
     info_refresh();
+    night_update();
     if (state == ST_DESKTOP && ui_autolock > 0 && last_input && now_ms() - last_input > (u64)ui_autolock * 60000) {
         extern int snd_state(void);
         if (snd_state() != 1) { sys_action(0); ustrcpy(login_msg, "Bloqueada por inactividad", 96); login_msg_color = C_TXT2; }   // con música sonando, no

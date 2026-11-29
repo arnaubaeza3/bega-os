@@ -315,6 +315,11 @@ static int actions(const char *q, char *out, int max) {
         if (m > 0 && (has(q, "minutos") || has(q, "min"))) { ui_set_autolock(m); char n2[12]; ustrcpy(out, "Vale: se bloqueará tras ", max); ustrcat(out, itoa_u(n2, (u64)m), max); ustrcat(out, m == 1 ? " minuto sin usarla." : " minutos sin usarla.", max); return 1; }
         extern void ui_system(int); ui_system(0); ustrcpy(out, "Pantalla bloqueada.", max); return 1;
     }
+    if (has(q, "luz nocturna") || has(q, "modo noche") || has(q, "luz calida")) {
+        extern void ui_set_night(int); int off = has(q, "quita") || has(q, "desactiva") || has(q, "apaga"), aut = has(q, "automatica") || has(q, "auto");
+        ui_set_night(off ? 0 : aut ? 2 : 1);
+        ustrcpy(out, off ? "Luz nocturna desactivada." : aut ? "Luz nocturna automática: de 21:00 a 7:00." : "Luz nocturna activada: tonos más cálidos para tus ojos.", max); return 1;
+    }
     if (has(q, "modo oscuro") || has(q, "tema oscuro")) { ui_set_theme(0, ui_accent); ustrcpy(out, "Tema oscuro puesto.", max); return 1; }
     if (has(q, "modo claro") || has(q, "tema claro")) { ui_set_theme(1, ui_accent); ustrcpy(out, "Tema claro puesto.", max); return 1; }
     if (has(q, "captura") || has(q, "pantallazo")) { ui_mei_ctl(4, 0); ustrcpy(out, "Captura hecha. La tienes en Imágenes.", max); return 1; }
