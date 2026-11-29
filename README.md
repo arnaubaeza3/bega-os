@@ -1,3 +1,21 @@
+<p align="center">
+  <img src="docs/img/banner.png" alt="Bega OS: un sistema operativo hecho desde cero" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/arnaubaeza3/bega-os/releases/latest"><img src="https://img.shields.io/github/v/release/arnaubaeza3/bega-os?label=versi%C3%B3n&color=2a5aa8&style=for-the-badge" alt="Última versión"></a>
+  <img src="https://img.shields.io/badge/x86__64%20%C2%B7%20ARM64-0b0b0c?style=for-the-badge" alt="x86_64 y ARM64">
+  <img src="https://img.shields.io/badge/escrito%20en-C-555?style=for-the-badge" alt="Escrito en C">
+  <img src="https://img.shields.io/badge/hecho%20desde-cero-c2410c?style=for-the-badge" alt="Hecho desde cero">
+</p>
+
+<p align="center">
+  <b><a href="https://github.com/arnaubaeza3/bega-os/releases/latest">⬇️ Descargar la última versión</a></b> ·
+  <a href="#probarlo-ya">Probarlo en 2 minutos</a> ·
+  <a href="#capturas">Capturas</a> ·
+  <a href="#bega-os-10-de-un-vistazo">Qué trae</a>
+</p>
+
 # Bega OS
 
 **Creado por Arnau.**
@@ -12,6 +30,31 @@ Sistema operativo propio, escrito desde cero en C. Una sola imagen (`bega.iso`) 
 | Cualquier VM: VirtualBox, VMware, QEMU, UTM, Parallels | según su CPU |
 
 No arranca nativo en Macs con Apple Silicon: Apple no documenta su hardware.
+
+---
+
+## Capturas
+
+Todas son de Bega de verdad, arrancado en una máquina virtual.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/img/escritorio.png" alt="Escritorio con la Terminal y el Monitor"><br><b>Escritorio</b>: ventanas encajadas a media pantalla; la Terminal con tuberías (<code>ls | contar</code>) y el Monitor de cada núcleo.</td>
+<td width="50%"><img src="docs/img/navegador.png" alt="Bega Web"><br><b>Bega Web</b>: el navegador propio (HTML, CSS, JavaScript y TLS 1.3 hechos a mano), con modo lectura, índice y resumen.</td>
+</tr>
+<tr>
+<td><img src="docs/img/mei.png" alt="Mei, el asistente"><br><b>Mei</b>: el asistente que funciona sin internet. Hace cuentas y conversiones, da el tiempo y recuerda cosas de ti.</td>
+<td><img src="docs/img/buscador.png" alt="Buscador"><br><b>Buscador</b> (Ctrl+Espacio): tus apps recientes, archivos, cuentas y preguntas a Mei.</td>
+</tr>
+<tr>
+<td><img src="docs/img/apps.png" alt="Calculadora y Solitario"><br><b>Apps</b>: Calculadora con historial y Solitario de la Tienda. Arriba, un aviso de Mei con su cuenta atrás.</td>
+<td><img src="docs/img/tema-claro.png" alt="Tema claro"><br><b>Tema claro</b>, fondo dinámico que sigue al cielo, Ajustes y Notas.</td>
+</tr>
+<tr>
+<td><img src="docs/img/clic-derecho.png" alt="Menú del clic derecho"><br><b>Clic derecho</b> en una ventana: minimizar, pantalla completa, mitades y cerrar.</td>
+<td><img src="docs/img/bloqueo.png" alt="Pantalla de bloqueo"><br><b>Pantalla de bloqueo</b> con los avisos que llegaron mientras no estabas.</td>
+</tr>
+</table>
 
 ---
 
