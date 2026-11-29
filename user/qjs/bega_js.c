@@ -16,12 +16,12 @@ size_t bega_malloc_total(void);
 
 // ---------------- colas de mensajes hacia la interfaz ----------------
 #define QN 64
-struct msg { int id; char *s; };
+struct msg { int id, len; char *s; };
 struct q { struct msg m[QN]; int head, n; };
 static void q_push(struct q *q, int id, const char *s, int len) {
     if (q->n == QN) { free(q->m[q->head].s); q->head = (q->head + 1) % QN; q->n--; }
     struct msg *m = &q->m[(q->head + q->n) % QN];
-    m->id = id; m->s = malloc((size_t)len + 1); if (m->s) { memcpy(m->s, s, (size_t)len); m->s[len] = 0; }
+    m->id = id; m->len = len; m->s = malloc((size_t)len + 1); if (m->s) { memcpy(m->s, s, (size_t)len); m->s[len] = 0; }
     q->n++;
 }
 static int q_pop(struct q *q, int *id, char *out, int max) {
@@ -29,6 +29,14 @@ static int q_pop(struct q *q, int *id, char *out, int max) {
     struct msg *m = &q->m[q->head]; q->head = (q->head + 1) % QN; q->n--;
     if (id) *id = m->id;
     if (out && max > 0) { int k = 0; if (m->s) for (; m->s[k] && k < max - 1; k++) out[k] = m->s[k]; out[k] = 0; }
+    free(m->s); return 1;
+}
+static int q_pop_bin(struct q *q, int *id, char *out, int max, int *len) {
+    if (!q->n) return 0;
+    struct msg *m = &q->m[q->head]; q->head = (q->head + 1) % QN; q->n--;
+    if (id) *id = m->id;
+    int n = m->len; if (n > max - 1) n = max - 1; if (n < 0) n = 0;
+    if (m->s) memcpy(out, m->s, (size_t)n); out[n] = 0; *len = n;
     free(m->s); return 1;
 }
 static struct q q_nav, q_notify, q_req, q_log;
@@ -51,15 +59,22 @@ static JSValue n_nav(JSContext *c, JSValueConst t, int argc, JSValueConst *v) {
     (void)t; size_t l; const char *s = argc ? JS_ToCStringLen(c, &l, v[0]) : 0;
     if (s) { q_push(&q_nav, 0, s, (int)l); JS_FreeCString(c, s); } return JS_UNDEFINED;
 }
+static const unsigned char *bytes_of(JSContext *c, JSValueConst v, size_t *n);
 static JSValue n_fetch(JSContext *c, JSValueConst t, int argc, JSValueConst *v) {
     // (id, url, método, cuerpo, cabeceras "Nombre: valor\r\n...") -> "MÉTODO\nURL\nCABECERAS\x01CUERPO"
     (void)t; if (argc < 2) return JS_UNDEFINED;
     int id = 0; JS_ToInt32(c, &id, v[0]);
     const char *u = JS_ToCString(c, v[1]), *m = argc > 2 ? JS_ToCString(c, v[2]) : 0, *b = argc > 3 ? JS_ToCString(c, v[3]) : 0, *h = argc > 4 ? JS_ToCString(c, v[4]) : 0;
+    size_t bn = 0; const unsigned char *bb = 0;
+    if (argc > 5 && !JS_IsUndefined(v[5]) && !JS_IsNull(v[5])) bb = bytes_of(c, v[5], &bn);    // cuerpo binario
     if (u) {
-        size_t n = strlen(u) + (m ? strlen(m) : 3) + (b ? strlen(b) : 0) + (h ? strlen(h) : 0) + 8;
+        size_t n = strlen(u) + (m ? strlen(m) : 3) + (bb ? bn : b ? strlen(b) : 0) + (h ? strlen(h) : 0) + 8;
         char *s = malloc(n);
-        if (s) { snprintf(s, n, "%s\n%s\n%s\x01%s", m && *m ? m : "GET", u, h ? h : "", b ? b : ""); q_push(&q_req, id, s, (int)strlen(s)); free(s); }
+        if (s) {
+            int k = snprintf(s, n, "%s\n%s\n%s\x01", m && *m ? m : "GET", u, h ? h : "");
+            if (bb) { memcpy(s + k, bb, bn); k += (int)bn; } else if (b) { size_t l = strlen(b); memcpy(s + k, b, l); k += (int)l; }
+            q_push(&q_req, id, s, k); free(s);
+        }
     }
     if (u) JS_FreeCString(c, u); if (m) JS_FreeCString(c, m); if (b) JS_FreeCString(c, b); if (h) JS_FreeCString(c, h);
     return JS_UNDEFINED;
@@ -82,18 +97,72 @@ static JSValue n_lssave(JSContext *c, JSValueConst t, int argc, JSValueConst *v)
     if (o) JS_FreeCString(c, o); if (j) JS_FreeCString(c, j);
     return JS_UNDEFINED;
 }
+// ---- vídeo por streaming (MediaSource): el reproductor está en web.c y video.c ----
+void web_mse_open(void); int web_mse_append(int kind, const unsigned char *d, long n);
+void web_media_cmd(const char *cmd, double v); int web_media_state(double *o);
+void bv_mse_remove(int kind, double s, double e); void bv_mse_abort(int kind); void bv_mse_offset(int kind, double sec);
+int  bv_mse_buffered(int kind, int *ms_pairs, int max);
+static const unsigned char *bytes_of(JSContext *c, JSValueConst v, size_t *n) {
+    size_t off = 0, len = 0, bpe = 0; uint8_t *p = JS_GetArrayBuffer(c, n, v);
+    if (p) return p;
+    JS_FreeValue(c, JS_GetException(c));
+    JSValue ab = JS_GetTypedArrayBuffer(c, v, &off, &len, &bpe);
+    if (JS_IsException(ab)) { JS_FreeValue(c, JS_GetException(c)); *n = 0; return 0; }
+    size_t tot; p = JS_GetArrayBuffer(c, &tot, ab); JS_FreeValue(c, ab);
+    if (!p || off + len > tot) { *n = 0; return 0; }
+    *n = len; return p + off;
+}
+static JSValue n_mse_open(JSContext *c, JSValueConst t, int argc, JSValueConst *v) { (void)t; (void)argc; (void)v; web_mse_open(); return JS_NewInt32(c, 1); }
+static JSValue n_mse_append(JSContext *c, JSValueConst t, int argc, JSValueConst *v) {
+    (void)t; if (argc < 2) return JS_NewInt32(c, -1);
+    int k = 0; JS_ToInt32(c, &k, v[0]); size_t n; const unsigned char *p = bytes_of(c, v[1], &n);
+    if (!p) return JS_NewInt32(c, -1);
+    return JS_NewInt32(c, web_mse_append(k, p, (long)n));
+}
+static JSValue n_mse_op(JSContext *c, JSValueConst t, int argc, JSValueConst *v) {     // (op, kind, a, b)
+    (void)t; if (argc < 2) return JS_UNDEFINED;
+    const char *op = JS_ToCString(c, v[0]); int k = 0; JS_ToInt32(c, &k, v[1]);
+    double a = 0, b = 0; if (argc > 2) JS_ToFloat64(c, &a, v[2]); if (argc > 3) JS_ToFloat64(c, &b, v[3]);
+    JSValue r = JS_UNDEFINED;
+    if (op) {
+        if (!strcmp(op, "remove")) bv_mse_remove(k, a, b);
+        else if (!strcmp(op, "abort")) bv_mse_abort(k);
+        else if (!strcmp(op, "offset")) bv_mse_offset(k, a);
+        else if (!strcmp(op, "buffered")) {
+            int pr[64]; int n = bv_mse_buffered(k, pr, 32); r = JS_NewArray(c);
+            for (int i = 0; i < 2 * n; i++) JS_SetPropertyUint32(c, r, (uint32_t)i, JS_NewFloat64(c, pr[i] / 1000.0));
+        }
+        JS_FreeCString(c, op);
+    }
+    return r;
+}
+static JSValue n_media(JSContext *c, JSValueConst t, int argc, JSValueConst *v) {      // (orden, valor) -> estado
+    (void)t;
+    if (argc > 0 && JS_IsString(v[0])) { const char *cmd = JS_ToCString(c, v[0]); double x = 0; if (argc > 1) JS_ToFloat64(c, &x, v[1]); if (cmd) { web_media_cmd(cmd, x); JS_FreeCString(c, cmd); } }
+    double o[8]; int on = web_media_state(o); if (!on) return JS_NULL;
+    JSValue r = JS_NewArray(c);
+    for (int i = 0; i < 8; i++) JS_SetPropertyUint32(c, r, (uint32_t)i, JS_NewFloat64(c, o[i]));
+    return r;
+}
+static char page_referrer[300];
+void bjs_set_referrer(const char *r) { snprintf(page_referrer, sizeof page_referrer, "%s", r ? r : ""); }
 static void add_native(JSContext *ctx, const char *url) {
     JSValue g = JS_GetGlobalObject(ctx), b = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, b, "log", JS_NewCFunction(ctx, n_log, "log", 1));
     JS_SetPropertyStr(ctx, b, "now", JS_NewCFunction(ctx, n_now, "now", 0));
     JS_SetPropertyStr(ctx, b, "notify", JS_NewCFunction(ctx, n_notify, "notify", 1));
     JS_SetPropertyStr(ctx, b, "nav", JS_NewCFunction(ctx, n_nav, "nav", 1));
-    JS_SetPropertyStr(ctx, b, "fetch", JS_NewCFunction(ctx, n_fetch, "fetch", 5));
+    JS_SetPropertyStr(ctx, b, "fetch", JS_NewCFunction(ctx, n_fetch, "fetch", 6));
     JS_SetPropertyStr(ctx, b, "cookies", JS_NewCFunction(ctx, n_cookies, "cookies", 0));
     JS_SetPropertyStr(ctx, b, "setcookie", JS_NewCFunction(ctx, n_setcookie, "setcookie", 1));
     JS_SetPropertyStr(ctx, b, "lsload", JS_NewCFunction(ctx, n_lsload, "lsload", 1));
     JS_SetPropertyStr(ctx, b, "lssave", JS_NewCFunction(ctx, n_lssave, "lssave", 2));
+    JS_SetPropertyStr(ctx, b, "mse_open", JS_NewCFunction(ctx, n_mse_open, "mse_open", 0));
+    JS_SetPropertyStr(ctx, b, "mse_append", JS_NewCFunction(ctx, n_mse_append, "mse_append", 2));
+    JS_SetPropertyStr(ctx, b, "mse", JS_NewCFunction(ctx, n_mse_op, "mse", 4));
+    JS_SetPropertyStr(ctx, b, "media", JS_NewCFunction(ctx, n_media, "media", 2));
     JS_SetPropertyStr(ctx, b, "url", JS_NewString(ctx, url));
+    JS_SetPropertyStr(ctx, b, "referrer", JS_NewString(ctx, page_referrer));
     JS_SetPropertyStr(ctx, g, "__bega", b);
     JS_FreeValue(ctx, g);
 }
@@ -122,11 +191,22 @@ static JSValue call_global(JSContext *ctx, const char *fn, int argc, JSValueCons
     JS_FreeValue(ctx, f); JS_FreeValue(ctx, g);
     return r;
 }
+static void on_reject(JSContext *c, JSValueConst p, JSValueConst reason, int handled, void *op) {   // promesas rechazadas sin catch
+    (void)p; (void)op; if (handled) return;
+    JSValue js = JS_IsObject(reason) && !JS_IsError(c, reason) ? JS_JSONStringify(c, reason, JS_UNDEFINED, JS_UNDEFINED) : JS_UNDEFINED;
+    if (JS_IsException(js)) { JS_FreeValue(c, JS_GetException(c)); js = JS_UNDEFINED; }
+    const char *m = JS_IsString(js) ? JS_ToCString(c, js) : JS_ToCString(c, reason); JS_FreeValue(c, js); JSValue st = JS_IsObject(reason) ? JS_GetPropertyStr(c, reason, "stack") : JS_UNDEFINED;
+    const char *s = JS_IsString(st) ? JS_ToCString(c, st) : 0;
+    char b[700]; snprintf(b, sizeof b, "Error (promesa): %s%s%.400s", m ? m : "?", s ? "\n" : "", s ? s : "");
+    q_push(&q_log, 0, b, (int)strlen(b));
+    if (m) JS_FreeCString(c, m); if (s) JS_FreeCString(c, s); JS_FreeValue(c, st);
+}
 static JSContext *new_ctx(JSRuntime **prt, const char *url, int with_dom) {
     JSRuntime *rt = JS_NewRuntime(); if (!rt) return 0;
     JS_SetMemoryLimit(rt, 256u << 20);
     JS_SetMaxStackSize(rt, 768u << 10);
     JS_SetInterruptHandler(rt, interrupt, 0);
+    JS_SetHostPromiseRejectionTracker(rt, on_reject, 0);
     JSContext *ctx = JS_NewContext(rt); if (!ctx) { JS_FreeRuntime(rt); return 0; }
     add_native(ctx, url);
     if (with_dom) {
@@ -276,13 +356,28 @@ void bjs_set_url(const char *url) {
 int bjs_take_nav(char *url, int max) { return q_pop(&q_nav, 0, url, max); }
 int bjs_take_notify(char *msg, int max) { return q_pop(&q_notify, 0, msg, max); }
 int bjs_take_request(int *id, char *url, int max) { return q_pop(&q_req, id, url, max); }
+int bjs_take_request_bin(int *id, char *buf, int max, int *len) { return q_pop_bin(&q_req, id, buf, max, len); }
 int bjs_take_log(char *line, int max) { return q_pop(&q_log, 0, line, max); }
-void bjs_request_done(int id, int status, const char *body, int len, const char *url) {
+void bjs_request_done2(int id, int status, const char *body, int len, const char *url, const char *hdrs) {
     if (!pctx) return;
-    JSValue a[5] = { JS_NewInt32(pctx, id), JS_NewInt32(pctx, status), JS_NewStringLen(pctx, body ? body : "", body ? (size_t)len : 0),
-                     JS_NewString(pctx, "{}"), JS_NewString(pctx, url ? url : "") };
+    // el cuerpo va como texto y también como bytes (ArrayBuffer), para los vídeos y demás binarios
+    JSValue a[6] = { JS_NewInt32(pctx, id), JS_NewInt32(pctx, status), JS_NewStringLen(pctx, body ? body : "", body ? (size_t)len : 0),
+                     JS_NewString(pctx, hdrs && hdrs[0] ? hdrs : "{}"), JS_NewString(pctx, url ? url : ""),
+                     JS_NewArrayBufferCopy(pctx, (const uint8_t *)(body ? body : ""), body ? (size_t)len : 0) };
     deadline = ui_mono_ns() + 2000000000ull;
-    JSValue r = call_global(pctx, "__bega_net", 5, a); JS_FreeValue(pctx, r);
-    for (int i = 0; i < 5; i++) JS_FreeValue(pctx, a[i]);
+    JSValue r = call_global(pctx, "__bega_net", 6, a); JS_FreeValue(pctx, r);
+    for (int i = 0; i < 6; i++) JS_FreeValue(pctx, a[i]);
     run_jobs(prt); deadline = 0;
+}
+void bjs_request_done(int id, int status, const char *body, int len, const char *url) { bjs_request_done2(id, status, body, len, url, 0); }
+// Evalúa código en la página (consola de depuración): el resultado va como texto.
+void bjs_page_eval(const char *code, char *out, int max) {
+    out[0] = 0; if (!pctx) return;
+    deadline = ui_mono_ns() + 3000000000ull;
+    JSValue r = JS_Eval(pctx, code, strlen(code), "<consola>", JS_EVAL_TYPE_GLOBAL);
+    run_jobs(prt); deadline = 0;
+    if (JS_IsException(r)) { JSValue e = JS_GetException(pctx); const char *s = JS_ToCString(pctx, e); JSValue st = JS_GetPropertyStr(pctx, e, "stack"); const char *t = JS_IsString(st) ? JS_ToCString(pctx, st) : 0;
+        snprintf(out, (size_t)max, "%s\n%s", s ? s : "Error", t ? t : ""); if (s) JS_FreeCString(pctx, s); if (t) JS_FreeCString(pctx, t); JS_FreeValue(pctx, st); JS_FreeValue(pctx, e); }
+    else { const char *s = JS_ToCString(pctx, r); snprintf(out, (size_t)max, "%s", s ? s : ""); if (s) JS_FreeCString(pctx, s); }
+    JS_FreeValue(pctx, r);
 }

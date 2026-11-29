@@ -19,14 +19,18 @@ char *bjs_page_html(int *len);                // HTML actual (liberar con bjs_fr
 void  bjs_free(void *p);
 void  bjs_click(int id);                      // clic en un elemento con data-bega-click
 void  bjs_set_url(const char *url);
+void  bjs_set_referrer(const char *r);          // document.referrer de la próxima página
 int   bjs_active(void);
 void  bjs_page_end(void);                     // libera el JavaScript de la página
 // Lo que pide la página: navegar, avisos, peticiones de red, mensajes de la consola
 int   bjs_take_nav(char *url, int max);
 int   bjs_take_notify(char *msg, int max);
 int   bjs_take_request(int *id, char *url, int max);                 // 1 si hay una petición nueva
+int   bjs_take_request_bin(int *id, char *buf, int max, int *len);   // igual, con el cuerpo binario entero
 void  bjs_request_done(int id, int status, const char *body, int len, const char *url);
+void  bjs_request_done2(int id, int status, const char *body, int len, const char *url, const char *hdrs_json);
 int   bjs_take_log(char *line, int max);
+void  bjs_page_eval(const char *code, char *out, int max);
 int   bjs_errors(void);                       // nº de errores de la página
 unsigned long long bjs_heap_bytes(void);
 #endif
