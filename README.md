@@ -533,6 +533,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Visor de imágenes**: abrir una imagen directamente la muestra centrada sobre fondo oscuro.
 - **Más espacio en BegaFS**: en discos de 256 MiB o más, cada copia del sistema de archivos pasa de 8 a 96 MiB (y la memoria para archivos, de 4 a 96 MiB), para que quepan las descargas.
 
+### Versión 0.36 — Las letras de cada web (@font-face) ✅
+- **`@font-face`**: Bega Render baja las fuentes que declara la página (TTF, OTF y **WOFF**, que se descomprime tabla a tabla con zlib) y escribe con ellas: titulares en Poppins, textos en Lora, iconos de Font Awesome... Se elige la variante (negrita/cursiva) que mejor encaja.
+- Las direcciones `url()` dentro de una hoja de estilo ya se resuelven **respecto a la hoja** (`../fonts/x.woff`), también para las imágenes de fondo.
+- **Pendiente:** WOFF2 (necesita Brotli: si la web solo ofrece WOFF2 se usa la letra de Bega) y los emoji en color.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
