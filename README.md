@@ -862,6 +862,14 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - Si la carpeta de origen ya no existe, va a tu carpeta personal; si ya hay algo con ese nombre, se restaura como «nombre (restaurado)».
 - Se quita sola la marca «(1234)» que se pone para no repetir nombres dentro de la Papelera.
 
+### Versión 0.85 — Terminal: tuberías y redirección ✅
+
+- **Tuberías en la Terminal**: la salida de una orden pasa por uno o varios filtros, como `ls | ordenar -r`, `cat notas.txt | buscar compra | contar` o `historial | ultimas 5`.
+- Filtros: `ordenar [-r]`, `contar`, `buscar <texto>`, `primeras [n]` y `ultimas [n]` (también en inglés: sort, wc, grep, head, tail).
+- **Redirección para cualquier orden**: `ls -l > lista.txt`, o `>>` para añadir al final.
+- Dentro de una tubería, `ls` saca un nombre por línea.
+- **Teclado**: Alt/Opción + tecla escribe los mismos símbolos que AltGr (en el Mac, Opción+1 es «|» y Opción+2 «@»).
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
