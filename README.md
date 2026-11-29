@@ -724,6 +724,13 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Buscar** filtra las notas por lo que contienen; **Borrar** pide confirmación con un segundo clic.
 - Ctrl+C copia la nota entera. Se abre desde el dock, el lanzador, `abrir notas` en la Terminal o «abre notas» a Mei.
 
+### Versión 0.70 — Archivos: copiar, pegar y ordenar ✅
+
+- **Copiar, cortar y pegar archivos y carpetas** con Ctrl+C, Ctrl+X y Ctrl+V. Si el nombre ya existe, se pega como «nombre (copia).ext».
+- **Ordenar**: un botón cambia entre por nombre, por tamaño y recientes (las carpetas siempre van primero).
+- **Teclado**: flechas para elegir, Intro para entrar en una carpeta o abrir el archivo en el Editor y Retroceso para subir.
+- Arreglo: copiar una carpeta dentro de sí misma ya no se queda colgado; ahora avisa.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
