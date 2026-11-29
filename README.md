@@ -634,6 +634,12 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - Se ajusta a la pantalla **llenándola sin deformarse** (recorta lo que sobra, centrada) y se oscurece un poco para que el reloj y los widgets se lean bien.
 - Se guarda una copia en tu carpeta (`.fondo`), así que sigue ahí aunque borres o muevas la original. En Ajustes puedes volver a los fondos de Bega cuando quieras.
 
+### Versión 0.54 — Bloqueo automático ✅
+- **Ajustes → Escritorio → «Bloquear la pantalla si no la usas»**: Nunca, 5, 15 o 30 minutos. Pasado ese tiempo sin tocar teclado ni ratón, Bega vuelve a la pantalla de inicio con el aviso «Bloqueada por inactividad»; tus ventanas siguen abiertas al volver a entrar.
+- Si hay música sonando, no se bloquea.
+- **Mei**: «bloquea la pantalla» la bloquea ya; «bloquea tras 10 minutos» cambia el tiempo.
+- Se recuerda en el disco con el resto de ajustes.
+
 ### Resumen de 0.30 a 0.50
 Vídeo y sonido de verdad (HD Audio), pestañas, formularios completos y JavaScript con cookies, descargas, fuentes web, ventanas que se encajan y 4 escritorios, centro de control, varios usuarios, archivos, editor, música, agenda, Mei 2, Tienda con juegos, Terminal con pestañas, rendimiento, el guardián que relanza la interfaz y la identidad de las webs.
 
