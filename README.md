@@ -596,6 +596,13 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Ctrl+T** abre otra, **Ctrl+W** la cierra, **Ctrl+Tab** pasa a la siguiente; o con el ratón: clic en la pestaña, × para cerrar y + para abrir.
 - **Rueda del ratón** para volver a ver lo que ya ha salido de la pantalla.
 
+### Versión 0.48 — Rendimiento ✅
+- **No pintar lo que no se ve**: si una ventana tapa por completo la zona que hay que redibujar, Bega ya no pinta el fondo, los widgets ni las ventanas de debajo. Escribir o desplazarte dentro de una ventana cuesta solo esa ventana.
+- **Ventanas fuera de la zona**: las que no tocan el trozo a redibujar ni se miran (antes se calculaba su sombra y su marco).
+- **Efecto cristal más rápido** (dock, widgets, menús): las filas sin esquina se copian de golpe en vez de píxel a píxel.
+- **Contador de fps honesto**: el Monitor cuenta solo los fotogramas que pintan algo; con todo quieto marca 1 fps (el reloj), no 60.
+- Arreglado: el nombre que sale al pasar el ratón por el dock se colocaba mal cuando había juegos sin instalar.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
