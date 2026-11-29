@@ -491,8 +491,10 @@ static void desk_switch(int d) {
     cur_desk = d; desk_osd_t = now_ms() ? now_ms() : 1;
     refocus(); damage_all();
 }
+static void recent_note(int a);
 void win_open(int a) {
     struct win *w = &wins[a];
+    recent_note(a);
     if (w->open && w->desk != cur_desk) { w->desk = cur_desk; damage_all(); }   // la ventana viene al escritorio actual
     if (!w->open) {
         w->desk = cur_desk; w->snap = 0;
@@ -678,9 +680,24 @@ static int is_math(const char *q) {                       // «12*7», «(3+4)/2
         else if (c != ' ' && c != '(' && c != ')' && c != '.' && c != ',') return 0; }
     return d && op;
 }
+// Apps recientes: las últimas abiertas, la más nueva primero (en ~/.ajustes, «reciente0»…)
+#define NREC 5
+static int nrecent;
+static void recent_note(int a) {
+    if (state != ST_DESKTOP || a == APP_MEI || a == APP_WELCOME) return;
+    int r[NREC], n = 0; r[n++] = a;
+    for (int i = 0; i < NREC && n < NREC; i++) { char k[12] = "reciente"; k[8] = (char)('0' + i); k[9] = 0; int v = cfg_get(k, 0) - 1; if (v >= 0 && v < APP_COUNT && v != a) r[n++] = v; }
+    for (int i = 0; i < NREC; i++) { char k[12] = "reciente"; k[8] = (char)('0' + i); k[9] = 0; int want = i < n ? r[i] + 1 : 0; if (cfg_get(k, 0) != want) cfg_set(k, want); }
+}
 static void launcher_search(void) {
-    nres = 0;
-    for (int a = 0; a < APP_COUNT && nres < 12; a++) if (app_installed(a) && contains(apps[a].name, lq)) lres[nres++] = a;
+    nres = 0; nrecent = 0;
+    if (!lqlen && state == ST_DESKTOP) {                   // sin texto: primero las recientes
+        for (int i = 0; i < NREC; i++) { char k[12] = "reciente"; k[8] = (char)('0' + i); k[9] = 0; int v = cfg_get(k, 0) - 1;
+            if (v >= 0 && v < APP_COUNT && app_installed(v)) lres[nres++] = v; }
+        nrecent = nres;
+    }
+    for (int a = 0; a < APP_COUNT && nres < 12; a++) { if (!app_installed(a) || !contains(apps[a].name, lq)) continue;
+        int dup = 0; for (int j = 0; j < nrecent; j++) if (lres[j] == a) dup = 1; if (!dup) lres[nres++] = a; }
     if (lqlen) for (int c = 0; c < NCMDS; c++) if (contains(cmd_names[c], lq)) lres[nres++] = 100 + c;
     if (lqlen >= 2 && state == ST_DESKTOP) { int nf = 0; find_files(fs_home(), 0, &nf); for (int i = 0; i < nf && nres < 7; i++) lres[nres++] = 300 + i; }
     if (lqlen) lres[nres++] = 200;
@@ -707,7 +724,7 @@ static void draw_launcher(Surf *s) {
         else if (is_math(lq)) { icon(s, 8, x + 20, ry + 8, 28); char a[96]; mei_answer(lq, a, 96); ustrcpy(lab, a, 120); }
         else { icon(s, 3, x + 20, ry + 8, 28); ustrcpy(lab, "Preguntar a Mei: ", 120); ustrcat(lab, lq, 120); }
         text(s, &F16, x + 60, ry + 13, lab, C_TXT);
-        const char *kind = id < APP_COUNT ? "App" : id < 200 ? "Sistema" : id >= 300 ? "Archivo" : is_math(lq) ? "Cuenta" : "Mei";
+        const char *kind = i < nrecent ? "Reciente" : id < APP_COUNT ? "App" : id < 200 ? "Sistema" : id >= 300 ? "Archivo" : is_math(lq) ? "Cuenta" : "Mei";
         text(s, &F16, x + w - 24 - text_w(&F16, kind), ry + 13, kind, C_TXT3);
     }
 }
