@@ -836,6 +836,14 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Ajustes → Privacidad → Certificados de las webs**: cuántas autoridades raíz hay (116 de serie, más las tuyas de `~/.raices`), qué webs has abierto sin verificar en esta sesión y un botón para **olvidarlas**: la próxima vez volverá a salir el aviso.
 - README: resumen de todo lo que trajeron las versiones 0.61 a 0.80.
 
+### Versión 0.81 — Bega Web: buscar en la página ✅
+
+- **Buscar en la página** (Ctrl+F) en Bega Web:
+  - escribe y la página salta a la primera coincidencia, resaltada en amarillo;
+  - Intro va a la siguiente y Mayús+Intro a la anterior, dando la vuelta al llegar al final;
+  - dice cuántas veces aparece y Esc cierra.
+- La búsqueda no distingue mayúsculas y se cierra sola al cambiar de página.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
