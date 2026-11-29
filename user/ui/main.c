@@ -358,8 +358,9 @@ static void fade_end(Surf *s, int a) {
 
 #define ISLA_H 60
 static int isla_x, isla_y, isla_w;
+static int dock_shown(int a) { return app_installed(a) && a != APP_WELCOME; }   // Bienvenida: solo desde el lanzador
 static void isla_layout(void) {
-    int k = 0; for (int a = 0; a < APP_COUNT; a++) k += app_installed(a);
+    int k = 0; for (int a = 0; a < APP_COUNT; a++) k += dock_shown(a);
     isla_w = 16 + 48 + 12 + k * 52 + 16 + 230;
     isla_x = (screen_w - isla_w) / 2; isla_y = screen_h - ISLA_H - 14;
 }
@@ -551,7 +552,7 @@ static void draw_isla(Surf *s) {
     ix += 40 + 14;
     fill(s, ix - 7, y + 18, 1, ISLA_H - 36, C_LINE);
     for (int a = 0; a < APP_COUNT; a++, ix += 50) {
-        if (!app_installed(a)) { ix -= 50; continue; }
+        if (!dock_shown(a)) { ix -= 50; continue; }
         int up = isla_hover == a ? 3 : 0;                         // al pasar el ratón, el icono se eleva
         icon(s, a + 1, ix + 4, y + 10 - up, 40);
         if (wins[a].open) rrect(s, ix + 22, y + ISLA_H - 6, 4, 4, 2, wins[a].minimized ? C_TXT3 : C_TXT, 255);
@@ -914,7 +915,7 @@ static void draw_desktop(Surf *s) {
     }
     if (isla_hover >= 0 && !smenu && !launcher) {                // nombre de la app bajo el ratón
         const char *n = apps[isla_hover].name;
-        int slot = 0; for (int a = 0; a < isla_hover; a++) slot += app_installed(a);   // las apps no instaladas no ocupan hueco
+        int slot = 0; for (int a = 0; a < isla_hover; a++) slot += dock_shown(a);   // las apps no instaladas no ocupan hueco
         int tw = text_w(&F16, n) + 24, tx = isla_x + 12 + 54 + slot * 50 + 24 - tw / 2, ty = isla_y - 42;
         glass_panel(s, tx, ty, tw, 30, 8, 0);
         text(s, &F16, tx + 12, ty + 6, n, C_TXT);
@@ -941,6 +942,7 @@ static void desktop_enter(void) {
     { extern void snd_volume(int); snd_volume(cc_mute ? 0 : cc_vol); }
     char b[96] = "Bega lista en ", n[16];
     ustrcat(b, itoa_u(n, info.boot_ns / 1000000), 96); ustrcat(b, " ms", 96);
+    { int h = fs_home(); if (fs_lookup(h, ".bienvenida") < 0) { int e; int f = fs_create(h, ".bienvenida", 0, &e); if (f >= 0) { fs_write(f, "vista\n", 6, 0); fs_mark_dirty(); } win_open(APP_WELCOME); } }   // la primera vez: la guía
     char t[96]; mei_answer("hola", t, 96);           // Mei saluda según la hora del día
     for (int i = 0; t[i]; i++) if (t[i] == ',') { t[i] = 0; break; }
     ustrcat(b, " · Ctrl+Espacio para buscar", 96);
@@ -1047,7 +1049,7 @@ static int hit_isla(int x, int y) {
     int ix = isla_x + 12;
     if (x < ix + 47) return -1;                           // botón de Bega
     ix += 54;
-    for (int a = 0; a < APP_COUNT; a++) { if (!app_installed(a)) continue; if (x >= ix && x < ix + 50) return a; ix += 50; }
+    for (int a = 0; a < APP_COUNT; a++) { if (!dock_shown(a)) continue; if (x >= ix && x < ix + 50) return a; ix += 50; }
     return -3;
 }
 
