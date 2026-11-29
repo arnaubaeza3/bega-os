@@ -263,6 +263,10 @@ static int app_in(const char *q) {
     if (has(q, "editor") || has(q, "codigo")) return APP_EDITOR;
     if (has(q, "musica") || has(q, "reproductor")) return APP_MUSIC;
     if (has(q, "agenda") || has(q, "calendario")) return APP_CALENDAR;
+    if (has(q, "tienda")) return APP_STORE;
+    if (has(q, "serpiente") && app_installed(APP_SNAKE)) return APP_SNAKE;
+    if (has(q, "2048") && app_installed(APP_2048)) return APP_2048;
+    if (has(q, "buscaminas") && app_installed(APP_MINES)) return APP_MINES;
     if (has(q, "acerca") || has(q, "informacion")) return APP_ABOUT;
     if (has(q, "mei")) return APP_MEI;
     return -1;
@@ -280,6 +284,15 @@ static const char *after_word(const char *q, const char *w) {
 static int first_num(const char *q) { for (int i = 0; q[i]; i++) if (q[i] >= '0' && q[i] <= '9') { int v = 0; while (q[i] >= '0' && q[i] <= '9') v = v * 10 + q[i++] - '0'; return v; } return -1; }
 static int actions(const char *q, char *out, int max) {
     char n[16];
+    // tienda: «instala el buscaminas»
+    const char *ins = after_word(q, "instala");
+    if (ins) {
+        while (!memcmp_s(ins, "el ") || !memcmp_s(ins, "la ") || !memcmp_s(ins, "un ")) ins += 3;
+        int a = store_install_by_name(ins);
+        if (a >= 0) { win_open(a); ustrcpy(out, "Instalado. Ya lo tienes en el dock: ", max); ustrcat(out, apps[a].name, max); ustrcat(out, ".", max); }
+        else { win_open(APP_STORE); ustrcpy(out, "Eso no está en la Tienda. Te la abro para que veas lo que hay.", max); }
+        return 1;
+    }
     // volumen
     if (has(q, "volumen") || has(q, "silencia") || has(q, "silencio") || (has(q, "sonido") && (has(q, "quita") || has(q, "activa")))) {
         int v;

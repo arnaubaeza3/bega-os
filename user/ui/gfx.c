@@ -352,6 +352,18 @@ void icon_ex(Surf *s, int kind, int x, int y, int n, int active) {
         for (int k = 0; k <= u / 2; k++) rrect_line(s, x + m - R + k, y + m - R + k, 2 * (R - k), 2 * (R - k), R - k, w, 255);
         fill(s, x + m - u / 2, y + m - R * 6 / 10, u + 1, R * 6 / 10 + 1, w);
         fill(s, x + m, y + m - u / 2, R / 2, u + 1, w); } break;
+    case 13: {                                            // tienda: una bolsa
+        int L = n * 26 / 100; rrect_line(s, x + m - L, y + m - L / 2, 2 * L, L * 3 / 2 + u, u * 2, w, 255); rrect_line(s, x + m - L + 1, y + m - L / 2 + 1, 2 * L - 2, L * 3 / 2 + u - 2, u * 2, w, 255);
+        int R = L / 2; for (int k = 0; k <= u / 2; k++) rrect_line(s, x + m - R + k, y + m - L + k - R / 2, 2 * (R - k), 2 * R, R - k, w, 255); } break;
+    case 14: {                                            // serpiente: tres bloques y una manzana
+        int b = n / 7; for (int i = 0; i < 3; i++) rrect(s, x + m - b * 2 + i * (b + 1), y + m + b / 2, b, b, b / 3, w, 255);
+        rrect(s, x + m + b * 2 - b, y + m + b / 2 - (b + 1), b, b, b / 3, w, 255);
+        rrect(s, x + m - b * 2, y + m - b * 2, b, b, b / 2, 0xF28B82, 255); } break;
+    case 15: {                                            // 2048: cuatro fichas
+        int b = n * 18 / 100; for (int i = 0; i < 4; i++) rrect(s, x + m - b - 1 + (i & 1) * (b + 2), y + m - b - 1 + (i >> 1) * (b + 2), b, b, b / 4, i == 3 ? 0xE0A03A : w, 255); } break;
+    case 16: {                                            // buscaminas: una mina
+        int R = n / 7; rrect(s, x + m - R, y + m - R, 2 * R + 1, 2 * R + 1, R, w, 255);
+        fill(s, x + m - R * 3 / 2, y + m, R * 3 + 1, u + 1, w); fill(s, x + m, y + m - R * 3 / 2, u + 1, R * 3 + 1, w); } break;
     case 12: {                                            // agenda: hoja de calendario
         int L = n * 30 / 100; rrect_line(s, x + m - L, y + m - L + u, 2 * L, 2 * L - u, u * 2, w, 255);
         fill(s, x + m - L, y + m - L + u, 2 * L, n / 10, w);

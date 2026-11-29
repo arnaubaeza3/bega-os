@@ -331,7 +331,8 @@ static void fade_end(Surf *s, int a) {
 #define ISLA_H 60
 static int isla_x, isla_y, isla_w;
 static void isla_layout(void) {
-    isla_w = 16 + 48 + 12 + APP_COUNT * 52 + 16 + 230;
+    int k = 0; for (int a = 0; a < APP_COUNT; a++) k += app_installed(a);
+    isla_w = 16 + 48 + 12 + k * 52 + 16 + 230;
     isla_x = (screen_w - isla_w) / 2; isla_y = screen_h - ISLA_H - 14;
 }
 
@@ -391,6 +392,8 @@ static void screenshot(void) {
     free(png);
 }
 static void refocus(void);
+void ui_dock_changed(void) { damage(isla_x - 80, isla_y - 50, isla_w + 160, ISLA_H + 60); isla_layout(); damage_all(); }
+int win_visible(int a) { return wins[a].open && !wins[a].minimized && wins[a].desk == cur_desk; }
 void ui_close_all(void) { for (int a = 0; a < APP_COUNT; a++) wins[a].open = 0; nz = 0; focus = -1; }
 static void desk_switch(int d) {
     if (d < 0 || d >= NDESK || d == cur_desk) return;
@@ -519,6 +522,7 @@ static void draw_isla(Surf *s) {
     ix += 40 + 14;
     fill(s, ix - 7, y + 18, 1, ISLA_H - 36, C_LINE);
     for (int a = 0; a < APP_COUNT; a++, ix += 50) {
+        if (!app_installed(a)) { ix -= 50; continue; }
         int up = isla_hover == a ? 3 : 0;                         // al pasar el ratón, el icono se eleva
         icon(s, a + 1, ix + 4, y + 10 - up, 40);
         if (wins[a].open) rrect(s, ix + 22, y + ISLA_H - 6, 4, 4, 2, wins[a].minimized ? C_TXT3 : C_TXT, 255);
@@ -563,7 +567,7 @@ static int contains(const char *h, const char *n) {
 }
 static void launcher_search(void) {
     nres = 0;
-    for (int a = 0; a < APP_COUNT; a++) if (contains(apps[a].name, lq)) lres[nres++] = a;
+    for (int a = 0; a < APP_COUNT && nres < 12; a++) if (app_installed(a) && contains(apps[a].name, lq)) lres[nres++] = a;
     if (lqlen) for (int c = 0; c < NCMDS; c++) if (contains(cmd_names[c], lq)) lres[nres++] = 100 + c;
     if (lqlen) lres[nres++] = 200;
     if (nres > 8) { if (lqlen) lres[7] = 200; nres = 8; }       // como mucho 8 filas
@@ -846,6 +850,7 @@ static void desktop_enter(void) {
     if (fs_set[1]) ui_widgets_on = fs_set[1] == 1;
     if (fs_set[2] > 0 && fs_set[2] <= 101) cc_vol = fs_set[2] - 1;
     if (fs_set[4] > 0) ui_set_theme((fs_set[4] - 1) & 1, (fs_set[4] - 1) >> 1);
+    isla_layout();                                       // apps instaladas desde la Tienda
     if (fs_set[3]) { cc_mute = (fs_set[3] & 3) == 2; dnd = (fs_set[3] & 4) != 0; }
     { extern void snd_volume(int); snd_volume(cc_mute ? 0 : cc_vol); }
     char b[96] = "Bega lista en ", n[16];
@@ -926,7 +931,7 @@ static int hit_isla(int x, int y) {
     int ix = isla_x + 12;
     if (x < ix + 47) return -1;                           // botón de Bega
     ix += 54;
-    for (int a = 0; a < APP_COUNT; a++, ix += 50) if (x >= ix && x < ix + 50) return a;
+    for (int a = 0; a < APP_COUNT; a++) { if (!app_installed(a)) continue; if (x >= ix && x < ix + 50) return a; ix += 50; }
     return -3;
 }
 
@@ -1152,6 +1157,7 @@ int main(void) {
         if (web_poll()) busy = 1;                       // el navegador está cargando
         { extern int mei_animating(void); if (mei_animating()) busy = 1; }   // el núcleo de Mei se mueve
         if (state == ST_DESKTOP && widgets_poll()) busy = 1;
+        if (state == ST_DESKTOP && games_poll()) busy = 1;          // la serpiente se mueve sola
         if (desk_osd_t) { busy = 1; damage(screen_w / 2 - 150, screen_h / 2 - 110, 300, 140); }   // aviso de escritorio
         extern int snd_poll(void), snd_state(void); snd_poll(); int sbusy = snd_state() == 1;   // alimentar el sonido
         int dirty = busy || dmg_any || cur_x != mx || cur_y != my;

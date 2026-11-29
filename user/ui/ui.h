@@ -92,7 +92,7 @@ void date_str(char *out);
 u64  ui_now_secs(void);
 
 // ---- Ventanas y apps (main.c / apps.c) ----
-enum { APP_TERMINAL, APP_MONITOR, APP_MEI, APP_ABOUT, APP_WEB, APP_FILES, APP_SETTINGS, APP_CALC, APP_CLOCK, APP_EDITOR, APP_MUSIC, APP_CALENDAR, APP_COUNT };
+enum { APP_TERMINAL, APP_MONITOR, APP_MEI, APP_ABOUT, APP_WEB, APP_FILES, APP_SETTINGS, APP_CALC, APP_CLOCK, APP_EDITOR, APP_MUSIC, APP_CALENDAR, APP_STORE, APP_SNAKE, APP_2048, APP_MINES, APP_COUNT };
 struct win;
 struct app {
     const char *name, *perms;              // nombre y permisos que usa (inspector)
@@ -152,6 +152,11 @@ void *ui_alloc(u64 size);
 void files_open(struct win *w); void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void files_click(struct win *w, int x, int y); void files_scroll(struct win *w, int d);
 void settings_open(struct win *w); void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void settings_click(struct win *w, int x, int y); void settings_key(struct win *w, int cp, int code);
 void editor_open(struct win *w); void editor_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void editor_key(struct win *w, int cp, int code); void editor_click(struct win *w, int x, int y); void editor_scroll(struct win *w, int d); void editor_open_node(int node);
+void store_open(struct win *w); void store_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void store_click(struct win *w, int x, int y);
+void snake_open(struct win *w); void snake_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void snake_key(struct win *w, int cp, int code);
+void g2048_open(struct win *w); void g2048_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void g2048_key(struct win *w, int cp, int code);
+void mines_open(struct win *w); void mines_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void mines_key(struct win *w, int cp, int code); void mines_click(struct win *w, int x, int y);
+int app_installed(int a); int games_poll(void); int store_install_by_name(const char *n);
 void cal_open(struct win *w); void cal_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void cal_key(struct win *w, int cp, int code); void cal_click(struct win *w, int x, int y); void cal_tick(void); int cal_today(char *out, int max);
 void music_open(struct win *w); void music_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void music_click(struct win *w, int x, int y); void music_tick(struct win *w); void music_scroll(struct win *w, int d);
 void calc_open(struct win *w); void calc_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void calc_click(struct win *w, int x, int y); void calc_key(struct win *w, int cp, int code);
