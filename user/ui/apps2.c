@@ -352,6 +352,10 @@ void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         button(s, px, py + 36, 150, 36, ui_widgets_on ? "Activados" : "Desactivados", ui_widgets_on);
         text(s, &F16, px, py + 96, "Atajos: Ctrl+Espacio buscar · Ctrl+T Terminal · Ctrl+M Mei", C_TXT3);
         text(s, &F16, px, py + 118, "Ctrl+W cerrar ventana · Ctrl+Tab cambiar · Ctrl+L bloquear", C_TXT3);
+        extern int ui_autolock; static const int LM[4] = { 0, 5, 15, 30 }; static const char *LN[4] = { "Nunca", "5 min", "15 min", "30 min" };
+        text(s, &B16, px, py + 160, "Bloquear la pantalla si no la usas", C_TXT);
+        for (int i = 0; i < 4; i++) button(s, px + i * 100, py + 190, 90, 34, LN[i], ui_autolock == LM[i]);
+        text(s, &F16, px, py + 236, "Con música sonando no se bloquea.", C_TXT3);
     } else if (st->tab == 2) {
         info_refresh();
         ustrcpy(b, "Bega OS ", 128); ustrcat(b, info.version, 128); ustrcat(b, " · ", 128); ustrcat(b, info.arch, 128); text(s, &F16, px, py, b, C_TXT); py += 28;
@@ -419,7 +423,11 @@ void settings_click(struct win *w, int x, int y) {
         int ay = ty + 56 + 28;
         for (int i = 0; i < 6; i++) if (inr(x, y, px + i * 44, ay, 32, 32)) ui_set_theme(ui_theme, i);
     }
-    else if (st->tab == 1) { if (inr(x, y, px, py + 36, 150, 36)) ui_set_widgets(!ui_widgets_on); }
+    else if (st->tab == 1) {
+        if (inr(x, y, px, py + 36, 150, 36)) ui_set_widgets(!ui_widgets_on);
+        static const int LM[4] = { 0, 5, 15, 30 }; extern void ui_set_autolock(int);
+        for (int i = 0; i < 4; i++) if (inr(x, y, px + i * 100, py + 190, 90, 34)) ui_set_autolock(LM[i]);
+    }
     else if (st->tab == 5) {
         const char *nm[12]; int n = ui_users(nm); int yy = py;
         for (int i = 0; i < n; i++, yy += 46) if (i && inr(x, y, px + 340, yy, 80, 40)) {

@@ -151,6 +151,7 @@ static void glass_panel(Surf *s, int x, int y, int w, int h, int r, int veil) {
 // ================= LOGIN =================
 static char pw[64]; static int pwlen;
 static char login_msg[96]; static u32 login_msg_color;
+static u64 last_input; int ui_autolock;                     // bloqueo automático: minutos (0 = nunca)
 static int shake, login_focus = 1;           // el campo empieza listo para escribir
 
 // ---- Usuarios: el de fábrica + los que se crean en Ajustes ----
@@ -919,6 +920,8 @@ static void desktop_enter(void) {
     if (fs_set[4] > 0) ui_set_theme((fs_set[4] - 1) & 1, (fs_set[4] - 1) >> 1);
     isla_layout();                                       // apps instaladas desde la Tienda
     if (fs_set[3]) { cc_mute = (fs_set[3] & 3) == 2; dnd = (fs_set[3] & 4) != 0; }
+    if (fs_set[7] > 0) ui_autolock = fs_set[7] - 1;
+    last_input = now_ms();
     { extern void snd_volume(int); snd_volume(cc_mute ? 0 : cc_vol); }
     char b[96] = "Bega lista en ", n[16];
     ustrcat(b, itoa_u(n, info.boot_ns / 1000000), 96); ustrcat(b, " ms", 96);
@@ -1047,6 +1050,8 @@ static void on_wheel(int d) {                      // rueda / dos dedos en el to
     if (w && apps[w->app].scroll) apps[w->app].scroll(w, d);
 }
 
+// ---- Bloqueo automático: tras N minutos sin tocar teclado ni ratón, a la pantalla de inicio ----
+void ui_set_autolock(int min) { ui_autolock = min; fs_set[7] = min + 1; fs_mark_dirty(); }
 static void on_click(int x, int y) {
     if (state == ST_SLEEP) { state = ST_LOGIN; damage_all(); return; }      // despertar del reposo
     if (state == ST_OFF) return;
@@ -1185,6 +1190,10 @@ int cpu_pct[16];
 static u64 last_idle[16], last_up;
 static void on_tick(void) {
     info_refresh();
+    if (state == ST_DESKTOP && ui_autolock > 0 && last_input && now_ms() - last_input > (u64)ui_autolock * 60000) {
+        extern int snd_state(void);
+        if (snd_state() != 1) { sys_action(0); ustrcpy(login_msg, "Bloqueada por inactividad", 96); login_msg_color = C_TXT2; }   // con música sonando, no
+    }
     u64 dt = info.uptime_ns - last_up;
     for (u32 c = 0; c < info.ncpu && c < 16; c++) {
         u64 di = info.idle_ns[c] - last_idle[c];
@@ -1280,6 +1289,7 @@ int main(void) {
         if (r < 0) return 1;
         frame_now = now_ms();
         int n = (int)(recv_len(r) / 8);
+        for (int i = 0; i < n; i++) if (ev[i].type != 0x20) { last_input = frame_now; break; }   // actividad (no el tic del reloj)
         int omx = mx, omy = my;
         for (int i = 0; i < n; i++) {
             if (ev[i].type == 2) {                         // ratón relativo
