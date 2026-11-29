@@ -910,6 +910,18 @@ Nueva pestaña **Ajustes ▸ Accesibilidad**, con tres interruptores:
 
 Se guardan por usuario en `~/.ajustes`. Mei también los cambia: «activa el alto contraste», «quita las animaciones», «pon el cursor grande».
 
+### Versión 0.91 — Mei recuerda cosas de ti ✅
+
+**Mei recuerda cosas de ti** (solo en tu equipo, en `~/.mei-recuerdos`, por usuario):
+
+- «**Recuerda que** mi color favorito es el verde» → lo guarda (hasta 20 cosas; si se llena, se va la más vieja).
+- «**¿Cuál es mi color favorito?**», «¿cómo se llama mi perro?» → busca en lo que le contaste y te lo dice.
+- «**Llámame** Arni» → te saluda con ese nombre.
+- «**¿Qué sabes de mí?**» → todo lo que tiene guardado.
+- «**Olvida** lo del perro» u «olvida todo» → lo borra.
+
+Además, el texto ya dibuja bien la tipografía que la fuente no tenía: los puntos suspensivos «…» salen como tres puntos (antes «?»), y las rayas y comillas tipográficas como «-», «'» y «"». Se nota en Mei, en Notas y en las webs.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
