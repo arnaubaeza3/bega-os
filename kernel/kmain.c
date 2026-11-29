@@ -205,9 +205,13 @@ u32 display_w, display_h, display_pitch;
 extern volatile struct limine_framebuffer_request fb_request;
 void ui_tick_start(void);
 
-static void launch_ui(void) {
+// El guardián: si la interfaz se cae (un fallo en una app, en una web...), el núcleo
+// sigue vivo y la vuelve a arrancar en la pantalla de login. Tus archivos están en el
+// disco y las sesiones no se heredan: hay que volver a entrar.
+struct proc *ui_proc; volatile int ui_died;
+extern u32 ui_restart_count;
+static void spawn_ui(void) {
     struct limine_framebuffer *f = fb_request.response->framebuffers[0];
-    display_w = (u32)f->width; display_h = (u32)f->height; display_pitch = (u32)f->pitch;
     // La pantalla es un VMO: memoria que la interfaz mapea y pinta directamente
     struct object *disp = vmo_from_phys((u64)f->address - hhdm_offset, f->pitch * f->height);
     struct object *mem = obj_new(OBJ_MEMORY);
@@ -223,11 +227,37 @@ static void launch_ui(void) {
         { obj_new(OBJ_DISK), R_READ | R_WRITE },   // 6: disco (archivos y ajustes)
         { obj_new(OBJ_AUDIO), R_READ | R_WRITE },  // 7: sonido
     };
-    session_mark_ui_start();
-    spawnp("bega-ui", "ui", give, 8, 0xFFFFFF);
+    ui_proc = spawnp("bega-ui", "ui", give, 8, 0xFFFFFF);
     obj_put(give[5].obj); obj_put(give[6].obj); obj_put(give[7].obj);
     for (int i = 0; i < 4; i++) obj_put(give[i].obj);
+}
+static void ui_guard(void *arg) {
+    (void)arg;
+    u64 recent[4] = { 0 };
+    for (;;) {
+        task_sleep(200);
+        if (!ui_died) continue;
+        ui_died = 0;
+        u64 now = arch_time_ns();
+        if (recent[0] && now - recent[0] < 60000000000ull) {          // 4 caídas en un minuto: algo grave, no insistir
+            console_set_color(0xF87171); kprintf("[GUARD] la interfaz falla una y otra vez; no se vuelve a arrancar\n"); console_set_color(0xE6E6E6);
+            return;
+        }
+        for (int i = 0; i < 3; i++) recent[i] = recent[i + 1];
+        recent[3] = now;
+        ui_restart_count++;
+        console_set_color(0xFBBF24); kprintf("[GUARD] la interfaz se ha caido: se vuelve a arrancar (%u)\n", (u64)ui_restart_count); console_set_color(0xE6E6E6);
+        task_sleep(300);
+        spawn_ui();
+    }
+}
+static void launch_ui(void) {
+    struct limine_framebuffer *f = fb_request.response->framebuffers[0];
+    display_w = (u32)f->width; display_h = (u32)f->height; display_pitch = (u32)f->pitch;
+    session_mark_ui_start();
+    spawn_ui();
     ui_tick_start();
+    task_create("guardian", ui_guard, NULL, 6, ANY_CPU);
 }
 
 static void bench(void *arg) {

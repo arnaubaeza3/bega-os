@@ -145,6 +145,8 @@ struct proc *proc_spawn(const char *name, const u8 *elf, u64 elf_len,
 
 void proc_destroy(struct proc *p) {
     __atomic_sub_fetch(&live_procs, 1, __ATOMIC_RELAXED);
+    { extern struct proc *ui_proc; extern volatile int ui_died;       // ¿era la interfaz? que el guardián la relance
+      if (p == ui_proc) { ui_proc = 0; ui_died = 1; } }
     for (int i = 0; i < MAX_HANDLES; i++) obj_put(p->handles[i].obj);
     vmm_free_space(p->root);                 // no libera las páginas compartidas
     arch_flush_asid(p->asid);

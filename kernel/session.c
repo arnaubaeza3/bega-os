@@ -48,13 +48,19 @@ void ui_tick_start(void) { task_create("ui-tick", ui_tick, NULL, 4, ANY_CPU); }
 #define NUSERS 8
 static struct { char name[32]; u8 salt[16], hash[32]; int used; } users[NUSERS];
 static int logged_once;
+u32 ui_restart_count;                                  // veces que el guardián ha relanzado la interfaz
 static bool same_name(const char *a, const char *b) { for (; *a && *b; a++, b++) if ((*a | 0x20) != (*b | 0x20)) return false; return !*a && !*b; }
 static bool admin_ok(const char *pw, u32 len) { u8 h[32]; kdf(CRED_SALT, 16, pw, len, CRED_ITERS, h); bool r = ct_equal(h, CRED_HASH, 32); memset(h, 0, 32); return r; }
 static int user_find(const char *n) { for (int i = 0; i < NUSERS; i++) if (users[i].used && same_name(users[i].name, n)) return i; return -1; }
 static void keyring_admin(char *req, long n) {             // [1][orden] ...
     char op = req[1]; char *p = req + 2, *end = req + n;
     char out[64]; out[0] = 'N'; out[1] = 'O'; long ol = 2;
-    if (op == 'L' && !logged_once) {                         // LOAD: nombre\0 sal(16) hash(32)
+    if (op == 'R') { out[0] = 'R'; out[1] = (char)(ui_restart_count > 255 ? 255 : ui_restart_count); }   // ¿se ha relanzado la interfaz?
+    else if (op == 'L' && logged_once) {                     // tras relanzar la interfaz: solo confirmar los que ya conoce
+        char *nm = p; while (p < end && *p) p++; p++;
+        int k = end - p >= 48 ? user_find(nm) : -1;
+        if (k >= 0 && !memcmp(users[k].salt, p, 16) && !memcmp(users[k].hash, p + 16, 32)) { out[0] = 'O'; out[1] = 'K'; }
+    } else if (op == 'L') {                                  // LOAD: nombre\0 sal(16) hash(32)
         char *nm = p; while (p < end && *p) p++; p++;
         if (end - p >= 48 && p - nm > 1 && p - nm <= 32 && !same_name(nm, CRED_USER)) {
             int k = user_find(nm); if (k < 0) for (int i = 0; i < NUSERS; i++) if (!users[i].used) { k = i; break; }
