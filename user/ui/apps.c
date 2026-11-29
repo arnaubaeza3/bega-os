@@ -41,7 +41,10 @@ struct term { char lines[TL][TC]; int n; char in[TC]; int inlen; int cwd; char h
 struct tset { struct term *tab[NTABS]; int n, cur; };          // pestañas de la Terminal
 #define TABH 34
 
+static char *cap; static int caplen, capping;                  // tuberías: la salida va a este búfer en vez de a la pantalla
+#define CAPMAX (64 * 1024)
 static void tputs(struct term *t, const char *s) {
+    if (capping) { int l = ustrlen(s); if (cap && caplen + l + 1 < CAPMAX) { for (int i = 0; i < l; i++) cap[caplen++] = s[i]; cap[caplen++] = '\n'; cap[caplen] = 0; } return; }
     if (t->n == TL) { for (int i = 1; i < TL; i++) ustrcpy(t->lines[i - 1], t->lines[i], TC); t->n--; }
     ustrcpy(t->lines[t->n++], s, TC);
 }
@@ -206,10 +209,73 @@ static int glob_cmd(struct win *w, struct term *t, const char *c) {
     if (!hits) { char m[TC]; ustrcpy(m, "Nada coincide con ", TC); ustrcat(m, pat, TC); tputs(t, m); }
     return 1;
 }
+static void run(struct win *w, struct term *t, const char *c);
+// ---- Tuberías: «orden | filtro | filtro > archivo» ----
+static int lcmp(const char *a, int al, const char *b, int bl, int rev) {   // comparar líneas sin distinguir mayúsculas
+    int m = al < bl ? al : bl, r = 0; for (int i = 0; i < m && !r; i++) { int x = (u8)a[i], y = (u8)b[i]; if (x >= 'A' && x <= 'Z') x += 32; if (y >= 'A' && y <= 'Z') y += 32; r = x - y; }
+    if (!r) r = al - bl; return rev ? -r : r;
+}
+static int filter(char *buf, int len, const char *f, char *out) {        // aplica un filtro a las líneas de buf; devuelve el largo de out
+    static int st[2000], ln[2000]; int n = 0, s0 = 0;
+    for (int i = 0; i <= len && n < 2000; i++) if (i == len || buf[i] == '\n') { if (i > s0 || i < len) { st[n] = s0; ln[n] = i - s0; n++; } s0 = i + 1; }
+    if (n && ln[n - 1] == 0 && st[n - 1] >= len) n--;
+    while (*f == ' ') f++;
+    int o = 0;
+    #define EMIT(p, l) do { int _l = (l); if (o + _l + 1 < CAPMAX) { for (int _i = 0; _i < _l; _i++) out[o++] = (p)[_i]; out[o++] = '\n'; } } while (0)
+    if (starts(f, "ordenar") || starts(f, "sort")) {
+        int rev = 0; for (const char *q = f; *q; q++) if (q[0] == '-' && q[1] == 'r') rev = 1;
+        for (int i = 1; i < n; i++) { int a = st[i], b = ln[i], j = i - 1; while (j >= 0 && lcmp(buf + st[j], ln[j], buf + a, b, rev) > 0) { st[j + 1] = st[j]; ln[j + 1] = ln[j]; j--; } st[j + 1] = a; ln[j + 1] = b; }
+        for (int i = 0; i < n; i++) EMIT(buf + st[i], ln[i]);
+    } else if (starts(f, "contar") || starts(f, "wc")) {
+        int words = 0, in = 0; for (int i = 0; i < len; i++) { char c = buf[i]; if (c == ' ' || c == '\n' || c == '\t') in = 0; else if (!in) { in = 1; words++; } }
+        char t[96], z[16]; ustrcpy(t, itoa_u(z, (u64)n), 96); ustrcat(t, " líneas · ", 96); ustrcat(t, itoa_u(z, (u64)words), 96); ustrcat(t, " palabras · ", 96); ustrcat(t, itoa_u(z, (u64)len), 96); ustrcat(t, " bytes", 96);
+        EMIT(t, ustrlen(t));
+    } else if (starts(f, "buscar") || starts(f, "grep")) {
+        const char *q = f; while (*q && *q != ' ') q++; while (*q == ' ') q++; int ql = ustrlen(q);
+        for (int i = 0; i < n; i++) { int hit = !ql; for (int k = 0; !hit && k + ql <= ln[i]; k++) { int m = 0; while (m < ql && ((buf[st[i] + k + m] | 32) == (q[m] | 32))) m++; if (m == ql) hit = 1; } if (hit) EMIT(buf + st[i], ln[i]); }
+    } else if (starts(f, "primeras") || starts(f, "ultimas") || starts(f, "head") || starts(f, "tail")) {
+        int last = f[0] == 'u' || f[0] == 't', k = 10; for (const char *q = f; *q; q++) if (*q >= '0' && *q <= '9') { k = 0; while (*q >= '0' && *q <= '9') k = k * 10 + *q++ - '0'; break; }
+        int a = last ? (n > k ? n - k : 0) : 0, b = last ? n : (k < n ? k : n);
+        for (int i = a; i < b; i++) EMIT(buf + st[i], ln[i]);
+    } else return -1;
+    #undef EMIT
+    out[o] = 0; return o;
+}
+static int pipeline(struct win *w, struct term *t, const char *c) {      // 1 si era una tubería o una redirección
+    int bar = -1, gt = -1;
+    for (int i = 0; c[i]; i++) { if (c[i] == '|' && bar < 0) bar = i; if (c[i] == '>' && gt < 0) gt = i; }
+    if (bar < 0 && gt < 0) return 0;
+    if (bar < 0 && (starts(c, "eco ") || starts(c, "echo "))) return 0;  // «eco hola > a.txt» ya lo hace eco
+    static char cmd[TC]; int k = 0; int end = bar >= 0 ? bar : gt; while (k < end && k < TC - 1) { cmd[k] = c[k]; k++; } while (k && cmd[k - 1] == ' ') k--; cmd[k] = 0;
+    if (!cap) cap = ui_alloc(CAPMAX); static char *tmp; if (!tmp) tmp = ui_alloc(CAPMAX);
+    if (!cap || !tmp) return 0;
+    caplen = 0; cap[0] = 0; capping = 1; run(w, t, cmd); capping = 0;
+    const char *p = c + end;
+    while (*p == '|') {                                                    // cada filtro, en orden
+        p++; char fl[TC]; int m = 0; while (*p && *p != '|' && *p != '>' && m < TC - 1) fl[m++] = *p++; while (m && fl[m - 1] == ' ') m--; fl[m] = 0;
+        int r = filter(cap, caplen, fl, tmp);
+        if (r < 0) { char e[TC + 40] = "Filtro desconocido: "; ustrcat(e, fl, TC + 40); tputs(t, e); tputs(t, "Filtros: ordenar [-r], contar, buscar <texto>, primeras [n], ultimas [n]"); return 1; }
+        for (int i = 0; i <= r; i++) cap[i] = tmp[i]; caplen = r;
+    }
+    if (*p == '>') {                                                       // a un archivo (>> añade al final)
+        int app = p[1] == '>'; p += app ? 2 : 1; while (*p == ' ') p++;
+        char nm[96]; int m = 0; while (*p && *p != ' ' && m < 95) nm[m++] = *p++; nm[m] = 0;
+        if (!nm[0]) { tputs(t, "Falta el nombre del archivo después de >"); return 1; }
+        int e, f = fs_create(t->cwd, nm, 0, &e);
+        if (f < 0 || e) { tputs(t, e ? fs_err(e) : "No se pudo crear."); return 1; }
+        if (fs_write(f, cap, caplen, app)) tputs(t, "No queda memoria para archivos.");
+        else { char z[16], msg[TC]; ustrcpy(msg, "Guardado en ", TC); ustrcat(msg, nm, TC); ustrcat(msg, " (", TC); ustrcat(msg, itoa_u(z, (u64)caplen), TC); ustrcat(msg, " bytes)", TC); tputs(t, msg); fs_mark_dirty(); }
+        return 1;
+    }
+    while (caplen && cap[caplen - 1] == '\n') cap[--caplen] = 0;           // sin línea vacía al final
+    if (!caplen) tputs(t, "(nada)"); else tputs_long(t, cap);
+    return 1;
+}
 static void run(struct win *w, struct term *t, const char *c) {
     char b[128], n[24];
     while (*c == ' ') c++;
     if (!*c) return;
+    if (!capping && pipeline(w, t, c)) return;
     if (glob_cmd(w, t, c)) return;
     if (fs_cmd(w, t, c)) return;
     if (starts(c, "ayuda") || starts(c, "help")) {
@@ -220,6 +286,7 @@ static void run(struct win *w, struct term *t, const char *c) {
         tputs(t, "           buscar <texto> [carpeta]  contar <archivo>  primeras|ultimas <archivo> [n]  ordenar <archivo> [-r]  editar <archivo>");
         tputs(t, "Sistema:   info  cpu  memoria  hora  fecha  encendido  procesos  permisos  quien");
         tputs(t, "Utilidades: calc <cuenta>  temporizador <5 min> [motivo]  alarma <07:30> [motivo]");
+        tputs(t, "           Tuberías: ls | ordenar -r · cat a.txt | buscar hola | contar · ls > lista.txt");
         tputs(t, "           historial  !! (repite)  !N  limpiar  abrir <app>  mei <pregunta>  js <código JavaScript>");
         tputs(t, "Energía:   reiniciar  apagar        Trucos: ↑↓ historial, Tab completa nombres");
     } else if (starts(c, "limpiar") || starts(c, "clear")) t->n = 0;
@@ -437,6 +504,7 @@ static int fs_cmd(struct win *w, struct term *t, const char *c) {
             line[0] = 0;
             for (int i = 0; i < k; i++) {
                 char nm[64]; ustrcpy(nm, fs_node(kids[i])->name, 60); if (fs_node(kids[i])->dir) ustrcat(nm, "/", 64);
+                if (capping) { tputs(t, nm); continue; }               // en una tubería: un nombre por línea
                 if (ustrlen(line) + ustrlen(nm) > 84) { tputs(t, line); line[0] = 0; }
                 ustrcat(line, nm, TC); int pad = 20 - (ustrlen(nm) % 20); for (int q = 0; q < pad && pad < 20; q++) ustrcat(line, " ", TC); if (pad == 20) ustrcat(line, "  ", TC);
             }

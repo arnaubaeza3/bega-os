@@ -1053,7 +1053,7 @@ int ui_ctrl, ui_shift;
 static int keymap(int code) {
     if (code == 57) return ' ';
     if (code == 86) return shift ? '>' : '<';
-    if (altgr) {
+    if (altgr || alt) {                                    // AltGr, o Alt/Opción (en el Mac, Opción+1 es «|»)
         switch (code) { case 2: return '|'; case 3: return '@'; case 4: return '#'; case 5: return '~';
                         case 26: return '['; case 27: return ']'; case 40: return '{'; case 43: return '}'; case 41: return '\\'; }
         return 0;
