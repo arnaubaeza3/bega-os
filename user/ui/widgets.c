@@ -47,7 +47,7 @@ static void layout(void) {
 }
 static void card(Surf *s, int i, const char *label) {
     int y = card_y[i], h = card_h[i];
-    rrect(s, WX, y, WW, h, 16, 0x1D1D20, 255);
+    rrect(s, WX, y, WW, h, 16, C_PANEL, 255);
     rrect_line(s, WX, y, WW, h, 16, 0xFFFFFF, 16);
     text(s, &F16, WX + 18, y + 14, label, C_TXT3);
 }

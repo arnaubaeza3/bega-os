@@ -13,7 +13,12 @@
 struct bega_info info;
 i64 h_sysinfo = -1, h_power = -1;
 int screen_w, screen_h;
-u32 accent = C_TXT;
+u32 ui_pal[8] = { 0x161618, 0x202023, 0x29292D, 0x323237, 0x2F2F34, 0xF4F4F5, 0xA1A1AA, 0x71717A };
+static const u32 PAL_DARK[8]  = { 0x161618, 0x202023, 0x29292D, 0x323237, 0x2F2F34, 0xF4F4F5, 0xA1A1AA, 0x71717A };
+static const u32 PAL_LIGHT[8] = { 0xEEEEF1, 0xFAFAFB, 0xE9E9EC, 0xDCDCE1, 0xD9D9DE, 0x18181B, 0x52525B, 0x8A8A93 };
+static const u32 ACCENTS[6] = { 0, 0x4C8DF6, 0x9B6BF2, 0x34C27A, 0xF29B38, 0xEF5A7A };   // 0: el del texto
+u32 accent = 0xF4F4F5;
+int ui_theme, ui_accent;
 
 static Surf fb, back, wall, glass, login_bg;
 static enum { ST_LOGIN, ST_DESKTOP, ST_SLEEP, ST_OFF } state = ST_LOGIN;
@@ -668,6 +673,14 @@ static void smenu_toggle(int on) {
 }
 static void power_now(int reboot);
 void ui_set_wallpaper(int k) { ui_wallpaper = k; make_wallpaper(); damage_all(); fs_set[0] = k + 1; fs_mark_dirty(); }
+void ui_set_theme(int theme, int acc) {
+    if (theme < 0 || theme > 1) theme = 0; if (acc < 0 || acc > 5) acc = 0;
+    ui_theme = theme; ui_accent = acc;
+    for (int i = 0; i < 8; i++) ui_pal[i] = theme ? PAL_LIGHT[i] : PAL_DARK[i];
+    accent = acc ? ACCENTS[acc] : C_TXT;
+    fs_set[4] = 1 + theme + acc * 2; fs_mark_dirty();
+    make_wallpaper(); damage_all();
+}
 void ui_set_widgets(int on) { ui_widgets_on = on; damage_all(); fs_set[1] = on ? 1 : 2; fs_mark_dirty(); }
 void ui_system(int a) { sys_action(a); }
 static void sys_action(int i) {                      // 0 bloquear, 1 reposo, 2 reiniciar, 3 apagar
@@ -786,10 +799,10 @@ static void draw_desk_osd(Surf *s) {                          // "Escritorio 2" 
     u64 t = now_ms() - desk_osd_t; if (t > 900) { desk_osd_t = 0; return; }
     int a = t < 650 ? 230 : (int)(230 * (900 - t) / 250);
     int W = 260, H = 96, x = (screen_w - W) / 2, y = (screen_h - H) / 2 - 40;
-    rrect(s, x, y, W, H, 18, 0x1C1C20, a);
+    rrect(s, x, y, W, H, 18, C_PANEL, a);
     char b[32] = "Escritorio "; char nb[8]; ustrcat(b, itoa_u(nb, (u64)(cur_desk + 1)), 32);
     text_c(s, &B16, x + W / 2, y + 22, b, C_TXT);
-    for (int i = 0; i < NDESK; i++) { int cx = x + W / 2 - 54 + i * 36; rrect(s, cx, y + 58, 28, 18, 5, i == cur_desk ? C_TXT : 0x48484E, a); }
+    for (int i = 0; i < NDESK; i++) { int cx = x + W / 2 - 54 + i * 36; rrect(s, cx, y + 58, 28, 18, 5, i == cur_desk ? C_TXT : C_HOVER, a); }
 }
 static void draw_desktop(Surf *s) {
     blit(s, 0, 0, &wall, 0, 0, screen_w, screen_h);
@@ -824,6 +837,7 @@ static void desktop_enter(void) {
     if (fs_set[0] > 0 && fs_set[0] <= 5 && fs_set[0] - 1 != ui_wallpaper) { ui_wallpaper = fs_set[0] - 1; make_wallpaper(); }
     if (fs_set[1]) ui_widgets_on = fs_set[1] == 1;
     if (fs_set[2] > 0 && fs_set[2] <= 101) cc_vol = fs_set[2] - 1;
+    if (fs_set[4] > 0) ui_set_theme((fs_set[4] - 1) & 1, (fs_set[4] - 1) >> 1);
     if (fs_set[3]) { cc_mute = (fs_set[3] & 3) == 2; dnd = (fs_set[3] & 4) != 0; }
     { extern void snd_volume(int); snd_volume(cc_mute ? 0 : cc_vol); }
     char b[96] = "Bega lista en ", n[16];

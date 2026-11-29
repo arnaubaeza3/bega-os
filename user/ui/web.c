@@ -1420,8 +1420,8 @@ void web_draw_tabs(Surf *s, int x, int y, int maxw, int act) {
     int tw; tabs_geom(maxw, &tw);
     for (int i = 0; i < ntabs; i++) {
         int tx = x + i * (tw + 4), cur = i == ctab;
-        if (cur) rrect(s, tx, y + 5, tw, 28, 9, 0x3A3A40, 255);
-        else if (i + 1 != ctab && i + 1 < ntabs) fill(s, tx + tw + 1, y + 12, 1, 14, 0x48484E);
+        if (cur) rrect(s, tx, y + 5, tw, 28, 9, C_HOVER, 255);
+        else if (i + 1 != ctab && i + 1 < ntabs) fill(s, tx + tw + 1, y + 12, 1, 14, C_LINE);
         char tt[96]; ustrcpy(tt, cur ? (W->home ? "Nueva pestaña" : W->title[0] ? W->title : "Cargando...") : tabs[i].title, 96);
         if (cur && W->lstate != L_IDLE) rrect(s, tx + 10, y + 15, 8, 8, 4, 0x8AB4F8, 255);
         int tx0 = tx + (cur && W->lstate != L_IDLE ? 24 : 12);
@@ -2033,7 +2033,7 @@ static void dl_draw(Surf *s, int x, int y, int ww, int hh) {       // aviso abaj
     int tw = text_w(&F16, t) + 56, bx = x + 16, by = y + hh - 58;
     if (tw > ww - 32) tw = ww - 32;
     shadow(s, bx, by, tw, 42, 12, 16, 90);
-    rrect(s, bx, by, tw, 42, 12, 0x2A2A2E, 255);
+    rrect(s, bx, by, tw, 42, 12, C_PANEL2, 255);
     u32 ic = DL.state == 3 ? C_ERR : DL.state == 2 ? 0x4ADE80 : 0x8AB4F8;
     fill(s, bx + 17, by + 12, 2, 13, ic); for (int k = 0; k < 6; k++) fill(s, bx + 13 + k, by + 20 + k, 10 - 2 * k, 1, ic); fill(s, bx + 12, by + 29, 12, 2, ic);
     text(s, &F16, bx + 36, by + 12, t, C_TXT);
@@ -2170,7 +2170,7 @@ static void draw_home(Surf *s, int x, int y, int ww, int hh) {
         int hov = W->hover == 1000 + i;
         rrect(s, tx, ty, tw, th, 14, hov ? C_HOVER : C_PANEL2, 255);
         rrect_line(s, tx, ty, tw, th, 14, 0xFFFFFF, hov ? 40 : 18);
-        rrect(s, tx + 16, ty + 16, 32, 32, 16, hov ? C_TXT : 0x3A3A40, 255);
+        rrect(s, tx + 16, ty + 16, 32, 32, 16, hov ? C_TXT : C_HOVER, 255);
         char m[2] = { tiles[i].mono, 0 };
         text_c(s, &B16, tx + 32, ty + 23, m, hov ? C_BG : C_TXT);
         text(s, &B16, tx + 16, ty + 58, tiles[i].name, C_TXT);
@@ -2218,7 +2218,7 @@ static int first_visible(int top) {                  // los elementos van ordena
 static void lock_icon(Surf *s, int x, int y, u32 c, int closed) {
     rrect(s, x, y + 6, 11, 9, 2, c, 255);
     rrect_line(s, x + 2, y, 7, 10, 3, c, 255);
-    if (!closed) fill(s, x + 6, y + 2, 4, 5, 0x262629);
+    if (!closed) fill(s, x + 6, y + 2, 4, 5, C_PANEL2);
 }
 static void tb_button(Surf *s, int x, int y, int kind, int enabled) {
     u32 c = enabled ? C_TXT : C_TXT3;
@@ -2342,7 +2342,7 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     tb_button(s, x + 78, y + 12, 2, 1);
     int outw = W->nout >= 3 && !W->home ? 78 : 0, rdw = W->can_read && !W->home ? 86 : 0, smw = W->words >= 120 && !W->home ? 96 : 0;
     int bx = x + 118, bw = ww - 118 - 12 - (outw ? outw + 8 : 0) - (rdw ? rdw + 8 : 0) - (smw ? smw + 8 : 0);
-    rrect(s, bx, y + 10, bw, 36, 18, W->editing && !W->home ? C_PANEL2 : 0x262629, 255);
+    rrect(s, bx, y + 10, bw, 36, 18, W->editing && !W->home ? C_HOVER : C_PANEL2, 255);
     if (W->editing && !W->home) rrect_line(s, bx, y + 10, bw, 36, 18, C_TXT2, 255);
     if (W->lstate != L_IDLE) {                                       // progreso: una luz que recorre la barra
         u64 t = bega_time() / 1000000; int span = bw - 36, seg = span / 4, p = (int)(t * 3 / 4 % (u64)(span + seg)) - seg;

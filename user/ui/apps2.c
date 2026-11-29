@@ -325,7 +325,13 @@ void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
             if (ui_wallpaper == i) rrect_line(s, bx - 3, py - 3, 86, 60, 12, C_TXT, 255);
             text_c(s, &F16, bx + 40, py + 62, WALLS[i], ui_wallpaper == i ? C_TXT : C_TXT2);
         }
-        py += 104;
+        py += 96;
+        text(s, &B16, px, py, "Tema", C_TXT); py += 28;
+        button(s, px, py, 120, 36, "Oscuro", ui_theme == 0); button(s, px + 130, py, 120, 36, "Claro", ui_theme == 1); py += 56;
+        text(s, &B16, px, py, "Color de acento", C_TXT); py += 28;
+        static const u32 AC[6] = { 0xA1A1AA, 0x4C8DF6, 0x9B6BF2, 0x34C27A, 0xF29B38, 0xEF5A7A };
+        for (int i = 0; i < 6; i++) { rrect(s, px + i * 44, py, 32, 32, 16, AC[i], 255); if (ui_accent == i) rrect_line(s, px + i * 44 - 4, py - 4, 40, 40, 20, C_TXT, 255); }
+        py += 56;
         char ds[120]; int st2 = fs_disk_status(ds, 120);
         text(s, &F16, px, py, st2 == 2 ? "Los ajustes se guardan en el disco." : "Sin disco donde guardar: los cambios duran hasta que apagues.", C_TXT3);
     } else if (st->tab == 1) {
@@ -393,7 +399,13 @@ void settings_click(struct win *w, int x, int y) {
     struct settings *st = w->state;
     if (x < 180) { int i = (y - 12) / 40; if (i >= 0 && i < NTABS) st->tab = i; damage_win(w); return; }
     int px = 204, py = 70;
-    if (st->tab == 0) { for (int i = 0; i < 5; i++) if (inr(x, y, px + i * 92, py + 30, 80, 54)) ui_set_wallpaper(i); }
+    if (st->tab == 0) {
+        for (int i = 0; i < 5; i++) if (inr(x, y, px + i * 92, py + 30, 80, 54)) ui_set_wallpaper(i);
+        int ty = py + 30 + 96 + 28;
+        if (inr(x, y, px, ty, 120, 36)) ui_set_theme(0, ui_accent); else if (inr(x, y, px + 130, ty, 120, 36)) ui_set_theme(1, ui_accent);
+        int ay = ty + 56 + 28;
+        for (int i = 0; i < 6; i++) if (inr(x, y, px + i * 44, ay, 32, 32)) ui_set_theme(ui_theme, i);
+    }
     else if (st->tab == 1) { if (inr(x, y, px, py + 36, 150, 36)) ui_set_widgets(!ui_widgets_on); }
     else if (st->tab == 5) {
         const char *nm[12]; int n = ui_users(nm); int yy = py;
