@@ -17,6 +17,7 @@ struct certinfo {
     char chain[4][48];                   // quién es cada uno (CN u organización)
     char chain_err[80];
     int trusted;                         // 1: la cadena acaba en una autoridad raíz de confianza
+    char keydesc[24];                    // «ECDSA P-256», «RSA 2048»...
     char root[48];                       // cuál
 };
 int x509_leaf(const u8 *der, int len, struct certinfo *ci);

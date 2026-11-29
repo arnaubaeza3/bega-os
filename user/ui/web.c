@@ -1461,6 +1461,7 @@ int web_shortcut(int code) {                    // atajos con Ctrl en el navegad
     return 0;
 }
 static void start_edit(void);
+static void host_except(const char *h);
 static void go(const char *u0, int push) {
     vid_stop();
     char u[300]; ustrcpy(u, u0, 300);
@@ -1468,6 +1469,11 @@ static void go(const char *u0, int push) {
     unwrap_redirect(u);                                   // enlaces de buscador que solo redirigen
     const char *p = u; while (is_sp(*p)) p++;
     W->editing = 0; W->notice[0] = 0; W->postlen = 0;
+    if (pfx(p, "bega:confiar:")) {                                          // «Continuar de todos modos»
+        const char *url = p + 13; char h[80]; int i = 0; const char *q = pfx(url, "https://") ? url + 8 : url;
+        while (q[i] && q[i] != '/' && q[i] != ':' && i < 79) { h[i] = (char)lower(q[i]); i++; } h[i] = 0;
+        host_except(h); go(url, 0); return;
+    }
     if (pfx(p, "bega:historial") || pfx(p, "bega:marcadores")) {           // páginas propias
         stop_load(); reset_page(); W->home = 0; W->secure_page = 0; W->can_read = 0; W->scroll = 0;
         ustrcpy(W->url, p[5] == 'h' ? "bega:historial" : "bega:marcadores", 300); W->urllen = ustrlen(W->url); W->host[0] = 0;
@@ -1654,7 +1660,7 @@ no_refresh:
         if (W->rawlen >= RAWMAX - 1) dl_start(cur, dname);          // no cabía entero: se vuelve a bajar aparte
         else dl_save(dname, body, bl);
         dl_page();
-    } else { W->raw_body = body; W->raw_bl = bl; W->raw_plain = plain; layout_page(body, bl, plain); }
+    } else { W->title[0] = 0; W->raw_body = body; W->raw_bl = bl; W->raw_plain = plain; layout_page(body, bl, plain); }   // (el título de la página anterior no se queda)
     if (!W->title[0]) ustrcpy(W->title, W->host, 120);
     { char cu[300]; current_url(cu); if (code < 400) his_add(cu, W->title); }
     char s[120], b[24]; u64 ms = bega_time() / 1000000 - W->t0;
@@ -1797,8 +1803,13 @@ void load_user_roots(void) {
     }
     x509_user_roots(r, n);
 }
+// Webs sin verificar que el usuario decidió abrir igualmente (hasta apagar)
+static char exc_hosts[8][80]; static int nexc;
+static int host_excepted(const char *h) { for (int i = 0; i < nexc; i++) if (!ustrcmp_(exc_hosts[i], h)) return 1; return 0; }
+static void host_except(const char *h) { if (host_excepted(h)) return; ustrcpy(exc_hosts[nexc % 8], h, 80); nexc++; if (nexc > 8) nexc = 8; }
 // Identidad de la web: el certificado tiene que ser para este nombre y estar en sus fechas.
 static struct certinfo page_cert;                      // el de la página mostrada (para el candado)
+static int cert_panel;                                 // 1: panel del certificado abierto
 static int cert_check(void) {
     struct certinfo *c = &W->tls->cert;
     int ok = x509_host_ok(c, W->host);
@@ -1811,6 +1822,13 @@ static int cert_check(void) {
     if (c->chain_ok < 0) {                                    // la cadena que mandó el servidor no se sostiene
         char m[300]; ustrcpy(m, c->chain_err, 300); ustrcat(m, ". Un certificado bueno viene firmado por una autoridad; este no lo está bien, así que Bega no abre la web.", 300);
         return fail_load("La cadena de certificados no cuadra", m);
+    }
+    if (!c->trusted && !host_excepted(W->host)) {                // ninguna autoridad de confianza la respalda
+        static char link[320]; ustrcpy(link, "bega:confiar:", 320); ustrcat(link, W->url, 320);
+        char m[400] = "Bega no puede comprobar que esta conexión con "; ustrcat(m, W->host, 400);
+        { char z[8]; ustrcat(m, " sea de fiar: su certificado no lo respalda ninguna de las ", 400); ustrcat(m, itoa_u(z, (u64)NROOTS), 400); }
+        ustrcat(m, " autoridades raíz que conoce. Puede ser una web de pruebas, una red que intercepta el tráfico o alguien haciéndose pasar por ella. No escribas contraseñas ni datos de pago.", 400);
+        stop_load(); show_error("No se puede verificar esta web", m, link, "Continuar de todos modos (no recomendado)"); set_status("Sin verificar"); wdamage(); return 0;
     }
     extern u64 ui_wall_secs(void); u64 now = ui_wall_secs();
     if (ok > 0 && now > 1700000000ull) {                       // solo si conocemos la hora de verdad
@@ -2436,6 +2454,25 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         rrect(s, sx, y + 10, smw, 36, 18, W->show_sum ? C_TXT : C_PANEL2, 255);
         text_c(s, &F16, sx + smw / 2, y + 19, "Resumen", W->show_sum ? C_BG : C_TXT);
     }
+    if (cert_panel && W->secure_page && page_cert.parsed) {        // panel del certificado (bajo el candado)
+        const struct certinfo *c = &page_cert; int px = x + 110, py = y + TOOL_H + 6, pw = 440, ph = 236 + (c->nchain > 1 ? (c->nchain - 1) * 22 : 0);
+        s_clip(s, ox0, oy0, ox1, oy1);
+        rrect(s, px + 3, py + 5, pw, ph, 16, 0x000000, 90); rrect(s, px, py, pw, ph, 16, C_PANEL, 255); rrect_line(s, px, py, pw, ph, 16, 0xFFFFFF, 30);
+        u32 col = c->trusted ? 0x4ADE80 : 0xF5A524;
+        lock_icon(s, px + 20, py + 20, col, 1);
+        text(s, &B16, px + 42, py + 18, c->trusted ? "Conexión segura" : "Conexión cifrada, sin verificar", C_TXT);
+        int ly = py + 52; char b[160];
+        ustrcpy(b, "Web: ", 160); ustrcat(b, c->nnames ? c->names[0] : c->cn, 160); if (c->nnames > 1) { char z[8]; ustrcat(b, " (y ", 160); ustrcat(b, itoa_u(z, (u64)(c->nnames - 1)), 160); ustrcat(b, " más)", 160); }
+        text(s, &F16, px + 20, ly, b, C_TXT2); ly += 24;
+        ustrcpy(b, "Emitido por: ", 160); ustrcat(b, c->issuer[0] ? c->issuer : "?", 160); text(s, &F16, px + 20, ly, b, C_TXT2); ly += 24;
+        if (c->not_after) { extern void civil_date(i64, char *, int); char d1[24], d2[24]; civil_date(c->not_before / 86400, d1, 24); civil_date(c->not_after / 86400, d2, 24);
+            ustrcpy(b, "Válido del ", 160); ustrcat(b, d1, 160); ustrcat(b, " al ", 160); ustrcat(b, d2, 160); text(s, &F16, px + 20, ly, b, C_TXT2); ly += 24; }
+        ustrcpy(b, "Clave: ", 160); ustrcat(b, c->keydesc[0] ? c->keydesc : "?", 160); ustrcat(b, " · firma del saludo comprobada", 160); text(s, &F16, px + 20, ly, b, C_TXT2); ly += 30;
+        text(s, &B16, px + 20, ly, "Cadena", C_TXT); ly += 24;
+        for (int i = 0; i < c->nchain; i++) { char z[4]; ustrcpy(b, itoa_u(z, (u64)(i + 1)), 160); ustrcat(b, ". ", 160); ustrcat(b, c->chain[i], 160); text(s, &F16, px + 28, ly, b, C_TXT2); ly += 22; }
+        if (c->trusted) { ustrcpy(b, "Raíz de confianza: ", 160); ustrcat(b, c->root, 160); text(s, &F16, px + 28, ly, b, 0x4ADE80); }
+        else text(s, &F16, px + 28, ly, "Ninguna raíz de confianza la respalda.", 0xF5A524);
+    }
 }
 
 static void clamp_scroll(void) {
@@ -2528,6 +2565,7 @@ static int hit_item(int x, int y) {
 }
 void web_click(struct win *w, int x, int y) {
     if (!W) return;
+    if (cert_panel && !(y < TOOL_H && x >= 126 && x < 158)) { cert_panel = 0; wdamage(); if (y >= TOOL_H) return; }
     if (y < TOOL_H) {
         int outw = W->nout >= 3 && !W->home ? 78 : 0, rdw = W->can_read && !W->home ? 86 : 0, smw = W->words >= 120 && !W->home ? 96 : 0;
         int bw = W->width - 118 - 12 - (outw ? outw + 8 : 0) - (rdw ? rdw + 8 : 0) - (smw ? smw + 8 : 0);
@@ -2544,15 +2582,7 @@ void web_click(struct win *w, int x, int y) {
         }
         else if (smw && x >= sx) { if (W->nsum < 0) build_summary(); W->show_sum = !W->show_sum; }
         else if (outw && x >= 118 + bw + 8 + (rdw ? rdw + 8 : 0)) W->show_out = !W->show_out;
-        else if (x >= 126 && x < 158 && !W->editing && !W->home && W->secure_page && page_cert.parsed) {   // candado: ¿de quién es?
-            char t[96] = "Certificado de "; ustrcat(t, page_cert.nnames ? page_cert.names[0] : page_cert.cn, 96);
-            char b[200] = "Emitido por "; ustrcat(b, page_cert.issuer[0] ? page_cert.issuer : "?", 200);
-            if (page_cert.not_after) { i64 d = page_cert.not_after / 86400; extern void civil_date(i64, char *, int); char ds[24]; civil_date(d, ds, 24); ustrcat(b, " · válido hasta el ", 200); ustrcat(b, ds, 200); }
-            if (page_cert.nchain > 1 && page_cert.chain_ok > 0) { ustrcat(b, " · cadena comprobada: ", 200); for (int i = 1; i < page_cert.nchain; i++) { if (i > 1) ustrcat(b, " ← ", 200); ustrcat(b, page_cert.chain[i], 200); } }
-            if (page_cert.trusted) { ustrcpy(t, "Conexión segura · verificada por ", 96); ustrcat(t, page_cert.root, 96); }
-            else { ustrcpy(t, "Conexión cifrada, pero sin verificar", 96); ustrcat(b, ". Ninguna autoridad de confianza respalda este certificado.", 200); }
-            notify(t, b);
-        }
+        else if (x >= 126 && x < 158 && !W->editing && !W->home && W->secure_page && page_cert.parsed) { cert_panel = !cert_panel; wdamage(); }   // candado: panel del certificado
         else if (x >= 118 && !W->editing) start_edit();
         damage_win(w); return;
     }

@@ -489,6 +489,10 @@ static void handshake_msg(struct tls *t, const u8 *m, int n) {
             pki_hash(alg, content, 130, dg);
             if (!pki_verify(&lc.key, sch, alg, dg, m + 8, sl)) { fail(t, "el servidor no demuestra tener la clave de su certificado"); return; }
             t->cv_ok = 1;
+            {   char *d = t->cert.keydesc; int k = 0; const char *a = lc.key.type == K_EC ? "ECDSA P-" : "RSA ";      // para el panel del candado
+                while (*a) d[k++] = *a++;
+                int bits = lc.key.type == K_EC ? lc.key.curve : lc.key.nlen * 8; char nb[8]; int q = 0; do { nb[q++] = (char)('0' + bits % 10); bits /= 10; } while (bits);
+                while (q) d[k++] = nb[--q]; d[k] = 0; }
             x509_chain(t->chain, t->coff, t->clen, t->ncert, t->now, &t->cert);    // y la cadena: cada uno firmado por el siguiente
         }
         if (type != 20) { sha_add(&t->tr, m, n); return; }
