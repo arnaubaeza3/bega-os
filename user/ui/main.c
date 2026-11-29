@@ -475,6 +475,7 @@ static void win_leave(int a, int how) {
     damage(isla_x, isla_y, isla_w, ISLA_H);
 }
 void win_close(int a) { win_leave(a, 1); }
+int ui_open_apps(int *out, int max) { int n = 0; for (int i = nz - 1; i >= 0 && n < max; i--) if (wins[zorder[i]].open) out[n++] = zorder[i]; return n; }   // del frente hacia atrás
 static void win_minimize(int a) { win_leave(a, 2); }
 static void win_finish(struct win *w) {
     if (w->closing == 1) {

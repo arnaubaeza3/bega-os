@@ -9,8 +9,8 @@ extern int cpu_pct[16];
 const struct app apps[APP_COUNT] = {
     [APP_TERMINAL] = { "Terminal", "Leer el estado del sistema\nApagar o reiniciar (si se lo pides)\nEscribir solo en su ventana",
                        720, 440, term_open, term_draw, term_key, 0, term_click, term_scroll },
-    [APP_MONITOR]  = { "Monitor", "Leer el estado del sistema\n(solo lectura: no puede cambiar nada)",
-                       620, 590, mon_open, mon_draw, 0, mon_tick },
+    [APP_MONITOR]  = { "Monitor", "Leer el estado del sistema\nCerrar ventanas que tú elijas",
+                       960, 600, mon_open, mon_draw, 0, mon_tick, mon_click, 0 },
     [APP_MEI]    = { "Mei", "Leer el estado del sistema\nAbrir y cerrar apps\nSin red: todo se queda en tu equipo",
                        660, 640, mei_open, mei_draw, mei_key, 0 },
     [APP_ABOUT]    = { "Acerca de Bega", "Leer la versión y el hardware",
@@ -554,14 +554,16 @@ void term_key(struct win *w, int cp, int code) {
 
 // =================== Monitor ===================
 #define HIST 60
-struct mon { u8 hist[HIST]; int nh; };
+struct mon { u8 hist[HIST]; int nh; u8 core[8][HIST]; int ap[APP_COUNT], nap; };
+#define MON_LW 600
 void mon_open(struct win *w) { if (!w->state) w->state = ui_alloc(sizeof(struct mon)); }
 void mon_tick(struct win *w) {
     struct mon *m = w->state;
     int avg = 0;
     for (u32 i = 0; i < info.ncpu && i < 16; i++) avg += cpu_pct[i];
     avg /= info.ncpu ? (int)info.ncpu : 1;
-    if (m->nh == HIST) { for (int i = 1; i < HIST; i++) m->hist[i - 1] = m->hist[i]; m->nh--; }
+    if (m->nh == HIST) { for (int i = 1; i < HIST; i++) { m->hist[i - 1] = m->hist[i]; for (int c = 0; c < 8; c++) m->core[c][i - 1] = m->core[c][i]; } m->nh--; }
+    for (u32 c = 0; c < info.ncpu && c < 8; c++) m->core[c][m->nh] = (u8)cpu_pct[c];
     m->hist[m->nh++] = (u8)avg;
     damage_win(w);
 }
@@ -569,6 +571,22 @@ void mon_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     struct mon *m = w->state;
     char b[96], n[24];
     fill(s, x, y, ww, hh, C_PANEL);
+    {   // derecha: las apps abiertas, con botón para cerrarlas
+        extern int ui_open_apps(int *out, int max);
+        int rx = x + MON_LW, rw = ww - MON_LW - 16;
+        rrect(s, rx, y + 12, rw, hh - 28, 14, C_PANEL2, 255);
+        text(s, &B16, rx + 16, y + 28, "Apps abiertas", C_TXT);
+        m->nap = ui_open_apps(m->ap, APP_COUNT);
+        ustrcpy(b, itoa_u(n, (u64)m->nap), 96); text(s, &F16, rx + rw - 16 - text_w(&F16, b), y + 28, b, C_TXT3);
+        for (int i = 0; i < m->nap && i < 12; i++) {
+            int ry = y + 60 + i * 42;
+            icon(s, m->ap[i] + 1, rx + 14, ry, 30);
+            text(s, &F16, rx + 54, ry + 6, apps[m->ap[i]].name, C_TXT);
+            if (m->ap[i] != APP_MONITOR) { rrect(s, rx + rw - 86, ry + 2, 72, 28, 10, C_PANEL, 255); text_c(s, &F16, rx + rw - 50, ry + 7, "Cerrar", C_TXT); }
+        }
+        text(s, &F16, rx + 16, y + hh - 46, "Cerrar no borra nada guardado.", C_TXT3);
+    }
+    ww = MON_LW;
     int yy = y + 16;
     text(s, &B16, x + 18, yy, "Procesador", C_TXT);
     ustrcpy(b, itoa_u(n, info.ncpu), 96); ustrcat(b, " núcleos", 96);
@@ -577,10 +595,9 @@ void mon_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     for (u32 i = 0; i < info.ncpu && i < 8; i++, yy += 24) {
         ustrcpy(b, "Núcleo ", 96); ustrcat(b, itoa_u(n, i), 96);
         text(s, &F16, x + 18, yy, b, C_TXT2);
-        int bw = ww - 190;
-        rrect(s, x + 110, yy + 6, bw, 6, 3, C_PANEL2, 255);
-        int f = bw * cpu_pct[i] / 100;
-        if (f > 0) rrect(s, x + 110, yy + 6, f < 6 ? 6 : f, 6, 3, C_TXT2, 255);
+        int bw = ww - 190, gx = x + 110;                       // historia de cada núcleo (últimos 60 s)
+        rrect(s, gx, yy + 1, bw, 18, 5, C_PANEL2, 255);
+        for (int k = 0; k < m->nh; k++) { int v = m->core[i][k] * 16 / 100; if (v > 0) fill(s, gx + 2 + k * (bw - 4) / HIST, yy + 18 - v, (bw - 4) / HIST, v, mix(C_HOVER, C_TXT2, 120 + k * 135 / HIST)); }
         ustrcpy(b, itoa_u(n, (u64)cpu_pct[i]), 96); ustrcat(b, "%", 96);
         text(s, &F16, x + ww - 18 - text_w(&F16, b), yy, b, C_TXT);
     }
@@ -632,6 +649,13 @@ void mon_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         if (info.devices[i] == '\n' || li >= 158) { line[li] = 0; text(s, &F16, x + 18, yy, line, C_TXT2); yy += 20; li = 0; }
         else line[li++] = info.devices[i];
     }
+}
+
+void mon_click(struct win *w, int x, int y) {
+    struct mon *m = w->state; int rw = apps[APP_MONITOR].w - MON_LW - 16;
+    if (x < MON_LW + rw - 86 || x > MON_LW + rw - 14 || y < 60) return;
+    int i = (y - 60) / 42; if (i < 0 || i >= m->nap || (y - 60) % 42 > 32) return;
+    if (m->ap[i] != APP_MONITOR) { win_close(m->ap[i]); damage_win(w); }
 }
 
 // =================== Mei (ventana de chat) ===================

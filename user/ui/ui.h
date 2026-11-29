@@ -143,7 +143,7 @@ void term_draw(struct win *w, Surf *s, int x, int y, int ww, int hh);
 void term_key(struct win *w, int cp, int keycode);
 void mon_open(struct win *w);
 void mon_draw(struct win *w, Surf *s, int x, int y, int ww, int hh);
-void mon_tick(struct win *w);
+void mon_tick(struct win *w); void mon_click(struct win *w, int x, int y);
 void mei_open(struct win *w);
 void mei_draw(struct win *w, Surf *s, int x, int y, int ww, int hh);
 void mei_key(struct win *w, int cp, int keycode);
