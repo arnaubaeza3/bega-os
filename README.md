@@ -773,6 +773,16 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - `x509_parse` lee la parte firmada, la firma, la clave pública (RSA o EC) y si el certificado es de una autoridad; `x509_signed_by` comprueba si un certificado firmó a otro. Es la base para la cadena de la 0.77.
 - Probado en el host con 30 firmas generadas por OpenSSL (RSA 2048/3072/4096 con PKCS#1 y PSS, SHA-256/384/512, y ECDSA P-256 y P-384). También probado con firmas alteradas, para comprobar que no da falsos positivos. En Bega, contra servidores con clave RSA-PSS y ECDSA y contra webs reales.
 
+### Versión 0.77 — Cadena de certificados ✅
+
+- **Comprobación de la cadena**: Bega guarda toda la cadena que manda el servidor (hasta 4 certificados) y comprueba tres cosas:
+  - que cada certificado esté **firmado de verdad por el siguiente**;
+  - que los de en medio sean **autoridades** (CA);
+  - que **todos estén en sus fechas**.
+- Si algo no cuadra, la web no se abre: aparece «La cadena de certificados no cuadra» con el motivo. Lo mismo vale para las descargas y las imágenes.
+- El candado enseña ahora la cadena comprobada (web ← intermedia ← ...).
+- Probado con una intermedia falsa: mismo nombre que la buena pero otra clave. Bega la rechaza y la buena sigue funcionando.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
