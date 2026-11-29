@@ -104,7 +104,11 @@ static void walk(int n, float ox, float oy, int layer, int clip, int fixed, int 
         else if (t == T_SVG) { struct ditem *d = add(DI_SVG, cx, cy, cw, ch, lay, clip, fixed); if (d) { d->node = n; d->col = fade(s->color, o); d->link = r->link; } }
         else if (t == T_VIDEO || t == T_IFRAME || t == T_EMBED || t == T_OBJECT || t == T_CANVAS) {
             if (r->img >= 0) { struct ditem *d = add(DI_IMG, cx, cy, cw, ch, lay, clip, fixed); if (d) { d->b = r->img; d->c = 2; d->link = r->link; } }
-            else if (t != T_CANVAS) { struct ditem *d = add(DI_RECT, cx, cy, cw, ch, lay, clip, fixed); if (d) { d->col = 0xFF202124; d->r = 8; } }
+            else if (t != T_CANVAS) {
+                const char *vs = t == T_VIDEO ? rh_attr(n, "src") : 0; int kids = 0;
+                if (t == T_VIDEO) for (int c = R.n[n].first; c >= 0; c = R.n[c].next) if (R.n[c].type == N_ELEM) kids = 1;
+                int empty = t == T_VIDEO && !kids && (!vs || !vs[0] || (vs[0] == 'b' && vs[1] == 'l'));   // la página aún no ha puesto el vídeo
+                if (!empty) { struct ditem *d = add(DI_RECT, cx, cy, cw, ch, lay, clip, fixed); if (d) { d->col = 0xFF202124; d->r = 8; } } }
             if (t == T_VIDEO || t == T_IFRAME) { struct ditem *d = add(DI_FIELD, cx, cy, cw, ch, lay, clip, fixed); if (d) { d->node = n; d->c = -1; d->link = r->link; } }
         }
     }
@@ -672,6 +676,8 @@ static void draw_field(Surf *s, struct ditem *d, int x, int y, int focus, int ca
         }
     }
     if (d->c < 0) {                                          // vídeo / contenido incrustado
+        if (t == T_VIDEO) { const char *vs = rh_attr(n, "src"); int kids = 0; for (int c = R.n[n].first; c >= 0; c = R.n[c].next) if (R.n[c].type == N_ELEM) kids = 1;
+            if ((!vs || !vs[0] || (vs[0] == 'b' && vs[1] == 'l')) && !kids) return; }   // sin vídeo todavía (lo pone la página): transparente
         int cx = x + (int)d->w / 2, cy = y + (int)d->h / 2;
         if (d->w > 60 && d->h > 40) {
             rrect(s, cx - 34, cy - 24, 68, 48, 14, 0xFF0000, 230);

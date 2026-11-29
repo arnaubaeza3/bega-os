@@ -799,6 +799,7 @@ static void js_begin(const char *body, int bl) {
     js_stop();
     char url[300]; current_url(url);
     bjs_set_referrer(yt_embed(W->host, W->path) ? BEGA_APP_REFERER : "");
+    if (W->w) bjs_set_viewport(W->w->w - 2, W->w->h - 38 - TOOL_H);
     int n = bjs_page_begin(body, bl, url);
     if (n <= 0) { if (n == 0) bjs_page_end(); return; }
     J.active = 1; J.n = n; J.t_start = bega_time() / 1000000;
@@ -1413,7 +1414,7 @@ static int mse_poll(void) {
 static const u32 *mse_video(int *w, int *h, int *state, int *pos, int *dur) {
     u64 now = bega_time() / 1000000;
     *w = M.w; *h = M.h; *pos = (int)mse_now(now); *dur = bv_duration();
-    *state = M.ended ? V_END : M.paused ? V_PAUSE : M.waiting && !M.frame ? V_LOAD : V_PLAY;
+    *state = M.ended ? V_END : M.paused ? V_PAUSE : V_PLAY;               // la espera la enseña la propia página (su rueda de carga)
     return M.frame;
 }
 

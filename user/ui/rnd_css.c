@@ -1002,7 +1002,7 @@ static void apply(struct cstyle *s, const struct cstyle *ps, int p, const char *
         }
         return;
     case PR_OBJECTFIT: s->object_fit = eqn(v, n, "cover") ? 1 : eqn(v, n, "contain") || eqn(v, n, "scale-down") ? 2 : 0; return;
-    case PR_COLOR: if (inherit) s->color = ps->color; else if (parse_color(v, n, &c)) s->color = c; cur_color = s->color; return;
+    case PR_COLOR: if (inherit || eqn(v, n, "currentcolor")) s->color = ps->color; /* en «color», currentColor es el color heredado */ else if (parse_color(v, n, &c)) s->color = c; cur_color = s->color; return;
     case PR_BGCOLOR: if (parse_color(v, n, &c)) s->bg = c; return;
     case PR_BACKGROUND: {
         if (eqn(v, n, "none") || eqn(v, n, "transparent") || initial) { s->bg = 0; s->bgimg = -1; s->bg_grad = 0; return; }
@@ -1367,7 +1367,7 @@ static void make_pseudo(int node, const int *rules, int nr) {
         g_fs = ps.fsize; cur_color = ps.color;
         for (int pass = 0; pass < 2; pass++)
             for (int i = 0; i < nmd; i++) { struct decl *d = &DE[MD[i].d]; if (d->prop < 0) continue;
-                int early = d->prop == PR_FONTSIZE || d->prop == PR_FONT || d->prop == PR_COLOR || d->prop == PR_FONTWEIGHT || d->prop == PR_FONTSTYLE || d->prop == PR_FONTFAMILY;   // el atajo «font» y sus partes, en orden de cascada if ((pass == 0) != early) continue;
+                int early = d->prop == PR_FONTSIZE || d->prop == PR_FONT || d->prop == PR_COLOR || d->prop == PR_FONTWEIGHT || d->prop == PR_FONTSTYLE || d->prop == PR_FONTFAMILY;   /* el atajo «font» y sus partes, en orden de cascada */ if ((pass == 0) != early) continue;
                 const char *v = TX + d->val; int vl = d->vl;
                 for (int z = 0; z + 3 < vl; z++) if (v[z] == 'v' && v[z + 1] == 'a' && v[z + 2] == 'r' && v[z + 3] == '(') { int rr = subst_vars(v, vl, st.vars, vbuf[0], sizeof vbuf[0], 0); if (rr < 0) { vl = -1; break; } v = vbuf[0]; vl = rr; break; }
                 if (vl < 0) continue;

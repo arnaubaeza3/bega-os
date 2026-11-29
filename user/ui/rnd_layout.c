@@ -1162,7 +1162,7 @@ static void layout_node(int n, float cbw, float cbh, float fw, float fh, int shr
     if (ch < 0) ch = 0;
     r->h = ch + pv;
     if (lb >= 0) r->base = lb;
-    if (s->ovf) r->flags |= NF_CLIP; else r->flags &= (u16)~NF_CLIP;
+    if (s->ovf && n != R.html && n != R.root) r->flags |= NF_CLIP; else r->flags &= (u16)~NF_CLIP;   // el overflow de <html> es el de la ventana
     // los absolutos que dependen de este elemento
     if (s->position != P_STATIC || n == R.html || s->tx != 0 || s->txp != 0 || s->ty != 0 || s->typ != 0) place_abs(n);
     depth_guard--;
