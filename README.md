@@ -763,6 +763,16 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
   - Qué ocupa cada carpeta de tu carpeta personal, de mayor a menor, con barras.
   - **Vaciar Papelera** (pide confirmación con un segundo clic) y **Guardar ahora** en el disco.
 
+### Versión 0.76 — Firmas digitales: RSA y ECDSA ✅
+
+- **Criptografía nueva** (`pki.c`), escrita desde cero:
+  - SHA-384 y SHA-512.
+  - Números grandes de hasta 4096 bits con multiplicación de Montgomery.
+  - **RSA** (PKCS#1 v1.5 y PSS) y **ECDSA** en las curvas P-256 y P-384.
+- **TLS 1.3 comprueba ya el CertificateVerify**: el servidor tiene que firmar el saludo con la clave de su certificado. Si no puede, Bega no abre la web («el servidor no demuestra tener la clave de su certificado»). Así un certificado copiado ya no sirve para hacerse pasar por otra web.
+- `x509_parse` lee la parte firmada, la firma, la clave pública (RSA o EC) y si el certificado es de una autoridad; `x509_signed_by` comprueba si un certificado firmó a otro. Es la base para la cadena de la 0.77.
+- Probado en el host con 30 firmas generadas por OpenSSL (RSA 2048/3072/4096 con PKCS#1 y PSS, SHA-256/384/512, y ECDSA P-256 y P-384). También probado con firmas alteradas, para comprobar que no da falsos positivos. En Bega, contra servidores con clave RSA-PSS y ECDSA y contra webs reales.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
