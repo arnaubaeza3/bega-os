@@ -744,6 +744,12 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Apps abiertas**: una columna nueva con las ventanas abiertas (de delante hacia atrás) y un botón **Cerrar** en cada una. Sirve de administrador de tareas.
 - El Monitor es más ancho (960×600). Su permiso dice ahora lo que hace de verdad: leer el estado y cerrar ventanas que tú elijas.
 
+### Versión 0.73 — Música: favoritas ✅
+
+- **Favoritas**: pulsa la estrella de una canción para guardarla. La pestaña «Favoritas» es tu lista de reproducción, y siguiente, aleatorio y repetir funcionan dentro de ella. Se guardan en `~/.favoritas`.
+- Pestañas «Todas (n)» y «Favoritas (n)» con el número de canciones.
+- Terminal: `abrir` acepta ya el nombre de cualquier app, sin tildes ni mayúsculas (`abrir musica`, `abrir agenda`, `abrir notas`...).
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
