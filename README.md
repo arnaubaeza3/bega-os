@@ -672,6 +672,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Una guía de 6 pasos la primera vez que entras** (`user/ui/welcome.c`): qué es Bega, el lanzador y Mei, ventanas y escritorios, Bega Web, tus cosas y los ajustes, con los atajos de teclado más útiles. Flechas, Intro o los botones para avanzar; Esc para cerrarla.
 - Solo sale una vez por usuario (se apunta en tu carpeta, `.bienvenida`); después la puedes abrir cuando quieras desde el lanzador escribiendo «Bienvenida». No ocupa sitio en el dock.
 
+### Versión 0.61 — Mei: avisos a una hora y resumen del día ✅
+- **Avisos a una hora concreta**: «recuérdame a las 18 30 llamar al banco», «avísame a las 7 y media», «a las 9 de la noche...». Si la hora ya ha pasado hoy, es para mañana.
+- **Resumen del día**: «resumen», «¿qué hay hoy?» o «mi día» junta la fecha, el tiempo de tu ciudad, tus citas de hoy, el próximo aviso y cuántas notas tienes.
+- Las respuestas de Mei pueden ser más largas (hasta 320 caracteres) para que el resumen quepa entero.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
