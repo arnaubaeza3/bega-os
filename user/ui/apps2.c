@@ -52,7 +52,8 @@ void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     button(s, x + 198, y + 10, 108, 32, SO[f->sort], 0);
     int bx = x + ww - 12 - 3 * 112;                                     // a la derecha: nueva carpeta, renombrar, eliminar
     button(s, bx, y + 10, 104, 32, "Nueva carpeta", f->edit == 1);
-    button(s, bx + 112, y + 10, 104, 32, "Renombrar", f->edit == 2);
+    int in_trash = f->dir == fs_lookup(fs_home(), "Papelera");
+    button(s, bx + 112, y + 10, 104, 32, in_trash ? "Restaurar" : "Renombrar", f->edit == 2);
     button(s, bx + 224, y + 10, 104, 32, f->confirm ? "¿Seguro?" : "Eliminar", f->confirm);
     if (f->edit) {                                                       // escribir el nombre
         rrect(s, x + 314, y + 10, bx - x - 326, 32, 10, C_BG, 255); rrect_line(s, x + 314, y + 10, bx - x - 326, 32, 10, C_TXT2, 255);
@@ -137,13 +138,43 @@ void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     if (!sn->size) text(s, &F16, px, ly + 40, "(archivo vacío)", C_TXT3);
 }
 static int trash_dir(void) { int h = fs_home(), e; int t = fs_lookup(h, "Papelera"); if (t < 0) t = fs_create(h, "Papelera", 1, &e); return t; }
+// De dónde vino cada cosa de la Papelera: ~/.papelera, líneas «nombre|carpeta de origen»
+static int trash_log(void) { int h = fs_home(), e, f = fs_lookup(h, ".papelera"); if (f < 0) f = fs_create(h, ".papelera", 0, &e); return f; }
+static void trash_note(const char *name, int from) {
+    char line[300]; ustrcpy(line, name, 300); ustrcat(line, "|", 300); char p[240]; fs_path(from, p, 240); ustrcat(line, p, 300); ustrcat(line, "\n", 300);
+    int f = trash_log(); if (f >= 0) fs_write(f, line, ustrlen(line), 1);
+}
+static int trash_origin(const char *name, char *path, int max, int remove) {   // 1 si se sabe de dónde vino
+    int f = trash_log(); struct fnode *n = fs_node(f); if (!n || !n->data) return 0;
+    int l = ustrlen(name), found = 0; static char keep[8192]; int k = 0;
+    for (int i = 0; i < n->size; ) { int j = i; while (j < n->size && n->data[j] != '\n') j++;
+        int match = !found && j - i > l && n->data[i + l] == '|'; for (int q = 0; match && q < l; q++) if (n->data[i + q] != name[q]) match = 0;
+        if (match) { found = 1; int m = 0; for (int q = i + l + 1; q < j && m < max - 1; q++) path[m++] = n->data[q]; path[m] = 0; }
+        else if (k + (j - i) + 1 < 8000) { for (int q = i; q < j; q++) keep[k++] = n->data[q]; if (j > i) keep[k++] = '\n'; }
+        i = j + 1; }
+    if (found && remove) fs_write(f, keep, k, 0);
+    return found;
+}
+static void files_restore(struct files *f) {                      // devolver lo elegido a su sitio
+    struct fnode *n = fs_node(f->sel); int t = trash_dir();
+    if (!n || n->parent != t) { ustrcpy(f->msg, "Elige algo de la Papelera para restaurarlo.", 96); return; }
+    char path[240], nm[64]; ustrcpy(nm, n->name, 64);
+    int to = trash_origin(nm, path, 240, 0) ? fs_lookup(fs_root(), path) : -1;
+    if (to < 0 || !fs_node(to)->dir) to = fs_home();                  // si la carpeta ya no está: a tu carpeta personal
+    int k = 0; while (nm[k] && !(nm[k] == ' ' && nm[k + 1] == '(')) k++;   // quitar el «(1234)» que se le puso al tirarlo
+    char base[64]; ustrcpy(base, nm, 64); if (nm[k]) base[k] = 0;
+    if (fs_lookup(to, base) >= 0) ustrcat(base, " (restaurado)", 64);
+    if (fs_move(f->sel, to, base) >= 0) { trash_origin(nm, path, 240, 1); char p[160]; fs_path(to, p, 160); ustrcpy(f->msg, "Restaurado en ", 96); ustrcat(f->msg, p, 96); f->sel = -1; fs_mark_dirty(); }
+    else ustrcpy(f->msg, "No se puede restaurar.", 96);
+}
 static void files_delete(struct files *f) {                      // a la Papelera; dentro de la Papelera, para siempre
     struct fnode *n = fs_node(f->sel); if (!n || f->sel == fs_home()) { ustrcpy(f->msg, "Elige primero un archivo o una carpeta.", 96); return; }
     int t = trash_dir();
     if (n->parent == t || f->sel == t) { if (fs_remove(f->sel, 1) == 0) ustrcpy(f->msg, "Borrado para siempre.", 96); else ustrcpy(f->msg, "No se puede borrar.", 96); }
     else { char nm[64]; ustrcpy(nm, n->name, 64);
         if (fs_lookup(t, nm) >= 0) { int l = ustrlen(nm); char z[12]; ustrcat(nm, " (", 64); ustrcat(nm, itoa_u(z, (u64)(bega_time() / 1000000 % 10000)), 64); ustrcat(nm, ")", 64); (void)l; }
-        if (fs_move(f->sel, t, nm) >= 0) ustrcpy(f->msg, "Movido a la Papelera.", 96); else ustrcpy(f->msg, "No se puede mover (¿carpeta del sistema?).", 96); }
+        int from = n->parent;
+        if (fs_move(f->sel, t, nm) >= 0) { trash_note(nm, from); ustrcpy(f->msg, "Movido a la Papelera.", 96); } else ustrcpy(f->msg, "No se puede mover (¿carpeta del sistema?).", 96); }
     f->sel = -1; fs_mark_dirty();
 }
 static void files_commit(struct files *f) {
@@ -183,6 +214,7 @@ void files_click(struct win *w, int x, int y) {
     if (y < 52) {
         int bx = w->w - 2 - 12 - 3 * 112;
         if (inr(x, y, bx, 10, 104, 32)) { f->edit = f->edit == 1 ? 0 : 1; f->nl = 0; f->nm[0] = 0; f->confirm = 0; damage_win(w); return; }
+        if (inr(x, y, bx + 112, 10, 104, 32) && f->dir == fs_lookup(fs_home(), "Papelera")) { files_restore(f); f->confirm = 0; damage_win(w); return; }
         if (inr(x, y, bx + 112, 10, 104, 32)) { struct fnode *n = fs_node(f->sel); if (n && f->sel != fs_home()) { f->edit = 2; ustrcpy(f->nm, n->name, 64); f->nl = ustrlen(f->nm); } else ustrcpy(f->msg, "Elige primero qué renombrar.", 96); f->confirm = 0; damage_win(w); return; }
         if (inr(x, y, bx + 224, 10, 104, 32)) { if (f->confirm) { files_delete(f); f->confirm = 0; } else if (f->sel >= 0) f->confirm = 1; else ustrcpy(f->msg, "Elige primero qué eliminar.", 96); damage_win(w); return; }
     }
