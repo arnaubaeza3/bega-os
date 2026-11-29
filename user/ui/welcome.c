@@ -3,14 +3,16 @@
 #include "ui.h"
 struct page { int icon; const char *title, *l[4]; };
 static const struct page P[] = {
-    { 0,  "Te damos la bienvenida a Bega", { "Un sistema operativo hecho desde cero: núcleo, ventanas,", "navegador, sonido y apps, todo escrito a mano.", "Esta guía son 6 pasos cortos. Flechas o los botones para moverte.", "" } },
-    { 3,  "Busca y pregunta", { "Ctrl+Espacio (o la tecla Bega) abre el lanzador:", "apps, tus archivos por su nombre y cuentas al momento (12*7).", "Ctrl+M abre Mei: «¿qué tiempo hace?», «pon música»,", "«añade a la agenda mañana a las 10 dentista»..." } },
-    { 1,  "Ventanas y escritorios", { "Arrastra una ventana a un borde para encajarla a media pantalla.", "Ctrl+Alt+flechas: cambiar de escritorio (hay 4).", "Ctrl+W cierra, Alt+Tab cambia de ventana, Ctrl+T abre la Terminal.", "Ctrl+C / Ctrl+V copian y pegan entre apps." } },
-    { 5,  "Navega por internet", { "Bega Web: pestañas, vídeos, marcadores (Ctrl+D) e historial (Ctrl+H).", "El candado te dice de quién es el certificado de la web;", "si es de otra web o ha caducado, Bega no la abre.", "" } },
-    { 13, "Tus cosas", { "Archivos: carpetas, renombrar (F2), Papelera y «Usar como fondo».", "Notas, Música, Agenda, Editor (Ctrl+Z, Ctrl+F) y la Tienda con juegos.", "Todo se guarda en el disco si tu equipo tiene uno.", "" } },
-    { 7,  "A tu gusto", { "Ajustes: fondo, tema claro u oscuro, color de acento,", "usuarios y bloqueo automático.", "Centro de control (clic en la hora): sonido, no molestar,", "luz nocturna y capturas. ¡Disfruta de Bega!" } },
+    { 0,  "Te damos la bienvenida a Bega", { "Un sistema operativo hecho desde cero: núcleo, ventanas,", "navegador, sonido y apps, todo escrito a mano.", "Esta guía son 8 pasos cortos. Flechas o los botones para moverte.", "" } },
+    { 3,  "Busca y pregunta", { "Ctrl+Espacio (o la tecla Bega) abre el buscador: tus apps recientes,", "las demás, tus archivos por su nombre y cuentas al momento (12*7).", "Ctrl+M abre Mei: «¿qué tiempo hace?», «pon música», «100 km en millas»,", "«añade a la agenda mañana a las 10 dentista»..." } },
+    { 3,  "Mei te conoce", { "Dile «recuerda que mi color favorito es el verde» y lo guarda.", "Luego: «¿cuál es mi color favorito?», «¿qué sabes de mí?».", "«Llámame...» para que te salude por tu nombre.", "Todo se queda en tu equipo; «olvida todo» lo borra." } },
+    { 1,  "Ventanas y escritorios", { "Arrastra una ventana a un borde para encajarla a media pantalla.", "Alt+Tab cambia de ventana; Ctrl+Alt+flechas, de escritorio (hay 4).", "Clic derecho en el escritorio o en un título: menú con atajos.", "Ctrl+W cierra, Ctrl+T abre la Terminal, Ctrl+C / Ctrl+V copian y pegan." } },
+    { 5,  "Navega por internet", { "Bega Web: pestañas, vídeos, marcadores (Ctrl+D), historial (Ctrl+H)", "y buscar en la página (Ctrl+F).", "El candado verde: Bega ha comprobado el certificado hasta una raíz de confianza.", "Si algo no cuadra, te avisa antes de abrir la web." } },
+    { 21, "Tus fotos y tus cosas", { "Fotos: todas tus imágenes en una cuadrícula, pase de fotos y fondo.", "Archivos (con Papelera que restaura), Notas, Música, Agenda y Editor.", "La Tienda tiene juegos: Serpiente, 2048, Buscaminas, Bloques y Solitario.", "Todo se guarda en el disco si tu equipo tiene uno." } },
+    { 7,  "A tu gusto", { "Ajustes: fondo, tema claro u oscuro, color de acento,", "usuarios, bloqueo automático y Accesibilidad (alto contraste,", "menos movimiento, cursor grande). Centro de control (clic en la hora):", "sonido, no molestar, luz nocturna y capturas." } },
+    { 2,  "Para curiosos", { "La Terminal entiende tuberías: «ls | buscar txt > lista.txt».", "Monitor: cada núcleo del procesador y las apps abiertas.", "Ctrl+L bloquea; en la pantalla de bloqueo ves tus avisos y la música.", "¡Disfruta de Bega!" } },
 };
-#define NP 6
+#define NP 8
 struct wel { int p; };
 void welcome_open(struct win *w) { if (!w->state) w->state = ui_alloc(sizeof(struct wel)); ((struct wel *)w->state)->p = 0; }
 void welcome_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
