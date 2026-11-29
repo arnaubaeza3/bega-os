@@ -1807,6 +1807,8 @@ void load_user_roots(void) {
 static char exc_hosts[8][80]; static int nexc;
 static int host_excepted(const char *h) { for (int i = 0; i < nexc; i++) if (!ustrcmp_(exc_hosts[i], h)) return 1; return 0; }
 static void host_except(const char *h) { if (host_excepted(h)) return; ustrcpy(exc_hosts[nexc % 8], h, 80); nexc++; if (nexc > 8) nexc = 8; }
+int  web_exceptions(const char **out) { for (int i = 0; i < nexc; i++) out[i] = exc_hosts[i]; return nexc; }   // para Ajustes
+void web_forget_exceptions(void) { nexc = 0; }
 // Identidad de la web: el certificado tiene que ser para este nombre y estar en sus fechas.
 static struct certinfo page_cert;                      // el de la página mostrada (para el candado)
 static int cert_panel;                                 // 1: panel del certificado abierto

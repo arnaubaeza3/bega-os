@@ -633,6 +633,22 @@ void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         if (st->msg[0]) text(s, &F16, px + 176, py + 9, st->msg, st->mcol);
         text(s, &F16, px, py + 54, "Cada usuario tiene su carpeta personal. En la pantalla de entrada, elígelo con las flechas.", C_TXT3);
     } else {
+        {   // certificados: raíces y webs aceptadas sin verificar
+            extern void load_user_roots(void); extern int web_exceptions(const char **); extern const int NROOTS;
+            int d = fs_lookup(fs_home(), ".raices"), nu = 0; if (d >= 0) { int k[16]; nu = fs_children(d, k, 16); }
+            const char *ex[8]; int ne = web_exceptions(ex);
+            text(s, &B16, px, py + 150, "Certificados de las webs", C_TXT);
+            ustrcpy(b, itoa_u(n, (u64)NROOTS), 128); ustrcat(b, " autoridades raíz de serie (Mozilla)", 128);
+            if (nu) { ustrcat(b, " + ", 128); ustrcat(b, itoa_u(n, (u64)nu), 128); ustrcat(b, " tuyas en ~/.raices", 128); }
+            text(s, &F16, px, py + 178, b, C_TXT2);
+            if (!ne) text(s, &F16, px, py + 202, "No has abierto ninguna web sin verificar.", C_TXT3);
+            else {
+                ustrcpy(b, "Abiertas sin verificar (hasta apagar): ", 128);
+                for (int i = 0; i < ne; i++) { if (i) ustrcat(b, ", ", 128); ustrcat(b, ex[i], 128); }
+                text(s, &F16, px, py + 202, b, 0xF5A524);
+                button(s, px, py + 230, 200, 34, "Olvidar esas webs", 0);
+            }
+        }
         text(s, &F16, px, py, "Cada app solo tiene los permisos que necesita (botón «permisos»", C_TXT2);
         text(s, &F16, px, py + 22, "en cada ventana). Bega Web no puede leer tus archivos.", C_TXT2);
         text(s, &F16, px, py + 56, "Bega Web: sin anuncios ni rastreadores; las cookies de sesión se borran al apagar.", C_TXT2);
@@ -695,6 +711,10 @@ void settings_click(struct win *w, int x, int y) {
                    char z[12]; ustrcpy(st->msg, "Papelera vaciada: ", 80); ustrcat(st->msg, itoa_u(z, (u64)c), 80); ustrcat(st->msg, " borrados para siempre.", 80); st->empty_confirm = 0; fs_mark_dirty(); }
         } else { st->empty_confirm = 0;
             if (inr(x, y, px + 380, yy, 130, 36)) { int r = fs_save(); ustrcpy(st->msg, r == 0 ? "Guardado en el disco." : r == -1 ? "No hay disco donde guardar." : "No se pudo guardar.", 80); } }
+    }
+    else if (st->tab == 4) {
+        extern int web_exceptions(const char **); extern void web_forget_exceptions(void); const char *ex[8];
+        if (web_exceptions(ex) && inr(x, y, px, py + 230, 200, 34)) { web_forget_exceptions(); }
     }
     else if (st->tab == 2) {
         int by = py + 28 + 26 * 6 + 40;
