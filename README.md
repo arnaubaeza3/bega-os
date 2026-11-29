@@ -687,6 +687,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - También con Mei: «haz una captura de una zona».
 - La captura sale limpia, sin el oscurecido ni el rectángulo de selección. La de pantalla completa (Impr Pant, Ctrl+Mayús+S o el Centro de control) sigue igual.
 
+### Versión 0.64 — Agenda: citas que se repiten ✅
+- **Citas semanales**: al crear una cita, el botón «Cada semana» la repite cada 7 días (clases, entreno, turnos...). Sale en el calendario y en la lista de cada día con la marca «cada semana», y Bega te avisa todas las semanas.
+- **Mei**: «añade a la agenda mañana a las 10 gimnasio cada semana» y «¿qué tengo mañana?».
+- Se guardan en el mismo archivo de siempre (`.agenda`) con un «*» delante del título; las citas antiguas siguen funcionando igual.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
