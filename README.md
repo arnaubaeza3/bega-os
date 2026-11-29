@@ -591,6 +591,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Tres juegos** para instalar: **Serpiente** (flechas, espacio pausa, se acelera al crecer), **2048** (flechas, récord guardado) y **Buscaminas** (9×9, 10 minas; la primera casilla nunca es mina; banderas con el botón o la tecla F; cronómetro).
 - **Mei**: «abre la tienda», «instala el buscaminas».
 
+### Versión 0.47 — Pestañas en la Terminal ✅
+- **Hasta 6 pestañas** en la Terminal, cada una con su carpeta, su historial y su salida. La pestaña muestra la carpeta en la que estás.
+- **Ctrl+T** abre otra, **Ctrl+W** la cierra, **Ctrl+Tab** pasa a la siguiente; o con el ratón: clic en la pestaña, × para cerrar y + para abrir.
+- **Rueda del ratón** para volver a ver lo que ya ha salido de la pantalla.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
