@@ -538,6 +538,12 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - Las direcciones `url()` dentro de una hoja de estilo ya se resuelven **respecto a la hoja** (`../fonts/x.woff`), también para las imágenes de fondo.
 - **Pendiente:** WOFF2 (necesita Brotli: si la web solo ofrece WOFF2 se usa la letra de Bega) y los emoji en color.
 
+### Versión 0.37 — Ventanas encajadas y escritorios virtuales ✅
+- **Encajar ventanas** (como Windows y macOS): arrastra una ventana al borde izquierdo o derecho y ocupa media pantalla; arriba, la pantalla entera. Mientras arrastras se ve dónde quedará. **Doble clic en la barra de título** maximiza o la devuelve a su tamaño, y al despegarla recupera su tamaño bajo el ratón.
+- **4 escritorios virtuales**: Ctrl+Alt+← / → o Ctrl+Alt+1..4 para cambiar (aviso "Escritorio 2" en el centro); Ctrl+Alt+Mayús+← / → se lleva la ventana activa. Abrir una app desde el dock la trae al escritorio en el que estás.
+- Atajos: Ctrl+Alt+↑ pantalla completa, Ctrl+Alt+↓ restaurar, Ctrl+Alt+A / D mitad izquierda / derecha.
+- **Pendiente:** varias ventanas de la misma app (cada app sigue teniendo una).
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
