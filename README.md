@@ -692,6 +692,12 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Mei**: «añade a la agenda mañana a las 10 gimnasio cada semana» y «¿qué tengo mañana?».
 - Se guardan en el mismo archivo de siempre (`.agenda`) con un «*» delante del título; las citas antiguas siguen funcionando igual.
 
+### Versión 0.65 — Terminal: buscar dentro de los archivos ✅
+- **`buscar <texto> [carpeta]`** (o `grep`): busca en todos los archivos de texto de la carpeta y sus subcarpetas, sin distinguir mayúsculas, y dice en qué archivo y en qué línea aparece (hasta 40 resultados).
+- **`contar <archivo>`** (o `wc`): líneas, palabras y bytes.
+- **`primeras <archivo> [n]`** y **`ultimas <archivo> [n]`** (o `head` / `tail`): las primeras o las últimas líneas (10 si no dices cuántas).
+- `ayuda` los muestra.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
