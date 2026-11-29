@@ -1788,6 +1788,10 @@ static int cert_check(void) {
         ustrcat(m, ". Podría ser alguien haciéndose pasar por la web, así que Bega no la abre.", 300);
         return fail_load("Este certificado no es de esta web", m);
     }
+    if (c->chain_ok < 0) {                                    // la cadena que mandó el servidor no se sostiene
+        char m[300]; ustrcpy(m, c->chain_err, 300); ustrcat(m, ". Un certificado bueno viene firmado por una autoridad; este no lo está bien, así que Bega no abre la web.", 300);
+        return fail_load("La cadena de certificados no cuadra", m);
+    }
     extern u64 ui_wall_secs(void); u64 now = ui_wall_secs();
     if (ok > 0 && now > 1700000000ull) {                       // solo si conocemos la hora de verdad
         if (c->not_after && (i64)now > c->not_after) return fail_load("Certificado caducado", "El certificado de esta web ya no es válido (ha caducado). Puede ser un descuido del sitio o un engaño: Bega no la abre.");
@@ -2093,6 +2097,7 @@ int web_poll(void) {
         build_req();
         if (W->https) {
             u8 rnd[64]; bega_net_random(H_NET, rnd, 64);
+            { extern u64 ui_wall_secs(void); W->tls->now = (i64)ui_wall_secs(); }
             tls_start(W->tls, W->host, rnd);
             W->lstate = L_TLS; set_status("Cifrando la conexión...");
             flush_out();
@@ -2522,6 +2527,7 @@ void web_click(struct win *w, int x, int y) {
             char t[96] = "Certificado de "; ustrcat(t, page_cert.nnames ? page_cert.names[0] : page_cert.cn, 96);
             char b[200] = "Emitido por "; ustrcat(b, page_cert.issuer[0] ? page_cert.issuer : "?", 200);
             if (page_cert.not_after) { i64 d = page_cert.not_after / 86400; extern void civil_date(i64, char *, int); char ds[24]; civil_date(d, ds, 24); ustrcat(b, " · válido hasta el ", 200); ustrcat(b, ds, 200); }
+            if (page_cert.nchain > 1 && page_cert.chain_ok > 0) { ustrcat(b, " · cadena comprobada: ", 200); for (int i = 1; i < page_cert.nchain; i++) { if (i > 1) ustrcat(b, " ← ", 200); ustrcat(b, page_cert.chain[i], 200); } }
             ustrcat(b, ". Nombre y fechas comprobados; la cadena hasta la raíz, aún no.", 200);
             notify(t, b);
         }

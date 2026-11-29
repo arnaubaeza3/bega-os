@@ -13,6 +13,9 @@ struct certinfo {
     char cn[64], issuer[64];
     char names[CERT_NAMES][64];          // nombres para los que vale (SAN)
     i64 not_before, not_after;           // segundos desde 1970 (UTC)
+    int nchain, chain_ok;                // cadena: cuántos certificados y si cuadra (1 sí, <0 no, 0 sin comprobar)
+    char chain[4][48];                   // quién es cada uno (CN u organización)
+    char chain_err[80];
 };
 int x509_leaf(const u8 *der, int len, struct certinfo *ci);
 // Clave pública y firma de un certificado (para comprobar la cadena)
@@ -33,5 +36,7 @@ struct x509 {
 };
 int x509_parse(const u8 *der, int len, struct x509 *c);
 int x509_signed_by(const struct x509 *c, const struct x509 *up);   // 1 si «up» firmó «c»
+void x509_who(const struct x509 *c, char *out, int max);
+void x509_chain(const u8 *buf, const int *off, const int *len, int n, i64 now, struct certinfo *ci);
 int x509_host_ok(const struct certinfo *ci, const char *host);   // 1 sí, 0 no, -1 no se pudo leer
 #endif

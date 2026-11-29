@@ -44,7 +44,7 @@ static i64 der_time(int tag, struct der s) {                       // UTCTime (A
 }
 
 int x509_leaf(const u8 *der, int len, struct certinfo *ci) {
-    for (int i = 0; i < (int)sizeof *ci; i++) ((u8 *)ci)[i] = 0;
+    for (int i = 0; i < (int)sizeof *ci; i++) ((u8 *)ci)[i] = 0;   // (también borra los datos de la cadena)
     struct der d = { der, len }, cert, tbs, x, val; int t;
     if (!der_next(&d, &t, &cert) || t != 0x30) return 0;
     if (!der_next(&cert, &t, &tbs) || t != 0x30) return 0;
@@ -175,4 +175,37 @@ int x509_signed_by(const struct x509 *c, const struct x509 *up) {
     if (!c->sig_scheme || !c->sig_hash) return 0;
     u8 h[64]; pki_hash(c->sig_hash, c->tbs, c->tbslen, h);
     return pki_verify(&up->key, c->sig_scheme, c->sig_hash, h, c->sig, c->siglen);
+}
+
+// Nombre corto de quien es un certificado (CN; si no, organización)
+void x509_who(const struct x509 *c, char *out, int max) {
+    struct der n = { c->subject, c->subjectlen }, in; int t; out[0] = 0;
+    if (!der_next(&n, &t, &in)) return;
+    name_attr(in, OID_CN, out, max); if (!out[0]) name_attr(in, OID_O, out, max);
+}
+// La cadena que mandó el servidor: cada certificado firmado por el siguiente, los de en medio
+// tienen que ser autoridades (CA) y todos tienen que estar en sus fechas (si sabemos la hora).
+static i64 cert_time(const u8 *der, int len, int which) {
+    struct der d = { der, len }, cert, tbs, x, va, tm; int t;
+    if (!der_next(&d, &t, &cert) || !der_next(&cert, &t, &tbs) || !der_next(&tbs, &t, &x)) return 0;
+    if (t == 0xA0 && !der_next(&tbs, &t, &x)) return 0;
+    if (!der_next(&tbs, &t, &x) || !der_next(&tbs, &t, &x) || !der_next(&tbs, &t, &va)) return 0;
+    if (!der_next(&va, &t, &tm)) return 0; if (which && !der_next(&va, &t, &tm)) return 0;
+    return der_time(t, tm);
+}
+static void sset(char *d, int max, const char *s) { int k = 0; while (s[k] && k < max - 1) { d[k] = s[k]; k++; } d[k] = 0; }
+void x509_chain(const u8 *buf, const int *off, const int *len, int n, i64 now, struct certinfo *ci) {
+    static struct x509 c[4]; ci->nchain = 0; ci->chain_ok = 1; ci->chain_err[0] = 0;
+    for (int i = 0; i < n && i < 4; i++) {
+        if (!x509_parse(buf + off[i], len[i], &c[i])) { ci->chain_ok = -1; sset(ci->chain_err, 80, "No se puede leer un certificado de la cadena"); return; }
+        x509_who(&c[i], ci->chain[i], 48); ci->nchain = i + 1;
+    }
+    for (int i = 0; i + 1 < ci->nchain; i++) {
+        if (!c[i + 1].is_ca) { ci->chain_ok = -2; sset(ci->chain_err, 80, "Un certificado intermedio no es una autoridad"); return; }
+        if (!x509_signed_by(&c[i], &c[i + 1])) { ci->chain_ok = -1; sset(ci->chain_err, 80, "La firma de la cadena no cuadra"); return; }
+    }
+    if (now > 1700000000) for (int i = 1; i < ci->nchain; i++) {
+        i64 a = cert_time(buf + off[i], len[i], 0), b = cert_time(buf + off[i], len[i], 1);
+        if ((b && now > b) || (a && now + 86400 < a)) { ci->chain_ok = -3; sset(ci->chain_err, 80, "Un certificado de la cadena está caducado"); return; }
+    }
 }

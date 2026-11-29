@@ -489,6 +489,7 @@ static void handshake_msg(struct tls *t, const u8 *m, int n) {
             pki_hash(alg, content, 130, dg);
             if (!pki_verify(&lc.key, sch, alg, dg, m + 8, sl)) { fail(t, "el servidor no demuestra tener la clave de su certificado"); return; }
             t->cv_ok = 1;
+            x509_chain(t->chain, t->coff, t->clen, t->ncert, t->now, &t->cert);    // y la cadena: cada uno firmado por el siguiente
         }
         if (type != 20) { sha_add(&t->tr, m, n); return; }
         if (!t->cv_ok) { fail(t, "el servidor no firmó el saludo"); return; }
