@@ -971,6 +971,14 @@ Primera versión de **pulido** antes de la 1.0. He pasado una batería de prueba
 - **Arreglado un cierre de la interfaz** en Ajustes ▸ Apariencia (se leía fuera de la lista de fondos; lo encontré probando la 0.95 antes de publicarla y ya salió arreglado, pero lo dejo apuntado aquí).
 - Tras las pruebas: ningún cierre inesperado en el registro del sistema.
 
+### Versión 0.97 — Pulido: instalar con Mei ✅
+
+Segunda versión de **pulido**. Esta vez he probado el **tema claro** en todas las apps y los **cinco juegos** de la Tienda (instalarlos con Mei, abrirlos desde el buscador y jugar un poco con el teclado).
+
+- **Instalar con Mei ya no te saca de la conversación**: antes, «instala la serpiente» abría el juego encima de Mei y lo siguiente que escribías iba al juego (y movía la serpiente). Ahora se instala, aparece en el dock y Mei te dice «Dime "abre Serpiente" para jugar».
+- Tema claro revisado en Ajustes, Archivos, Notas, Agenda y Reloj: todo legible.
+- Ningún cierre inesperado en el registro tras las pruebas.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
