@@ -189,6 +189,7 @@ static int timers_and_notes(const char *q, char *out, int max) {
     if ((has(q, "borra") || has(q, "olvida")) && (has(q, "notas") || has(q, "nota"))) {
         nnotes = 0; notes_save(); ustrcpy(out, "Notas borradas.", max); return 1;
     }
+    if (has(q, "que tengo manana") || has(q, "tengo algo manana") || has(q, "citas de manana") || has(q, "agenda de manana")) { extern int cal_day(int, char *, int); cal_day(1, out, max); return 1; }
     if (has(q, "que tengo hoy") || has(q, "mi agenda") || has(q, "tengo algo hoy") || has(q, "citas de hoy")) { cal_today(out, max); return 1; }
     if (has(q, "mis notas") || has(q, "que te pedi") || has(q, "que tengo apuntado") || has(q, "lee las notas") || has(q, "que recuerdas")) {
         if (!nnotes) { ustrcpy(out, "No tengo ninguna nota. Dime «apunta comprar pan».", max); return 1; }
@@ -393,10 +394,14 @@ static int actions(const char *q, char *out, int max) {
         while (*t == ' ') t++;
         if (!*t) { ustrcpy(out, "¿Qué apunto? Ejemplo: «añade a la agenda mañana a las 10 dentista».", max); return 1; }
         char ti[60]; ustrcpy(ti, t, 60); if (ti[0] >= 'a' && ti[0] <= 'z') ti[0] -= 32;
+        extern int cal_next_weekly; int wk = 0;
+        { int l = ustrlen(ti); const char *suf[] = { " cada semana", " todas las semanas", 0 };
+          for (int k = 0; suf[k]; k++) { int sl = ustrlen(suf[k]); if (l > sl && !memcmp_s(ti + l - sl, suf[k])) { ti[l - sl] = 0; wk = 1; break; } } }
+        cal_next_weekly = wk;
         if (!cal_add(off, hh, mm, ti)) { ustrcpy(out, "La agenda está llena.", max); return 1; }
         ustrcpy(out, "Apuntado en tu agenda: ", max); ustrcat(out, ti, max);
         ustrcat(out, off == 0 ? ", hoy" : off == 1 ? ", mañana" : ", pasado mañana", max);
-        ustrcat(out, " a las ", max); ustrcat(out, itoa_u(n, (u64)hh), max); ustrcat(out, mm < 10 ? ":0" : ":", max); ustrcat(out, itoa_u(n, (u64)mm), max); ustrcat(out, ". Te aviso a esa hora.", max);
+        ustrcat(out, " a las ", max); ustrcat(out, itoa_u(n, (u64)hh), max); ustrcat(out, mm < 10 ? ":0" : ":", max); ustrcat(out, itoa_u(n, (u64)mm), max); ustrcat(out, wk ? ", y se repite cada semana. Te aviso a esa hora." : ". Te aviso a esa hora.", max);
         return 1;
     }
     // web: «busca recetas de lentejas», «abre wikipedia.org»
