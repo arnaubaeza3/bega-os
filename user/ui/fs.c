@@ -68,6 +68,21 @@ void fs_init(const char *user) {
     put_file(sys, "LEEME.txt", "La carpeta /sistema es de solo lectura para tus programas.\n");
 }
 int fs_root(void) { return root; }
+void fs_set_user(const char *user) {                       // carpeta personal de quien entra
+    if (root < 0) return;
+    int h = fs_lookup(root, "home"); if (h < 0) h = new_node("home", root, 1);
+    char u[FS_NAME]; int k = 0;
+    for (; user[k] && k < FS_NAME - 1; k++) u[k] = (char)lowc((u8)user[k]);
+    u[k] = 0; if (!k) return;
+    int d = fs_lookup(h, u);
+    if (d < 0) {
+        d = new_node(u, h, 1); if (d < 0) return;
+        new_node("Documentos", d, 1); new_node("Descargas", d, 1); new_node("Imágenes", d, 1);
+        put_file(d, "bienvenida.txt", "¡Bienvenido a Bega!\n\nEsta es tu carpeta personal: solo tú la ves al entrar con tu usuario.\n");
+        dirty = 1;
+    }
+    home = d;
+}
 int fs_home(void) { return home; }
 struct fnode *fs_node(int i) { return i >= 0 && i < FS_MAXN && N[i].used ? &N[i] : 0; }
 

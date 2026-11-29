@@ -147,7 +147,7 @@ void mei_key(struct win *w, int cp, int keycode);
 void about_draw(struct win *w, Surf *s, int x, int y, int ww, int hh);
 void *ui_alloc(u64 size);
 void files_open(struct win *w); void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void files_click(struct win *w, int x, int y); void files_scroll(struct win *w, int d);
-void settings_open(struct win *w); void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void settings_click(struct win *w, int x, int y);
+void settings_open(struct win *w); void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void settings_click(struct win *w, int x, int y); void settings_key(struct win *w, int cp, int code);
 void calc_open(struct win *w); void calc_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void calc_click(struct win *w, int x, int y); void calc_key(struct win *w, int cp, int code);
 void clock_open(struct win *w); void clock_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void clock_click(struct win *w, int x, int y); void clock_tick(struct win *w);
 void web_open(struct win *w);

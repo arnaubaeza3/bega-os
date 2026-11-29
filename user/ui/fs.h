@@ -14,6 +14,7 @@ struct fnode {
 void fs_init(const char *user);
 int  fs_root(void);
 int  fs_home(void);
+void fs_set_user(const char *user);                      // cambiar la carpeta personal (varios usuarios)
 struct fnode *fs_node(int i);
 int  fs_lookup(int cwd, const char *path);                 // -1 si no existe
 int  fs_create(int cwd, const char *path, int dir, int *err); // devuelve el nodo (o el que ya había)

@@ -265,10 +265,20 @@ void clock_click(struct win *w, int x, int y) {
 }
 
 // =================== Ajustes ===================
-struct settings { int tab; };
+struct settings { int tab, focus; char name[32], pw[64], adm[64]; int nl, pl, al; char msg[80]; u32 mcol; };
 void settings_open(struct win *w) { if (!w->state) w->state = ui_alloc(sizeof(struct settings)); }
-static const char *TABS[] = { "Apariencia", "Escritorio", "Sistema", "Red", "Privacidad" };
-#define NTABS 5
+static const char *TABS[] = { "Apariencia", "Escritorio", "Sistema", "Red", "Privacidad", "Usuarios" };
+#define NTABS 6
+int ui_user_add(const char *admin, const char *name, const char *pw);
+int ui_user_del(const char *admin, int idx);
+int ui_users(const char **names);
+static void field(Surf *s, int x, int y, int w, const char *label, const char *v, int len, int masked, int focus) {
+    text(s, &F16, x, y, label, C_TXT2);
+    rrect(s, x, y + 22, w, 36, 10, C_PANEL2, 255); rrect_line(s, x, y + 22, w, 36, 10, 0xFFFFFF, focus ? 60 : 18);
+    if (masked) for (int i = 0; i < len && i < 24; i++) rrect(s, x + 14 + i * 11, y + 37, 6, 6, 3, C_TXT, 255);
+    else text(s, &F16, x + 12, y + 31, v, C_TXT);
+    if (focus) fill(s, x + 13 + (masked ? (len < 24 ? len : 24) * 11 : text_w(&F16, v)), y + 31, 1, 18, C_TXT);
+}
 static const char *WALLS[] = { "Grafito", "Noche", "Aurora", "Atardecer", "Bosque" };
 static const u32 WALLC[] = { 0x2A2A2F, 0x1E2A4A, 0x1F3D3A, 0x4A2A2A, 0x22351F };
 void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
@@ -318,6 +328,23 @@ void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
             text(s, &F16, px, py, b, C_TXT2); py += 26;
         } else { text(s, &F16, px, py, "Esperando dirección IP (DHCP)...", C_TXT2); py += 26; }
         text(s, &F16, px, py + 10, "Bega usa su propia pila TCP/IP (DHCP, DNS, TCP, TLS 1.3).", C_TXT3);
+    } else if (st->tab == 5) {
+        const char *nm[12]; int n = ui_users(nm);
+        for (int i = 0; i < n; i++) {
+            rrect(s, px, py, 420, 40, 10, C_PANEL2, 255);
+            text(s, &F16, px + 14, py + 11, nm[i], C_TXT);
+            text(s, &F16, px + 200, py + 11, i == 0 ? "administrador" : "usuario", C_TXT3);
+            if (i) text(s, &F16, px + 420 - 14 - text_w(&F16, "Borrar"), py + 11, "Borrar", C_ERR);
+            py += 46;
+        }
+        py += 10;
+        text(s, &B16, px, py, "Nuevo usuario", C_TXT); py += 28;
+        field(s, px, py, 200, "Nombre", st->name, st->nl, 0, st->focus == 1);
+        field(s, px + 220, py, 200, "Contraseña", 0, st->pl, 1, st->focus == 2); py += 70;
+        field(s, px, py, 420, "Tu contraseña de administrador (para crear o borrar)", 0, st->al, 1, st->focus == 3); py += 72;
+        button(s, px, py, 160, 36, "Crear usuario", 1);
+        if (st->msg[0]) text(s, &F16, px + 176, py + 9, st->msg, st->mcol);
+        text(s, &F16, px, py + 54, "Cada usuario tiene su carpeta personal. En la pantalla de entrada, elígelo con las flechas.", C_TXT3);
     } else {
         text(s, &F16, px, py, "Cada app solo tiene los permisos que necesita (botón «permisos»", C_TXT2);
         text(s, &F16, px, py + 22, "en cada ventana). Bega Web no puede leer tus archivos.", C_TXT2);
@@ -326,12 +353,41 @@ void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         text(s, &F16, px, py + 112, "Contraseña de fábrica: bega.", C_TXT3);
     }
 }
+void settings_key(struct win *w, int cp, int code) {
+    struct settings *st = w->state;
+    if (st->tab != 5 || !st->focus) return;
+    char *b = st->focus == 1 ? st->name : st->focus == 2 ? st->pw : st->adm; int *l = st->focus == 1 ? &st->nl : st->focus == 2 ? &st->pl : &st->al;
+    int max = st->focus == 1 ? 24 : 60;
+    if (code == K_BACKSPACE) { if (*l) b[--*l] = 0; }
+    else if (code == K_ENTER || code == 15) st->focus = st->focus % 3 + 1;
+    else if (cp >= 32 && cp < 127 && *l < max && !(st->focus == 1 && (cp == ':' || cp == '/' || cp == ' '))) { b[(*l)++] = (char)cp; b[*l] = 0; }
+    damage_win(w);
+}
 void settings_click(struct win *w, int x, int y) {
     struct settings *st = w->state;
     if (x < 180) { int i = (y - 12) / 40; if (i >= 0 && i < NTABS) st->tab = i; damage_win(w); return; }
     int px = 204, py = 70;
     if (st->tab == 0) { for (int i = 0; i < 5; i++) if (inr(x, y, px + i * 92, py + 30, 80, 54)) ui_set_wallpaper(i); }
     else if (st->tab == 1) { if (inr(x, y, px, py + 36, 150, 36)) ui_set_widgets(!ui_widgets_on); }
+    else if (st->tab == 5) {
+        const char *nm[12]; int n = ui_users(nm); int yy = py;
+        for (int i = 0; i < n; i++, yy += 46) if (i && inr(x, y, px + 340, yy, 80, 40)) {
+            int r = ui_user_del(st->adm, i);
+            ustrcpy(st->msg, r == 0 ? "Usuario borrado" : "Escribe abajo tu contraseña de administrador", 80); st->mcol = r == 0 ? C_TXT2 : C_ERR;
+            damage_win(w); return;
+        }
+        yy += 10 + 28;
+        if (inr(x, y, px, yy + 22, 200, 36)) st->focus = 1;
+        else if (inr(x, y, px + 220, yy + 22, 200, 36)) st->focus = 2;
+        else if (inr(x, y, px, yy + 70 + 22, 420, 36)) st->focus = 3;
+        else if (inr(x, y, px, yy + 142, 160, 36)) {
+            int r = ui_user_add(st->adm, st->name, st->pw);
+            ustrcpy(st->msg, r == 0 ? "Usuario creado" : r == -1 ? "Faltan datos (o ya hay 9 usuarios)" : r == -2 ? "Ya existe ese usuario" : "Contraseña de administrador incorrecta", 80);
+            st->mcol = r == 0 ? 0x4ADE80 : C_ERR;
+            if (r == 0) { st->nl = st->pl = 0; st->name[0] = 0; }
+            for (int i = 0; i < 64; i++) { ((volatile char *)st->pw)[i] = 0; ((volatile char *)st->adm)[i] = 0; } st->pl = st->al = 0;
+        }
+    }
     else if (st->tab == 2) {
         int by = py + 28 + 26 * 6 + 40;
         if (inr(x, y, px, by, 130, 36)) ui_system(0);

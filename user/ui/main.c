@@ -31,7 +31,8 @@ static int frames, worst;
 // ---------- Utilidades del sistema ----------
 void logmsg(const char *s) { bega_write(H_LOG, s, (u64)ustrlen(s)); }
 void *ui_alloc(u64 size) { i64 a = bega_mem_alloc(H_MEM, size); return a > 0 ? (void *)a : 0; }
-void info_refresh(void) { sc(SYS_INFO, h_sysinfo >= 0 ? h_sysinfo : H_DISPLAY, (i64)&info, 0); }
+char session_user[32];                         // quien ha entrado (varios usuarios)
+void info_refresh(void) { sc(SYS_INFO, h_sysinfo >= 0 ? h_sysinfo : H_DISPLAY, (i64)&info, 0); if (session_user[0]) ustrcpy(info.user, session_user, 32); }
 
 u64 ui_now_secs(void);
 u64 ui_wall_secs(void) { return info.epoch ? info.epoch + bega_time() / 1000000000ull : 0; }   // para la biblioteca C (Date de JS)
@@ -120,6 +121,80 @@ static char pw[64]; static int pwlen;
 static char login_msg[64]; static u32 login_msg_color;
 static int shake, login_focus = 1;           // el campo empieza listo para escribir
 
+// ---- Usuarios: el de fábrica + los que se crean en Ajustes ----
+#define NUSR 9
+static char unames[NUSR][32]; static int nusr, usel;       // unames[0]: el de fábrica
+static const char *hx = "0123456789abcdef";
+static int users_file(int create) {
+    int r = fs_root(); if (r < 0) return -1;                  // /.usuarios (nombre, sal y huella; nunca la contraseña)
+    int f = fs_lookup(r, ".usuarios"); if (f < 0 && create) { int e; f = fs_create(r, ".usuarios", 0, &e); }
+    return f;
+}
+static void users_boot(void) {                              // antes del login: dárselos al llavero
+    ustrcpy(unames[0], info.user[0] ? info.user : "Arnau", 32); nusr = 1;
+    fs_init(info.user);
+    int f = users_file(0); struct fnode *fn = f >= 0 ? fs_node(f) : 0;
+    if (!fn || !fn->data) return;
+    const char *d = fn->data; int len = fn->size, i = 0;
+    while (i < len && nusr < NUSR) {
+        char line[200]; int k = 0; while (i < len && d[i] != '\n') { if (k < 199) line[k++] = d[i]; i++; } line[k] = 0; i++;
+        int c1 = -1, c2 = -1; for (int j = 0; line[j]; j++) if (line[j] == ':') { if (c1 < 0) c1 = j; else { c2 = j; break; } }
+        if (c1 < 1 || c2 < 0 || k - c2 - 1 != 64 || c2 - c1 - 1 != 32) continue;
+        u8 req[128]; int n = 0; req[n++] = 1; req[n++] = 'L';
+        for (int j = 0; j < c1 && j < 31; j++) req[n++] = (u8)line[j]; req[n++] = 0;
+        for (int j = c1 + 1; j + 1 < k; j += 2) { if (j == c2) { j--; continue; }
+            int a = 0, b = 0; for (int z = 0; z < 16; z++) { if (hx[z] == line[j]) a = z; if (hx[z] == line[j + 1]) b = z; } req[n++] = (u8)(a * 16 + b); }
+        if (n != 2 + c1 + 1 + 48) continue;
+        if (bega_call(H_KEYRING, req, (u64)n) >= 0 && req[0] == 'O') { ustrcpy(unames[nusr], line, 32); unames[nusr][c1] = 0; nusr++; }
+    }
+}
+static void users_save_line(const char *name, const u8 *salt, const u8 *hash, int remove) {
+    int f = users_file(1); if (f < 0) return;
+    struct fnode *fn = fs_node(f); static char out[2048]; int o = 0;
+    if (fn && fn->data) {                                    // copiar las demás líneas
+        const char *d = fn->data; int len = fn->size, i = 0;
+        while (i < len) { int a = i; while (i < len && d[i] != '\n') i++; int l = i - a; i++;
+            int nl = 0; while (nl < l && d[a + nl] != ':') nl++;
+            int same = nl == ustrlen(name); for (int z = 0; same && z < nl; z++) if ((d[a + z] | 32) != (name[z] | 32)) same = 0;
+            if (same || l <= 0 || o + l + 2 >= (int)sizeof out) continue;
+            for (int z = 0; z < l; z++) out[o++] = d[a + z]; out[o++] = '\n'; }
+    }
+    if (!remove && o + 120 < (int)sizeof out) {
+        for (int z = 0; name[z]; z++) out[o++] = name[z]; out[o++] = ':';
+        for (int z = 0; z < 16; z++) { out[o++] = hx[salt[z] >> 4]; out[o++] = hx[salt[z] & 15]; } out[o++] = ':';
+        for (int z = 0; z < 32; z++) { out[o++] = hx[hash[z] >> 4]; out[o++] = hx[hash[z] & 15]; } out[o++] = '\n';
+    }
+    fs_write(f, out, o, 0); fs_mark_dirty();
+}
+// Ajustes ▸ Usuarios: crear (o borrar) con la contraseña del administrador
+int ui_user_add(const char *admin, const char *name, const char *pw) {
+    if (!name[0] || !pw[0] || nusr >= NUSR) return -1;
+    for (int i = 0; i < nusr; i++) { int same = 1; for (int z = 0; same && (name[z] || unames[i][z]); z++) if ((name[z] | 32) != (unames[i][z] | 32)) same = 0; if (same) return -2; }
+    u8 req[200]; int n = 0; req[n++] = 1; req[n++] = 'A';
+    for (int i = 0; admin[i] && n < 70; i++) req[n++] = (u8)admin[i]; req[n++] = 0;
+    for (int i = 0; name[i] && i < 31; i++) req[n++] = (u8)name[i]; req[n++] = 0;
+    for (int i = 0; pw[i] && n < 190; i++) req[n++] = (u8)pw[i];
+    i64 r = bega_call(H_KEYRING, req, (u64)n);
+    int ok = r >= 0 && req[0] == 'O' && req[1] == 'K';
+    if (ok) { users_save_line(name, req + 2, req + 18, 0); ustrcpy(unames[nusr++], name, 32); }
+    for (int i = 0; i < (int)sizeof req; i++) ((volatile u8 *)req)[i] = 0;
+    return ok ? 0 : -3;
+}
+int ui_user_del(const char *admin, int idx) {
+    if (idx <= 0 || idx >= nusr) return -1;
+    u8 req[200]; int n = 0; req[n++] = 1; req[n++] = 'D';
+    for (int i = 0; admin[i] && n < 70; i++) req[n++] = (u8)admin[i]; req[n++] = 0;
+    for (int i = 0; unames[idx][i]; i++) req[n++] = (u8)unames[idx][i]; req[n++] = 0;
+    i64 r = bega_call(H_KEYRING, req, (u64)n);
+    int ok = r >= 0 && req[0] == 'O' && req[1] == 'K';
+    for (int i = 0; i < (int)sizeof req; i++) ((volatile u8 *)req)[i] = 0;
+    if (!ok) return -3;
+    users_save_line(unames[idx], 0, 0, 1);
+    for (int i = idx; i + 1 < nusr; i++) ustrcpy(unames[i], unames[i + 1], 32);
+    nusr--; if (usel >= nusr) usel = 0;
+    return 0;
+}
+int ui_users(const char **names) { for (int i = 0; i < nusr; i++) names[i] = unames[i]; return nusr; }
 static void login_layout(int *cx, int *cy, int *cw, int *ch) { *cw = 360; *ch = 280; *cx = (screen_w - *cw) / 2 + shake; *cy = screen_h / 2 - 90; }
 
 static void draw_login(Surf *s) {
@@ -134,9 +209,16 @@ static void draw_login(Surf *s) {
     int cx = x + w / 2, ay = y + 20;
     rrect(s, cx - 34, ay, 68, 68, 34, C_PANEL2, 255);                    // avatar
     rrect_line(s, cx - 34, ay, 68, 68, 34, 0xFFFFFF, 22);
-    char ini[2] = { info.user[0] ? info.user[0] : 'A', 0 };
+    const char *who = nusr ? unames[usel] : (info.user[0] ? info.user : "Arnau");
+    char ini[2] = { who[0] >= 'a' && who[0] <= 'z' ? (char)(who[0] - 32) : who[0], 0 };
     text_c(s, &B32, cx, ay + 17, ini, C_TXT);
-    text_c(s, &B16, cx, ay + 82, info.user[0] ? info.user : "Arnau", C_TXT);
+    text_c(s, &B16, cx, ay + 82, who, C_TXT);
+    if (nusr > 1) {                                             // elegir usuario: ↑ ↓ o clic
+        int tw = 0; for (int i = 0; i < nusr; i++) tw += text_w(&F16, unames[i]) + 28 + 8;
+        int ux = cx - tw / 2, uy = y + h + 30;
+        for (int i = 0; i < nusr; i++) { int w2 = text_w(&F16, unames[i]) + 28;
+            rrect(s, ux, uy, w2, 30, 15, i == usel ? C_TXT : C_PANEL2, 255); text(s, &F16, ux + 14, uy + 6, unames[i], i == usel ? C_BG : C_TXT2); ux += w2 + 8; }
+    }
     int fx = cx - 130, fy = ay + 116, fw = 260, fh = 40;
     rrect(s, fx, fy, fw, fh, 12, C_PANEL, 255);                          // campo de contraseña
     rrect_line(s, fx, fy, fw, fh, 12, 0xFFFFFF, pwlen ? 40 : 20);
@@ -145,7 +227,7 @@ static void draw_login(Surf *s) {
     } else text(s, &F16, fx + 16, fy + 11, "Contraseña", C_TXT3);
     if (login_focus) fill(s, fx + 15 + (pwlen ? (pwlen < 18 ? pwlen : 18) * 11 : 0), fy + 11, 1, 18, C_TXT);   // cursor de texto
 #ifdef BEGA_PW_HINT
-    text_c(s, &F16, cx, fy + 80, "Contraseña de fábrica: bega", C_TXT3);
+    if (usel == 0) text_c(s, &F16, cx, fy + 80, "Contraseña de fábrica: bega", C_TXT3);
 #endif
     rrect(s, fx + fw - 34, fy + 6, 28, 28, 14, pwlen ? C_TXT : C_PANEL2, 255);   // entrar
     u32 ac = pwlen ? C_BG : C_TXT3;
@@ -161,8 +243,8 @@ static void desktop_enter(void);
 
 static void try_login(void) {
     char req[160]; int n = 0;
-    for (int i = 0; info.user[i] && n < 60; i++) req[n++] = info.user[i];
-    if (!info.user[0]) { const char *u = "Arnau"; for (int i = 0; u[i]; i++) req[n++] = u[i]; }
+    const char *who = nusr ? unames[usel] : (info.user[0] ? info.user : "Arnau");
+    for (int i = 0; who[i] && n < 60; i++) req[n++] = who[i];
     req[n++] = 0;
     for (int i = 0; i < pwlen; i++) req[n++] = pw[i];
     ustrcpy(login_msg, "Comprobando...", 64); login_msg_color = C_TXT2;
@@ -177,6 +259,11 @@ static void try_login(void) {
         h_sysinfo = ((r >> 16) & 0xFF) - 1;                  // ¡las llaves de la sesión!
         h_power = ((r >> 24) & 0xFF) - 1;
         login_msg[0] = 0;
+        if (session_user[0] && ustrcmp_(session_user, who)) {   // otro usuario: sus ventanas no se ven
+            extern void ui_close_all(void); ui_close_all();
+        }
+        ustrcpy(session_user, who, 32); ustrcpy(info.user, who, 32);
+        fs_set_user(who);
         desktop_enter();
         return;
     }
@@ -284,6 +371,7 @@ static void win_snap(struct win *w, int how) {               // 1 mitad izquierd
     damage_win(w);
 }
 static void refocus(void);
+void ui_close_all(void) { for (int a = 0; a < APP_COUNT; a++) wins[a].open = 0; nz = 0; focus = -1; }
 static void desk_switch(int d) {
     if (d < 0 || d >= NDESK || d == cur_desk) return;
     cur_desk = d; desk_osd_t = now_ms() ? now_ms() : 1;
@@ -828,6 +916,11 @@ static void on_click(int x, int y) {
         int fx = cx + cw / 2 - 130, fy = cy + 136;                     // campo de contraseña y su flecha
         if (x >= fx + 226 && x < fx + 260 && y >= fy && y < fy + 40) try_login();
         else if (x >= fx && x < fx + 260 && y >= fy && y < fy + 40) { login_focus = 1; damage(fx - 4, fy - 4, 270, 50); }
+        else if (nusr > 1) {                                        // chips de usuario
+            int tw = 0; for (int i = 0; i < nusr; i++) tw += text_w(&F16, unames[i]) + 28 + 8;
+            int ux = cx + cw / 2 - tw / 2, uy = cy + ch + 30;
+            for (int i = 0; i < nusr; i++) { int w2 = text_w(&F16, unames[i]) + 28; if (x >= ux && x < ux + w2 && y >= uy && y < uy + 30) { usel = i; damage_all(); } ux += w2 + 8; }
+        }
         return;
     }
     if (launcher) {
@@ -898,6 +991,7 @@ static void on_key(int code, int val) {
     if (state == ST_OFF) return;
     if (state != ST_DESKTOP) {
         if (code == K_ENTER) { try_login(); return; }
+        if ((code == K_UP || code == K_DOWN || code == K_LEFT || code == K_RIGHT) && nusr > 1) { usel = (usel + (code == K_UP || code == K_LEFT ? nusr - 1 : 1)) % nusr; damage_all(); return; }
         if (code == K_BACKSPACE) { if (pwlen) pw[--pwlen] = 0; }
         else if (cp >= 32 && cp < 127 && pwlen < 62) { pw[pwlen++] = (char)cp; pw[pwlen] = 0; }
         if (login_msg_color == C_ERR) login_msg[0] = 0;
@@ -1005,6 +1099,7 @@ int main(void) {
     make_wallpaper();
     isla_layout();
     mx = screen_w / 2; my = screen_h / 2;
+    users_boot();                                            // usuarios guardados -> llavero
     damage_all(); present();
     logmsg("bega-ui: lista\n");
 
