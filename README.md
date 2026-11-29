@@ -850,6 +850,12 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - Cada Tab avanza (Mayús+Tab retrocede); al soltar Alt se va a esa ventana, y si estaba minimizada vuelve. Esc cancela.
 - La Bienvenida y Ajustes → Escritorio enseñan el atajo nuevo.
 
+### Versión 0.83 — Mei: conversiones y porcentajes ✅
+
+- **Mei convierte unidades**: «¿cuántas libras son 3 kilos?», «1,5 km en millas», «3 horas en minutos», «2 GB a MB». Entiende longitud, peso, volumen, tiempo, datos y temperatura («100 grados fahrenheit en celsius»).
+- **Porcentajes**: «el 20 por ciento de 80» o «20% de 80». Antes el % se tomaba como resto de una división.
+- Acepta decimales con coma o punto y responde con el formato español (1.234,5).
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
