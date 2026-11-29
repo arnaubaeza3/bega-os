@@ -32,6 +32,7 @@ static void rm_render(const char *h, int n, int level);
 static void dl_start(const char *url, const char *name); static void dl_save(const char *name, const char *data, int len); static void dl_page(void);
 static int dd_node; static void dd_draw(Surf *s, int ox, int oy); static int dd_click(int px, int py); static void dd_open(int node, int x, int y); static int box_scroll(int d);
 static int RM;                                    // la página se dibuja con Bega Render (diseño original)
+static int finding, findl, findn; static char findq[64];   // Ctrl+F: buscar en la página
 static int rm_focus = -1, rm_hold, rm_parsed; static unsigned long rm_hold_t; static int rm_laid_w;
 static int sheets_pending(void);
 static void clamp_scroll(void);
@@ -1453,6 +1454,7 @@ int web_shortcut(int code) {                    // atajos con Ctrl en el navegad
     if (code == 15) { if (ntabs > 1) tab_switch((ctab + 1) % ntabs); return 1; }   // Ctrl+Tab
     if (code == 35) { go("bega:historial", 1); return 1; }                     // Ctrl+H
     if (code == 48) { go("bega:marcadores", 1); return 1; }                    // Ctrl+B
+    if (code == 33 && RM && !W->home) { finding = 1; findq[0] = 0; findl = 0; findn = 0; rp_find_clear(); wdamage(); return 1; }   // Ctrl+F: buscar en la página
     if (code == 32) {                                                          // Ctrl+D
         int r = mark_toggle();
         set_status(r == 1 ? "Guardada en marcadores" : r == 0 ? "Quitada de marcadores" : "Esta página no se puede guardar");
@@ -1468,7 +1470,7 @@ static void go(const char *u0, int push) {
     int n = ustrlen(u); while (n && is_sp(u[n - 1])) u[--n] = 0;
     unwrap_redirect(u);                                   // enlaces de buscador que solo redirigen
     const char *p = u; while (is_sp(*p)) p++;
-    W->editing = 0; W->notice[0] = 0; W->postlen = 0;
+    W->editing = 0; W->notice[0] = 0; W->postlen = 0; finding = 0; rp_find_clear();
     if (pfx(p, "bega:confiar:")) {                                          // «Continuar de todos modos»
         const char *url = p + 13; char h[80]; int i = 0; const char *q = pfx(url, "https://") ? url + 8 : url;
         while (q[i] && q[i] != '/' && q[i] != ':' && i < 79) { h[i] = (char)lower(q[i]); i++; } h[i] = 0;
@@ -2456,6 +2458,18 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         rrect(s, sx, y + 10, smw, 36, 18, W->show_sum ? C_TXT : C_PANEL2, 255);
         text_c(s, &F16, sx + smw / 2, y + 19, "Resumen", W->show_sum ? C_BG : C_TXT);
     }
+    if (finding) {                                                 // barra de «buscar en la página»
+        int fw = 460, fx = x + ww - fw - 16, fy = y + TOOL_H + 8;
+        s_clip(s, ox0, oy0, ox1, oy1);
+        rrect(s, fx + 2, fy + 4, fw, 44, 14, 0x000000, 80); rrect(s, fx, fy, fw, 44, 14, C_PANEL, 255); rrect_line(s, fx, fy, fw, 44, 14, 0xFFFFFF, 40);
+        char b[140] = "Buscar: "; ustrcat(b, findq, 140); ustrcat(b, "_", 140);
+        text(s, &F16, fx + 14, fy + 13, b, C_TXT);
+        char r[48]; char z[8];
+        if (!findl) ustrcpy(r, "Intro · Mayús+Intro · Esc", 48);
+        else if (!findn) ustrcpy(r, "No aparece", 48);
+        else { ustrcpy(r, itoa_u(z, (u64)findn), 48); ustrcat(r, findn == 1 ? " resultado" : " resultados", 48); }
+        text(s, &F16, fx + fw - 14 - text_w(&F16, r), fy + 13, r, findl && !findn ? C_ERR : C_TXT3);
+    }
     if (cert_panel && W->secure_page && page_cert.parsed) {        // panel del certificado (bajo el candado)
         const struct certinfo *c = &page_cert; int px = x + 110, py = y + TOOL_H + 6, pw = 440, ph = 236 + (c->nchain > 1 ? (c->nchain - 1) * 22 : 0);
         s_clip(s, ox0, oy0, ox1, oy1);
@@ -2521,8 +2535,21 @@ static void submit_field(void) {
 }
 static void start_edit(void) { W->editing = 1; W->url[0] = 0; W->urllen = 0; W->field_focus = 0; }
 
+static void find_go(int dir) {
+    float yy; int c;
+    if (rp_find(findq, dir, &c, &yy)) { W->scroll = (int)yy - W->vh / 3; clamp_scroll(); }
+    findn = c; wdamage();
+}
 void web_key(struct win *w, int cp, int code) {
     if (!W) return;
+    if (finding) {                                              // escribiendo lo que se busca en la página
+        extern int ui_shift;
+        if (code == K_ESC) { finding = 0; rp_find_clear(); }
+        else if (code == K_ENTER) find_go(ui_shift ? -1 : 1);
+        else if (code == K_BACKSPACE) { utf8_backspace(findq, &findl); find_go(0); }
+        else if (cp >= 32) { utf8_put(findq, &findl, 60, cp); find_go(0); }
+        damage_win(w); return;
+    }
     if (RM && rm_focus >= 0 && !W->editing) {
         struct fval *f = fv_get(rm_focus, 1);
         if (f) {

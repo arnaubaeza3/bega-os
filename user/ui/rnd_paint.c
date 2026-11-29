@@ -707,6 +707,34 @@ static void draw_border(Surf *s, struct ditem *d, int x, int y, int w, int h) {
     if (l0) fill_a(s, x, y + t0, l0, h - t0 - b0, fade(st->bcol[3], op));
     if (r0) fill_a(s, x + w - r0, y + t0, r0, h - t0 - b0, fade(st->bcol[1], op));
 }
+// ---- Buscar en la página (Ctrl+F en Bega Web) ----
+static int hl_item = -1, hl_off, hl_len;
+static int lc1(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+int rp_find(const char *q, int dir, int *count, float *y) {      // dir 0: desde el principio, 1: siguiente, -1: anterior
+    int ql = 0; while (q[ql]) ql++; *count = 0; if (!ql) { hl_item = -1; return 0; }
+    int fi = -1, fo = 0, first_i = -1, first_o = 0, last_i = -1, last_o = 0, prev_i = -1, prev_o = 0, cur_seen = 0;
+    for (int i = 0; i < R.nd; i++) {
+        struct ditem *d = &R.d[i]; if (d->kind != DI_TEXT) continue;
+        const char *t = R.sp + d->col2;
+        for (int o = 0; o + ql <= d->b; o++) {
+            int k = 0; while (k < ql && lc1((u8)t[o + k]) == lc1((u8)q[k])) k++;
+            if (k < ql) continue;
+            (*count)++;
+            if (first_i < 0) { first_i = i; first_o = o; }
+            int is_cur = i == hl_item && o == hl_off;
+            if (dir == 1 && cur_seen && fi < 0) { fi = i; fo = o; }
+            if (is_cur) { cur_seen = 1; if (dir == -1 && prev_i >= 0) { fi = prev_i; fo = prev_o; } }
+            prev_i = i; prev_o = o; last_i = i; last_o = o;
+        }
+    }
+    if (!*count) { hl_item = -1; return 0; }
+    if (dir == 0 || (dir == 1 && fi < 0 && !cur_seen) || hl_item < 0) { fi = first_i; fo = first_o; }
+    else if (dir == 1 && fi < 0) { fi = first_i; fo = first_o; }                       // vuelta al principio
+    else if (dir == -1 && fi < 0) { fi = last_i; fo = last_o; }                        // vuelta al final
+    hl_item = fi; hl_off = fo; hl_len = ql; *y = R.d[fi].y;
+    return 1;
+}
+void rp_find_clear(void) { hl_item = -1; }
 void rp_draw(Surf *s, int ox, int oy, int scroll, int vh, int hover, int focus, int caret) {
     int sx0 = s->cx0, sy0 = s->cy0, sx1 = s->cx1, sy1 = s->cy1;
     (void)vh;
@@ -734,7 +762,11 @@ void rp_draw(Surf *s, int ox, int oy, int scroll, int vh, int hover, int focus, 
         case DI_IMG: draw_img(s, x, y, w, h, d->b, d->c, (int)d->r, d->col, (int)d->col2); break;
         case DI_TEXT: {
             const char *t = R.sp + d->col2;
-            rp_text(s, d->face, d->c, (float)ox + d->x, y, t, d->b, d->col, d->bw);
+            if (i == hl_item && hl_off + hl_len <= d->b) {          // lo encontrado: resaltado en amarillo
+                float a = rl_text_w(d->face, d->c, t, hl_off, d->bw), b = rl_text_w(d->face, d->c, t + hl_off, hl_len, d->bw);
+                rrect(s, (int)(ox + d->x + a) - 2, y - (int)d->r - 1, (int)b + 4, (int)d->h + 2, 3, 0xFFD54F, 255);
+            }
+            rp_text(s, d->face, d->c, (float)ox + d->x, y, t, d->b, i == hl_item ? 0xFF111111 : d->col, d->bw);
             { int uw = d->uw > 0 ? (int)(d->uw + 0.5f) : w;
               if (d->deco == 1) fill(s, x, y + d->c / 9 + 1, uw, d->c >= 20 ? 2 : 1, d->col & 0xFFFFFF);
               else if (d->deco == 2) fill(s, x, y - d->c / 3, uw, 1, d->col & 0xFFFFFF); }
