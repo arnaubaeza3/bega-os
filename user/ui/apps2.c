@@ -10,7 +10,7 @@ static void button(Surf *s, int x, int y, int w, int h, const char *t, int on) {
 }
 
 // =================== Archivos ===================
-struct files { int dir, sel, scroll, kids[160], nk, sort; int pv_node, pv_size, pv_w, pv_h; unsigned *pv; int edit, nl, confirm; char nm[64], msg[96]; };
+struct files { int dir, sel, scroll, kids[160], nk, sort; int pv_node, pv_size, pv_w, pv_h; unsigned *pv; int edit, nl, confirm; char nm[64], msg[96]; int showhid; };
 int  bimg_decode(const unsigned char *d, int n, int *w, int *h, int *alpha, unsigned **px);
 void bimg_free(void *p);
 static int is_image(const struct fnode *n) {
@@ -64,6 +64,7 @@ void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         text(s, &F16, x + 316, y + 17, p, C_TXT2); }
     // lista
     f->nk = fs_children(f->dir, f->kids, 160);
+    if (!f->showhid) { int k = 0; for (int i = 0; i < f->nk; i++) { struct fnode *n = fs_node(f->kids[i]); if (n && n->name[0] != '.') f->kids[k++] = f->kids[i]; } f->nk = k; }   // los ocultos (.ajustes…), con Ctrl+H
     if (f->sort) for (int i = 1; i < f->nk; i++) {                  // orden: 1 tamaño, 2 más recientes (carpetas siempre primero)
         int v = f->kids[i], j = i - 1; struct fnode *b = fs_node(v);
         while (j >= 0) { struct fnode *a = fs_node(f->kids[j]);
@@ -101,6 +102,7 @@ void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         text(s, &F16, px, ly + 140, "En la Terminal: ls, cd, mkdir, eco hola > a.txt", C_TXT3);
         text(s, &F16, px, ly + 178, "Flechas para moverte, Intro para abrir.", C_TXT3);
         text(s, &F16, px, ly + 200, "Ctrl+C / Ctrl+X y Ctrl+V copian o mueven archivos.", C_TXT3);
+        text(s, &F16, px, ly + 222, f->showhid ? "Ctrl+H esconde los archivos ocultos." : "Ctrl+H enseña los archivos ocultos (los que empiezan por punto).", C_TXT3);
         return;
     }
     text(s, &B16, px, ly + 8, sn->name, C_TXT);
@@ -241,6 +243,11 @@ void files_click(struct win *w, int x, int y) {
 }
 // Copiar / cortar y pegar archivos (Ctrl+C, Ctrl+X, Ctrl+V con Archivos delante)
 static int fclip = -1, fcut;
+int files_hidden_toggle(void) {
+    if (!FW || !FW->state) return 0; struct files *f = FW->state;
+    f->showhid = !f->showhid; f->sel = -1; ustrcpy(f->msg, f->showhid ? "Se ven los ocultos" : "Ocultos escondidos", 96);
+    damage_win(FW); return 1;
+}
 int files_clip(int code) {
     if (!FW || !FW->state) return 0;
     struct files *f = FW->state;

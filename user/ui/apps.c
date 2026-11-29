@@ -281,7 +281,7 @@ static void run(struct win *w, struct term *t, const char *c) {
     if (glob_cmd(w, t, c)) return;
     if (fs_cmd(w, t, c)) return;
     if (starts(c, "ayuda") || starts(c, "help")) {
-        tputs(t, "Archivos:  ls [-l] [ruta]  cd <ruta>  pwd  arbol  mkdir <carpeta>  touch <archivo>");
+        tputs(t, "Archivos:  ls [-l] [-a] [ruta]  cd <ruta>  pwd  arbol  mkdir <carpeta>  touch <archivo>");
         tputs(t, "           cat <archivo>  rm [-r] <ruta>  mv <de> <a>  cp <de> <a>  espacio  disco");
         tputs(t, "           Comodines: cat *  rm *.txt  ls doc*   (se guarda solo en el disco)");
         tputs(t, "           eco <texto> > archivo   (>> para añadir al final)");
@@ -488,12 +488,15 @@ static int fs_cmd(struct win *w, struct term *t, const char *c) {
     }
     if ((starts(c, "ls") && (c[2] == 0 || c[2] == ' ')) || (starts(c, "dir") && (c[3] == 0 || c[3] == ' '))) {
         const char *r = c + (c[0] == 'l' ? 2 : 3); int lng = 0;
-        while (*r == ' ') r++; if (r[0] == '-' && r[1] == 'l') { lng = 1; r += 2; }
+        int all = 0; while (*r == ' ') r++;
+        while (r[0] == '-') { r++; while (*r && *r != ' ') { if (*r == 'l') lng = 1; else if (*r == 'a') all = 1; r++; } while (*r == ' ') r++; }   // -l, -a, -la
+
         arg2(r, a, b);
         int d = a[0] ? fs_lookup(t->cwd, a) : t->cwd;
         if (d < 0) { ustrcpy(line, "No existe: ", TC); ustrcat(line, a, TC); tputs(t, line); return 1; }
         if (!fs_node(d)->dir) { tputs(t, fs_node(d)->name); return 1; }
         int kids[128], k = fs_children(d, kids, 128);
+        if (!all) { int m = 0; for (int i = 0; i < k; i++) if (fs_node(kids[i])->name[0] != '.') kids[m++] = kids[i]; k = m; }   // ocultos: ls -a
         if (!k) { tputs(t, "(carpeta vacía)"); return 1; }
         if (lng) {
             for (int i = 0; i < k; i++) {
