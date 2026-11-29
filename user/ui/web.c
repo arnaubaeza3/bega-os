@@ -880,7 +880,7 @@ static const char UA_CSS[] =
     "a[href]{color:#0000EE;text-decoration:underline;cursor:pointer}"
     "pre,code,kbd,samp,tt,listing,xmp,plaintext{font-family:monospace}pre,listing,xmp,plaintext{white-space:pre}code,kbd,samp,tt{font-size:.8125em}pre{font-size:13px}"
     "hr{margin:.5em auto;border:1px solid #c0c0c0;border-bottom-color:#eeeeee}mark{background:yellow;color:black}center{text-align:center}"
-    "center table,center>div>table{margin-left:auto;margin-right:auto}nobr{white-space:nowrap}fieldset{margin:0 2px;padding:.35em .75em .625em;border:2px solid #c0c0c0}legend{padding:0 2px}"
+    "center>table,center>div>table{margin-left:auto;margin-right:auto}nobr{white-space:nowrap}fieldset{margin:0 2px;padding:.35em .75em .625em;border:2px solid #c0c0c0}legend{padding:0 2px}"
     "input,select,textarea,button{display:inline-block;font:13.333px sans-serif;color:#000000;letter-spacing:normal;text-align:start}"
     "input{padding:1px 2px;border:1px solid #767676;border-radius:2px;background:#ffffff}"
     "input[type=checkbox],input[type=radio]{margin:3px 3px 3px 4px;border:0;padding:0;background:transparent}"
@@ -889,7 +889,8 @@ static const char UA_CSS[] =
     "textarea{border:1px solid #767676;padding:2px;font-family:monospace;background:#ffffff}"
     "iframe{border:2px solid #c8c8c8}img{border:0}video{object-fit:contain}"
     "details:not([open])>:not(summary){display:none}audio:not([controls]){display:none}"
-    "table[border]{border:1px solid #808080}table[border] td,table[border] th{border:1px solid #808080}";
+    "table[border]:not([border=\"0\"]){border:1px solid #808080}table[border]:not([border=\"0\"]) td,table[border]:not([border=\"0\"]) th{border:1px solid #808080}"
+    "html[data-bega-quirks] table{text-align:left;white-space:normal;line-height:normal;font-size:medium;font-weight:normal;font-style:normal}";
 
 // Valores de los campos que el usuario escribe
 struct fval { int node; char v[256]; int len; };
@@ -992,7 +993,7 @@ static int pick_src(int n, char *out) {
         const char *ss = rh_attr(n, "srcset"); if (!ss) ss = rh_attr(n, "data-srcset");
         if (!ss && R.n[n].parent >= 0 && R.n[R.n[n].parent].tag == T_PICTURE)
             for (int c = R.n[R.n[n].parent].first; c >= 0; c = R.n[c].next) if (R.n[c].type == N_ELEM && R.n[c].tag == T_SOURCE) {
-                const char *ty = rh_attr(c, "type"); if (ty && (has_sub(ty, "webp") || has_sub(ty, "avif"))) continue;
+                const char *ty = rh_attr(c, "type"); if (ty && (has_sub(ty, "avif") || has_sub(ty, "jxl"))) continue;
                 ss = rh_attr(c, "srcset"); if (ss) break; }
         if (ss) { int k = 0; while (*ss == ' ') ss++; while (ss[k] && ss[k] != ' ' && ss[k] != ',' && k < 299) { tmp[k] = ss[k]; k++; } tmp[k] = 0; if (k && !pfx(tmp, "data:")) best = tmp; }
     }
@@ -1819,7 +1820,7 @@ static int cert_check(void) {
     int ok = x509_host_ok(c, W->host);
     if (ok == 0) {
         char m[300] = "Has pedido "; ustrcat(m, W->host, 300); ustrcat(m, ", pero el servidor presenta un certificado para ", 300);
-        ustrcat(m, c->nnames ? c->names[0] : c->cn, 300);
+        ustrcat(m, c->nnames ? c->san : c->cn, 300);
         ustrcat(m, ". Podría ser alguien haciéndose pasar por la web, así que Bega no la abre.", 300);
         return fail_load("Este certificado no es de esta web", m);
     }
@@ -1899,6 +1900,29 @@ const u32 *web_img_scaled(int id, int w, int h) {         // píxeles al tamaño
     }
     return o;
 }
+// Qué imagen pedir ahora: las que están en pantalla, luego las más cercanas hacia abajo y al final
+// las de arriba o las que no se dibujan (ocultas). Así la parte visible sale antes en páginas con muchas.
+static int img_pick(void) {
+    static int pr[NIMG]; int any = 0;
+    for (int i = 0; i < nimgs; i++) { pr[i] = imgs[i].state == 0 ? 0x7FFFFFFF : -1; if (!imgs[i].state) any = 1; }
+    if (!any) return -1;
+    if (RM) {
+        float top = (float)W->scroll, bot = top + (float)(W->vh > 0 ? W->vh : 800);
+        for (int k = 0; k < R.nd; k++) {
+            struct ditem *d = &R.d[k];
+            if (d->kind != DI_IMG || d->b < 0 || d->b >= nimgs || pr[d->b] < 0) continue;
+            float y0 = d->fixed ? top + d->y : d->y, y1 = y0 + d->h; int dist;
+            if (d->w < 1 || d->h < 1) continue;
+            if (y1 < top) dist = 400000 + (int)(top - y1);
+            else if (y0 > bot) dist = (int)(y0 - bot) + 1;
+            else dist = 0;
+            if (dist < pr[d->b]) pr[d->b] = dist;
+        }
+    }
+    int best = -1;
+    for (int i = 0; i < nimgs; i++) if (pr[i] >= 0 && (best < 0 || pr[i] < pr[best])) best = i;
+    return best;
+}
 static int imgs_poll(void) {
     int busy = 0;
     for (int k = 0; k < NFZ; k++) {
@@ -1928,11 +1952,11 @@ static int imgs_poll(void) {
             fetch_reset(&fz[k]);
         }
         if (fz_sheet[k] >= 0 || fz_img[k] >= 0) continue;
-        for (int i = 0; i < nimgs; i++) if (imgs[i].state == 0) {     // la siguiente de la cola
+        int i = img_pick();                                         // la siguiente: primero las que se ven
+        if (i >= 0) {
             imgs[i].state = 1;
             if (fetch_start(&fz[k], imgs[i].url) == 0) { fz_img[k] = i; busy = 1; }
             else imgs[i].state = 3;
-            break;
         }
     }
     u64 now = bega_time() / 1000000;
@@ -2479,7 +2503,7 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         lock_icon(s, px + 20, py + 20, col, 1);
         text(s, &B16, px + 42, py + 18, c->trusted ? "Conexión segura" : "Conexión cifrada, sin verificar", C_TXT);
         int ly = py + 52; char b[160];
-        ustrcpy(b, "Web: ", 160); ustrcat(b, c->nnames ? c->names[0] : c->cn, 160); if (c->nnames > 1) { char z[8]; ustrcat(b, " (y ", 160); ustrcat(b, itoa_u(z, (u64)(c->nnames - 1)), 160); ustrcat(b, " más)", 160); }
+        ustrcpy(b, "Web: ", 160); ustrcat(b, c->nnames ? c->san : c->cn, 160); if (c->nnames > 1) { char z[8]; ustrcat(b, " (y ", 160); ustrcat(b, itoa_u(z, (u64)(c->nnames - 1)), 160); ustrcat(b, " más)", 160); }
         text(s, &F16, px + 20, ly, b, C_TXT2); ly += 24;
         ustrcpy(b, "Emitido por: ", 160); ustrcat(b, c->issuer[0] ? c->issuer : "?", 160); text(s, &F16, px + 20, ly, b, C_TXT2); ly += 24;
         if (c->not_after) { extern void civil_date(i64, char *, int); char d1[24], d2[24]; civil_date(c->not_before / 86400, d1, 24); civil_date(c->not_after / 86400, d2, 24);

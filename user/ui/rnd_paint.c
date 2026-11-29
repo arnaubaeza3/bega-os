@@ -41,14 +41,22 @@ static void box_paint(int n, float x, float y, float w, float h, int layer, int 
         if (d) { d->col = fade(s->shadow_col, op); d->r = r; d->bw = s->shadow_blur; }
     }
     if (s->masked) return;                                 // iconos hechos con máscaras: sin la máscara no se pueden dibujar bien
-    if (s->bg >> 24) { struct ditem *d = add(DI_RECT, x, y, w, h, layer, clip, fixed); if (d) { d->col = fade(s->bg, op); d->r = r; d->node = n; } }
-    if (s->bg_grad) { struct ditem *d = add(DI_GRAD, x, y, w, h, layer, clip, fixed); if (d) { d->col = fade(s->grad0, op); d->col2 = fade(s->grad1, op); d->r = r; d->bw = s->grad_angle; } }
+    if (s->bg >> 24) { struct ditem *d = add(DI_RECT, x, y, w, h, layer, clip, fixed); if (d) { d->col = fade(s->bg, op); d->r = r; d->node = n; d->rsq = s->rsq; } }
+    if (s->bg_grad) {
+        float gx = x, gy = y, gw = w, gh = h;
+        if (s->bgsz_len) {                                  // background-size con medidas: el degradado ocupa solo eso (subrayados animados, barras)
+            gw = s->bgsw.k == LK_AUTO ? w : s->bgsw.px + s->bgsw.pct * w / 100;
+            gh = s->bgsh.k == LK_AUTO ? h : s->bgsh.px + s->bgsh.pct * h / 100;
+            if (s->bgp_px) { gx = x + s->bgpx; gy = y + s->bgpy; } else { gx = x + (w - gw) * s->bgposx; gy = y + (h - gh) * s->bgposy; }
+        }
+        if (gw >= 0.5f && gh >= 0.5f) { struct ditem *d = add(DI_GRAD, gx, gy, gw, gh, layer, clip, fixed); if (d) { d->col = fade(s->grad0, op); d->col2 = fade(s->grad1, op); d->r = s->bgsz_len ? 0 : r; d->bw = s->grad_angle; } }
+    }
     if (s->bgimg >= 0) { struct ditem *d = add(DI_IMG, x, y, w, h, layer, clip, fixed); if (d) { d->b = s->bgimg; d->c = 10 + s->bgsize; d->r = r; d->col = (u32)(s->bgposx * 100) << 8 | (u32)(s->bgposy * 100); d->col2 = s->bgrep;
         if (s->bgp_px) { d->col = 0x80000000u | (u32)((int)s->bgpx & 0x7FFF) << 15 | (u32)((int)s->bgpy & 0x7FFF); } } }
     float b[4]; int any = 0; for (int i = 0; i < 4; i++) { b[i] = bwd(s, i); if (b[i] > 0 && (s->bcol[i] >> 24)) any = 1; }
     if (any) {
         struct ditem *d = add(DI_BORDER, x, y, w, h, layer, clip, fixed);
-        if (d) { d->r = r; d->node = n; d->col = fade(s->bcol[0], op); d->col2 = (u32)op; }
+        if (d) { d->r = r; d->node = n; d->col = fade(s->bcol[0], op); d->col2 = (u32)op; d->rsq = s->rsq; }
     }
 }
 static int build_link;
@@ -62,7 +70,13 @@ static void walk(int n, float ox, float oy, int layer, int clip, int fixed, int 
     if (r->flags & NF_FIXED) fixed = 1;
     float x = ox + r->x, y = oy + r->y;
     int lay = layer;
-    if (s->position != P_STATIC) lay = s->zauto ? (layer > 1 ? layer : 1) : (s->zindex < 0 ? -1 : s->zindex + 1 + (layer > 1 ? layer : 0));
+    // Capas: cada contexto de apilamiento tiene una base par; lo posicionado sin z-index va en base+1 (encima de lo normal,
+    // y entre sí en el orden del documento, como en CSS); con z-index, un contexto nuevo más arriba
+    if (s->position != P_STATIC) {
+        if (s->zauto) lay = layer | 1;
+        else if (s->zindex < 0) lay = (layer & ~1) - 2;
+        else { int z = s->zindex > 10000 ? 10000 : s->zindex; int v = (layer & ~1) + 2 * z + 2; lay = v > 30000 ? 30000 : v; }
+    }
     int vis = !s->vis;
     int t = r->tag;
     int inline_elem = s->display == D_INLINE && t != T_IMG && t != T_INPUT && t != T_SELECT && t != T_TEXTAREA && t != T_SVG && t != T_VIDEO && t != T_IFRAME && t != T_CANVAS;
@@ -148,6 +162,27 @@ static void fill_a(Surf *s, int x, int y, int w, int h, u32 c) {
 static void rrect_a(Surf *s, int x, int y, int w, int h, int r, u32 c) {
     int a = (int)(c >> 24); if (a <= 0 || w <= 0 || h <= 0) return;
     if (r > 0) rrect(s, x, y, w, h, r, c & 0xFFFFFF, a); else blend(s, x, y, w, h, c & 0xFFFFFF, a);
+}
+// Igual, pero con algunas esquinas rectas: se pinta por cuartos, cada uno recortado a su zona
+static void quarters(Surf *s, int x, int y, int w, int h, int sq, void (*fn)(Surf *, int, int, int, int, int, u32, int), int r, u32 c, int a) {
+    int ox0 = s->cx0, oy0 = s->cy0, ox1 = s->cx1, oy1 = s->cy1, mx = x + w / 2, my = y + h / 2;
+    static const int bit[4] = { 1, 2, 8, 4 };                      // cuartos: arriba-izq, arriba-der, abajo-izq, abajo-der
+    for (int q = 0; q < 4; q++) {
+        int qx0 = q & 1 ? mx : x, qx1 = q & 1 ? x + w : mx, qy0 = q & 2 ? my : y, qy1 = q & 2 ? y + h : my;
+        s->cx0 = qx0 > ox0 ? qx0 : ox0; s->cx1 = qx1 < ox1 ? qx1 : ox1; s->cy0 = qy0 > oy0 ? qy0 : oy0; s->cy1 = qy1 < oy1 ? qy1 : oy1;
+        if (s->cx0 < s->cx1 && s->cy0 < s->cy1) fn(s, x, y, w, h, sq & bit[q] ? 0 : r, c, a);
+    }
+    s->cx0 = ox0; s->cy0 = oy0; s->cx1 = ox1; s->cy1 = oy1;
+}
+static void rrect_q(Surf *s, int x, int y, int w, int h, int r, u32 c, int sq) {
+    int a = (int)(c >> 24); if (a <= 0 || w <= 0 || h <= 0) return;
+    if (!sq || r <= 0) { rrect_a(s, x, y, w, h, r, c); return; }
+    if (sq == 15) { blend(s, x, y, w, h, c & 0xFFFFFF, a); return; }
+    quarters(s, x, y, w, h, sq, rrect, r, c & 0xFFFFFF, a);
+}
+static void rline_sq(Surf *s, int x, int y, int w, int h, int r, u32 c, int a) {
+    if (r > 0) rrect_line(s, x, y, w, h, r, c, a);
+    else { blend(s, x, y, w, 1, c, a); blend(s, x, y + h - 1, w, 1, c, a); blend(s, x, y + 1, 1, h - 2, c, a); blend(s, x + w - 1, y + 1, 1, h - 2, c, a); }
 }
 void rp_text(Surf *s, int face, int px, float x, int y, const char *t, int n, u32 col, float lsp) {
     int a0 = (int)(col >> 24); if (a0 <= 0) return;
@@ -694,7 +729,11 @@ static void draw_border(Surf *s, struct ditem *d, int x, int y, int w, int h) {
     int uniform = b[0] == b[1] && b[1] == b[2] && b[2] == b[3] && st->bcol[0] == st->bcol[1] && st->bcol[1] == st->bcol[2] && st->bcol[2] == st->bcol[3];
     if (r > 0 && uniform) {
         u32 c = fade(st->bcol[0], op); int a = (int)(c >> 24); int k = (int)(b[0] + 0.5f); if (k < 1) k = 1;
-        for (int i = 0; i < k && i < w / 2 && i < h / 2; i++) rrect_line(s, x + i, y + i, w - 2 * i, h - 2 * i, r - i > 0 ? r - i : 0, c & 0xFFFFFF, a);
+        for (int i = 0; i < k && i < w / 2 && i < h / 2; i++) {
+            int ri = r - i > 0 ? r - i : 0;
+            if (d->rsq) quarters(s, x + i, y + i, w - 2 * i, h - 2 * i, d->rsq, rline_sq, ri, c & 0xFFFFFF, a);
+            else rrect_line(s, x + i, y + i, w - 2 * i, h - 2 * i, ri, c & 0xFFFFFF, a);
+        }
         return;
     }
     int t0 = (int)(b[0] + 0.5f), r0 = (int)(b[1] + 0.5f), b0 = (int)(b[2] + 0.5f), l0 = (int)(b[3] + 0.5f);
@@ -754,7 +793,7 @@ void rp_draw(Surf *s, int ox, int oy, int scroll, int vh, int hover, int focus, 
             if (s->cx0 >= s->cx1 || s->cy0 >= s->cy1) { s->cx0 = sx0; s->cy0 = sy0; s->cx1 = sx1; s->cy1 = sy1; continue; }
         }
         switch (d->kind) {
-        case DI_RECT: rrect_a(s, x, y, w, h, (int)d->r, d->col); break;
+        case DI_RECT: rrect_q(s, x, y, w, h, (int)d->r, d->col, d->rsq); break;
         case DI_GRAD: gradient(s, x, y, w, h, d->col, d->col2, d->bw, (int)d->r); break;
         case DI_SHADOW: { int a = (int)(d->col >> 24); int bl = (int)d->bw; if (bl < 2) { rrect_a(s, x, y, w, h, (int)d->r, d->col); break; }
             shadow(s, x + bl / 2, y + bl / 2, w - bl, h - bl, (int)d->r, bl, a > 120 ? 120 : a); break; }

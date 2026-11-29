@@ -127,8 +127,18 @@ static void replaced_size(int n, float cbw, float cbh, float *cw, float *ch) {
 }
 
 // ---------------- Anchos intrínsecos ----------------
+static void tt_apply(char *b, int n, int tt) {             // text-transform sobre una copia (igual que al maquetar)
+    int cap = 1;
+    for (int i = 0; i < n; i++) { u8 ch = (u8)b[i];
+        if (tt == 1 || (tt == 3 && cap)) { if (ch >= 'a' && ch <= 'z') b[i] = (char)(ch - 32); }
+        else if (tt == 2) { if (ch >= 'A' && ch <= 'Z') b[i] = (char)(ch + 32); }
+        if (ch >= 0xC3 && i + 1 < n && tt == 1) { u8 d2 = (u8)b[i + 1]; if (ch == 0xC3 && d2 >= 0xA0 && d2 <= 0xBE && d2 != 0xB7) b[i + 1] = (char)(d2 - 32); i++; }
+        cap = is_sp(ch) || ch == '-'; }
+}
 static void text_intrinsic(int tn, const struct cstyle *s, float *mn, float *mx) {
     const char *t = R.sp + R.n[tn].text; int n = R.n[tn].tlen;
+    static char tb[8192];
+    if (s->ttrans && n <= (int)sizeof tb) { for (int i = 0; i < n; i++) tb[i] = t[i]; tt_apply(tb, n, s->ttrans); t = tb; }   // MAYÚSCULAS ocupan más
     int face = rl_face(s), px = fpx(s);
     float sw = rl_text_w(face, px, " ", 1, s->lspace);
     float line = 0, word = 0, best = 0, wmax = 0; int pend = 0, pre = s->wsp == 2 || s->wsp == 3;
@@ -884,7 +894,6 @@ static float grid_layout(int n, float cx, float cy, float cw, float ch_def) {
         if (!ks->garea && ks->grow_start <= 0 && r0 == rowc) { colc = c0 + span; if (colc >= nt) { colc = 0; rowc++; } }
     }
 #ifdef HOSTDBG
-    { extern int fprintf(void *, const char *, ...); extern void *stderr; if (s->narows) for (int i = 0; i < ni; i++) fprintf(stderr, "grid %s item %d area=%u r0=%d rs=%d c0=%d span=%d nt=%d narows=%d\n", rh_attr(n, "class"), items[i], S(items[i])->garea, prow[i], prs[i], pcol[i], pspan[i], nt, s->narows); }
 #endif
     // anchos de columna
     float colw[NTRACK]; float used = gc * (nt - 1), frs = 0;
@@ -951,7 +960,16 @@ static float grid_layout(int n, float cx, float cy, float cw, float ch_def) {
             layout_node(items[k], w, -1, ks->width.k == LK_VAL ? -1 : w - mlr, rh - it->m[0] - it->m[2], 0);
         }
         float x = cx + colx[pcol[k]] + it->m[3];
-        if (ks->width.k == LK_VAL && ks->m[3].k == LK_AUTO && ks->m[1].k == LK_AUTO) x = cx + colx[pcol[k]] + (w - it->w) / 2;
+        int jl = ks->js != 255 ? ks->js : s->ji;
+        if (jl != J_STRETCH && ks->width.k != LK_VAL && !(ks->display == D_TABLE)) {     // sin estirar: el ancho de su contenido
+            float ow = it->w;
+            layout_node(items[k], w, -1, -1, -1, 1);
+            if (it->w > ow + 0.5f) layout_node(items[k], w, -1, ow, -1, 0);
+        }
+        float free_ = w - it->w - it->m[1] - it->m[3];
+        if (ks->m[3].k == LK_AUTO && ks->m[1].k == LK_AUTO && (ks->width.k == LK_VAL || ks->maxw.k == LK_VAL) && jl == J_STRETCH) x = cx + colx[pcol[k]] + (w - it->w) / 2;
+        else if (free_ > 0.5f && (jl == J_CENTER)) x += free_ / 2;
+        else if (free_ > 0.5f && (jl == J_END)) x += free_;
         float y = cy + rowy[prow[k]] + it->m[0];
         float oh = it->h + it->m[0] + it->m[2];
         if (al == J_CENTER) y += (rh - oh) / 2; else if (al == J_END) y += rh - oh;
@@ -990,14 +1008,17 @@ static float table_layout(int n, float cx, float cy, float cw, float fixed_w) {
     #define MC 40
     float cmn[MC], cmx[MC]; int nc = 0;
     for (int i = 0; i < MC; i++) cmn[i] = cmx[i] = 0;
-    float sp = 2;
+    float sp = S(n)->gap_c;                                 // border-spacing / cellspacing
+    u8 cfix[MC]; for (int i = 0; i < MC; i++) cfix[i] = 0;    // columnas con ancho en píxeles: no se estiran
     for (int r = 0; r < nr; r++) {
         int col = 0;
         for (int c = R.n[rows[r]].first; c >= 0; c = R.n[c].next) {
             if (R.n[c].type != N_ELEM || S(c)->display == D_NONE) continue;
             int span = colspan(c); float mn, mx; intrinsic(c, &mn, &mx);
             if (col + span > MC) break;
-            { const struct cstyle *cs = S(c); if (cs->width.k == LK_VAL && span == 1) { float w = cs->width.px + cs->width.pct * (fixed_w > 0 ? fixed_w : cw) / 100; if (w > mx) mx = w; if (cs->width.pct == 0 && w > mn) mn = w; } }
+            { const struct cstyle *cs = S(c); if (cs->width.k == LK_VAL && span == 1) { float w = cs->width.px + cs->width.pct * (fixed_w > 0 ? fixed_w : cw) / 100;
+                if (cs->width.pct == 0) { float bx = cs->boxsz ? 0 : cs->p[1].px + cs->p[3].px + bw(cs, 1) + bw(cs, 3); w += bx; cfix[col] = 1; }
+                if (w > mx) mx = w; if (cs->width.pct == 0 && w > mn) mn = w; } }
             for (int z = 0; z < span; z++) { if (mn / span > cmn[col + z]) cmn[col + z] = mn / span; if (mx / span > cmx[col + z]) cmx[col + z] = mx / span; }
             col += span;
         }
@@ -1008,7 +1029,11 @@ static float table_layout(int n, float cx, float cy, float cw, float fixed_w) {
     float avail = (fixed_w > 0 ? fixed_w : cw) - sp * (nc + 1);
     float colw[MC];
     if (fixed_w <= 0 && smx <= avail) for (int i = 0; i < nc; i++) colw[i] = cmx[i];
-    else if (smx <= avail) for (int i = 0; i < nc; i++) colw[i] = cmx[i] + (avail - smx) * (smx > 0 ? cmx[i] / smx : 1.0f / nc);
+    else if (smx <= avail) {                                // sobra sitio: se reparte entre las columnas sin ancho fijo
+        float sfl = 0; int nfl = 0; for (int i = 0; i < nc; i++) if (!cfix[i]) { sfl += cmx[i]; nfl++; }
+        if (!nfl) { sfl = smx; nfl = nc; for (int i = 0; i < nc; i++) cfix[i] = 0; }
+        for (int i = 0; i < nc; i++) colw[i] = cmx[i] + (cfix[i] ? 0 : (avail - smx) * (sfl > 0 ? cmx[i] / sfl : 1.0f / nfl));
+    }
     else if (smn >= avail) for (int i = 0; i < nc; i++) colw[i] = cmn[i];
     else { float d = smx - smn; for (int i = 0; i < nc; i++) colw[i] = cmn[i] + (avail - smn) * (d > 0 ? (cmx[i] - cmn[i]) / d : 1.0f / nc); }
     float y = cy + sp;
@@ -1024,6 +1049,7 @@ static float table_layout(int n, float cx, float cy, float cw, float fixed_w) {
             if (R.n[c].h > rh) rh = R.n[c].h;
             x += w + sp; col += span;
         }
+        { const struct cstyle *rs = S(row); if (rs->height.k == LK_VAL && rs->height.px > rh) rh = rs->height.px; }   // <tr style="height:..">
         for (int c = R.n[row].first; c >= 0; c = R.n[c].next) {        // misma altura y centrado vertical
             if (R.n[c].type != N_ELEM || S(c)->display == D_NONE) continue;
             if (R.n[c].h < rh - 0.5f) {
@@ -1121,7 +1147,15 @@ static void layout_node(int n, float cbw, float cbh, float fw, float fh, int shr
             ch += dh;
         }
     }
-    else ch = block_flow(n, cx, cy, cw, chd, &lb);
+    else {
+        ch = block_flow(n, cx, cy, cw, chd, &lb);
+        if (r->tag == T_BUTTON && chd > ch + 0.5f) {                  // los botones centran su contenido en vertical (como Chrome)
+            float dy = (chd - ch) / 2;
+            for (int k = r->first; k >= 0; k = R.n[k].next) if (R.n[k].type == N_ELEM && !out_of_flow(S(k))) R.n[k].y += dy;
+            for (int f = r->ffirst; f >= 0; f = R.fr[f].next) R.fr[f].y += dy;
+            if (lb >= 0) lb += dy;
+        }
+    }
     if (chd >= 0) ch = chd;
     if (s->minh.k == LK_VAL && !(s->minh.pct > 0 && cbh < 0)) { float mn = lv(&s->minh, cbh) - (s->boxsz ? pv : 0); if (ch < mn) ch = mn; }
     if (s->maxh.k == LK_VAL && !(s->maxh.pct > 0 && cbh < 0) && fh < 0) { float mx = lv(&s->maxh, cbh) - (s->boxsz ? pv : 0); if (ch > mx) ch = mx; }

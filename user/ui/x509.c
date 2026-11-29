@@ -73,13 +73,17 @@ int x509_leaf(const u8 *der, int len, struct certinfo *ci) {
             if (t != 0x04) continue;
             struct der gn, names; if (!der_next(&val, &t, &names) || t != 0x30) continue;
             while (der_next(&names, &t, &gn)) {
-                if (ci->nnames >= CERT_NAMES) break;
-                if (t == 0x82) copy_str(ci->names[ci->nnames++], 64, gn);              // nombre (dNSName)
+                char tmp[256]; tmp[0] = 0;
+                if (t == 0x82) copy_str(tmp, sizeof tmp, gn);                         // nombre (dNSName)
                 else if (t == 0x87 && gn.n == 4) {                                     // dirección IPv4
-                    char *o = ci->names[ci->nnames++]; int k = 0;
+                    char *o = tmp; int k = 0;
                     for (int i = 0; i < 4; i++) { int v = gn.p[i]; if (v >= 100) o[k++] = (char)('0' + v / 100); if (v >= 10) o[k++] = (char)('0' + v / 10 % 10); o[k++] = (char)('0' + v % 10); if (i < 3) o[k++] = '.'; }
                     o[k] = 0;
                 }
+                int L = 0; while (tmp[L]) L++;
+                if (!L || ci->sanlen + L + 1 > CERT_SAN) continue;
+                for (int i = 0; i <= L; i++) ci->san[ci->sanlen + i] = tmp[i];
+                ci->sanlen += L + 1; ci->nnames++;
             }
         }
     }
@@ -99,7 +103,7 @@ static int name_match(const char *pat, const char *host) {            // "*.ejem
 }
 int x509_host_ok(const struct certinfo *ci, const char *host) {
     if (!ci->parsed) return -1;                                       // no se pudo leer: no sabemos
-    for (int i = 0; i < ci->nnames; i++) if (name_match(ci->names[i], host)) return 1;
+    for (int p = 0; p < ci->sanlen; ) { if (name_match(ci->san + p, host)) return 1; while (ci->san[p]) p++; p++; }
     if (!ci->nnames && ci->cn[0] && name_match(ci->cn, host)) return 1;   // certificados antiguos sin SAN
     return 0;
 }

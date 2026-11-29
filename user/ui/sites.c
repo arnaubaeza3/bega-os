@@ -185,15 +185,56 @@ static void yt_remember(const char *id, const char *title, const char *ch, const
     struct sb c = { ytc[slot].ch, 0, 80 }; put(&c, ch);
     struct sb d = { ytc[slot].meta, 0, 120 }; put(&d, meta);
 }
-static const char *YT_CSS = ".ch{color:#606060;font-size:14px}.yt{color:#ff0000;font-size:28px;font-weight:bold}";
+static const char *YT_CSS =
+    "body{margin:0;background:#fff;color:#0f0f0f;font-family:Roboto,Arial,sans-serif}a{color:#0f0f0f;text-decoration:none}"
+    ".top{display:flex;align-items:center;height:56px;padding:0 16px;border-bottom:1px solid #e5e5e5;background:#fff}"
+    ".logo{display:flex;align-items:center;font-size:20px;font-weight:bold;letter-spacing:-1px;color:#0f0f0f;width:220px}"
+    ".play{display:block;width:29px;height:20px;margin-right:4px}"
+    ".sr{flex:1;display:flex;justify-content:center}.sr form{display:flex;width:100%;max-width:600px}"
+    ".sr input{flex:1;height:40px;padding:0 16px;border:1px solid #ccc;border-radius:40px 0 0 40px;font-size:16px;background:#fff}"
+    ".sr button{width:64px;height:42px;border:1px solid #d3d3d3;border-left:0;border-radius:0 40px 40px 0;background:#f8f8f8;font-size:15px;color:#0f0f0f}"
+    ".side{width:220px}.chips{display:flex;flex-wrap:wrap;gap:12px;padding:16px 24px}"
+    ".chip{background:#f2f2f2;border-radius:8px;padding:6px 12px;font-size:14px;font-weight:500}.chip.on{background:#0f0f0f;color:#fff}"
+    ".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:40px 16px;padding:8px 24px 24px}"
+    ".th{position:relative;display:block;border-radius:12px;overflow:hidden;background:#e5e5e5;aspect-ratio:16/9}"
+    ".th img{display:block;width:100%;height:100%;object-fit:cover}"
+    ".dur{position:absolute;right:8px;bottom:8px;background:rgba(0,0,0,.8);color:#fff;font-size:12px;font-weight:500;padding:1px 4px;border-radius:4px}"
+    ".info{display:flex;gap:12px;margin-top:12px}.av{flex:none;width:36px;height:36px;border-radius:50%;background:#ff0033;color:#fff;font-weight:bold;font-size:16px;text-align:center;line-height:36px}"
+    ".tt{font-size:16px;font-weight:500;line-height:22px;color:#0f0f0f;display:block;max-height:44px;overflow:hidden}"
+    ".ch{color:#606060;font-size:14px;line-height:20px}.empty{padding:80px 24px;text-align:center;color:#606060;font-size:16px}"
+    ".hello{font-size:24px;color:#0f0f0f;margin-bottom:8px}"
+    ".w{max-width:1000px;padding:24px}.big{position:relative;border-radius:12px;overflow:hidden;background:#000;aspect-ratio:16/9}"
+    ".big img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;opacity:.75}"
+    ".pbtn{position:absolute;left:50%;top:50%;width:68px;height:48px;margin:-24px 0 0 -34px}"
+    ".note{position:absolute;left:0;right:0;bottom:16px;text-align:center;color:#fff;font-size:14px}"
+    ".vt{font-size:20px;font-weight:bold;margin:12px 0 8px;line-height:28px}"
+    ".desc{background:#f2f2f2;border-radius:12px;padding:12px;font-size:14px;line-height:20px;margin-top:12px}"
+    ".foot{color:#909090;font-size:12px;padding:8px 24px 24px}";
 static void yt_header(struct sb *b, const char *q) {
-    put(b, "<p><span class=\"yt\">YouTube</span></p>");
-    put(b, "<form action=\"https://www.youtube.com/results\"><input type=\"text\" name=\"search_query\" placeholder=\"Buscar en YouTube\" value=\""); put_esc(b, q); put(b, "\"></form>");
+    put(b, "<div class=\"top\"><a class=\"logo\" href=\"https://www.youtube.com/\"><svg class=\"play\" viewBox=\"0 0 29 20\"><rect width=\"29\" height=\"20\" rx=\"6\" fill=\"#ff0033\"/><polygon points=\"12,6 19,10 12,14\" fill=\"#fff\"/></svg>YouTube</a>");
+    put(b, "<div class=\"sr\"><form action=\"https://www.youtube.com/results\"><input type=\"text\" name=\"search_query\" placeholder=\"Buscar\" value=\""); put_esc(b, q);
+    put(b, "\"><button type=\"submit\">Buscar</button></form></div><div class=\"side\"></div></div>");
+}
+static const char *YT_TOPICS[] = { "Todo", "Música", "Videojuegos", "Noticias", "Deportes", "Tecnología", "Ciencia", "Humor", "Cocina", "Programación", 0 };
+static void yt_chips(struct sb *b, const char *q) {
+    put(b, "<div class=\"chips\">");
+    for (int i = 0; YT_TOPICS[i]; i++) {
+        int on = i ? (slen_(q) == slen_(YT_TOPICS[i]) && has(q, YT_TOPICS[i])) : !q[0];
+        put(b, on ? "<a class=\"chip on\" href=\"" : "<a class=\"chip\" href=\"");
+        if (i) { put(b, "https://www.youtube.com/results?search_query="); urlenc_(b, YT_TOPICS[i]); } else put(b, "https://www.youtube.com/");
+        put(b, "\">"); put(b, YT_TOPICS[i]); put(b, "</a>");
+    }
+    put(b, "</div>");
+}
+static void yt_initial(struct sb *b, const char *name) {          // la letra del canal, en el círculo
+    char c[8] = "?"; int k = 0;
+    if (name[0]) { c[k++] = name[0]; if ((unsigned char)name[0] >= 0xC0) while (k < 4 && ((unsigned char)name[k] & 0xC0) == 0x80) { c[k] = name[k]; k++; } c[k] = 0; }
+    put_esc(b, c);
 }
 static int yt_results(const char *path, const char *h, int n, struct sb *b) {
     char q[200]; qparam(path, "search_query", q, sizeof q);
     char t[220]; t[0] = 0; { struct sb tb = { t, 0, 220 }; put(&tb, q); put(&tb, " - YouTube"); }
-    head(b, t, YT_CSS); yt_header(b, q);
+    head(b, t, YT_CSS); yt_header(b, q); yt_chips(b, q); put(b, "<div class=\"grid\">");
     int i = 0, cnt = 0;
     while (cnt < 30 && (i = find(h, n, i, "\"videoRenderer\":{\"videoId\":\"")) >= 0) {
         char id[24]; int p = json_str(h, n, i + 28, id, sizeof id);
@@ -207,19 +248,20 @@ static int yt_results(const char *path, const char *h, int n, struct sb *b) {
         i = p;
         if (!id[0] || !title[0]) continue;
         cnt++;
-        put(b, "<p><a href=\"https://www.youtube.com/watch?v="); put(b, id); put(b, "\"><img src=\"https://i.ytimg.com/vi/"); put(b, id);
-        put(b, "/mqdefault.jpg\" width=\"320\" height=\"180\" alt=\"\"></a><br><a href=\"https://www.youtube.com/watch?v="); put(b, id);
-        put(b, "\"><b style=\"font-size:18px;color:#0f0f0f\">"); put_esc(b, title); put(b, "</b></a><br><span class=\"ch\">");
-        put_esc(b, ch);
-        if (views[0]) { put(b, " · "); put_esc(b, views); }
-        if (when[0]) { put(b, " · "); put_esc(b, when); }
-        if (len[0]) { put(b, " · "); put_esc(b, len); }
-        put(b, "</span></p>");
+        put(b, "<div><a class=\"th\" href=\"https://www.youtube.com/watch?v="); put(b, id); put(b, "\"><img src=\"https://i.ytimg.com/vi/"); put(b, id);
+        put(b, "/mqdefault.jpg\" width=\"320\" height=\"180\" alt=\"\">");
+        if (len[0]) { put(b, "<span class=\"dur\">"); put_esc(b, len); put(b, "</span>"); }
+        put(b, "</a><div class=\"info\"><div class=\"av\">"); yt_initial(b, ch); put(b, "</div><div><a class=\"tt\" href=\"https://www.youtube.com/watch?v="); put(b, id);
+        put(b, "\">"); put_esc(b, title); put(b, "</a><div class=\"ch\">"); put_esc(b, ch); put(b, "</div><div class=\"ch\">");
+        put_esc(b, views);
+        if (when[0]) { if (views[0]) put(b, " · "); put_esc(b, when); }
+        put(b, "</div></div></div></div>");
         char meta[120]; struct sb mb = { meta, 0, 120 }; put(&mb, views); if (when[0]) { put(&mb, " · "); put(&mb, when); } if (len[0]) { put(&mb, " · "); put(&mb, len); }
         yt_remember(id, title, ch, meta);
     }
-    if (!cnt) put(b, "<p>YouTube no ha devuelto vídeos para esta búsqueda.</p>");
-    put(b, "<hr><p class=\"foot\">Vista de YouTube de Bega: lista de vídeos sin anuncios ni rastreadores. Bega todavía no puede reproducir vídeo.</p></body></html>");
+    put(b, "</div>");
+    if (!cnt) put(b, "<div class=\"empty\">YouTube no ha devuelto vídeos para esta búsqueda.</div>");
+    put(b, "<p class=\"foot\">Vista de YouTube de Bega: sin anuncios ni rastreadores.</p></body></html>");
     return b->n;
 }
 static int yt_watch(const char *path, const char *h, int n, struct sb *b) {
@@ -246,42 +288,42 @@ static int yt_watch(const char *path, const char *h, int n, struct sb *b) {
         if (a >= 0 && e > a) strip_tags(h + a + 7, e - a - 7, title, sizeof title);
         if (!title[0]) { struct sb tb = { title, 0, 300 }; put(&tb, "Vídeo de YouTube"); }
     }
-    head(b, title, YT_CSS); yt_header(b, "");
-    if (id[0]) { put(b, "<p><img src=\"https://i.ytimg.com/vi/"); put(b, id); put(b, "/hqdefault.jpg\" width=\"480\" height=\"360\" alt=\"\"></p>"); }
-    put(b, "<h2>"); put_esc(b, title); put(b, "</h2><p class=\"ch\"><b>"); put_esc(b, author); put(b, "</b>");
+    head(b, title, YT_CSS); yt_header(b, ""); put(b, "<div class=\"w\">");
+    put(b, "<div class=\"big\">");
+    if (id[0]) { put(b, "<img src=\"https://i.ytimg.com/vi/"); put(b, id); put(b, "/hqdefault.jpg\" alt=\"\">"); }
+    put(b, "<svg class=\"pbtn\" viewBox=\"0 0 68 48\"><rect width=\"68\" height=\"48\" rx=\"14\" fill=\"#ff0033\"/><polygon points=\"27,14 45,24 27,34\" fill=\"#fff\"/></svg><div class=\"note\">La reproducción de vídeos de YouTube aún no está disponible en Bega</div></div>");
+    put(b, "<div class=\"vt\">"); put_esc(b, title); put(b, "</div><div class=\"info\" style=\"margin-top:0\"><div class=\"av\">"); yt_initial(b, author);
+    put(b, "</div><div><b style=\"font-size:16px\">"); put_esc(b, author); put(b, "</b><div class=\"ch\">");
+    int any = 0;
     if (views[0]) {                                              // 1234567 → 1.234.567
         char f[40]; int L = slen_(views), k = 0;
         for (int j = 0; j < L && k < 36; j++) { f[k++] = views[j]; if ((L - j - 1) % 3 == 0 && j < L - 1) f[k++] = '.'; } f[k] = 0;
-        put(b, " · "); put(b, f); put(b, " visualizaciones");
+        put(b, f); put(b, " visualizaciones"); any = 1;
     }
     if (secs[0]) {
         int s = 0; for (int j = 0; secs[j]; j++) s = s * 10 + secs[j] - '0';
         char d[24]; struct sb db = { d, 0, 24 }; char x[12]; int m = s / 60, hh = m / 60; m %= 60; s %= 60;
-        put(&db, " · "); if (hh) { int q = 0; char y[8]; int v = hh; do { y[q++] = (char)('0' + v % 10); v /= 10; } while (v); while (q) putn(&db, &y[--q], 1); put(&db, ":"); }
+        put(&db, any ? " · " : ""); if (hh) { int q = 0; char y[8]; int v = hh; do { y[q++] = (char)('0' + v % 10); v /= 10; } while (v); while (q) putn(&db, &y[--q], 1); put(&db, ":"); }
         x[0] = (char)('0' + m / 10); x[1] = (char)('0' + m % 10); x[2] = ':'; x[3] = (char)('0' + s / 10); x[4] = (char)('0' + s % 10); x[5] = 0;
         put(&db, hh || m >= 10 ? x : x + 1); put(b, d);
     }
-    put(b, "</p><p style=\"color:#606060\">Bega todavía no puede reproducir vídeo (necesita un decodificador de vídeo propio). Aquí tienes la ficha del vídeo.</p>");
+    put(b, "</div></div></div>");
     if (desc[0]) {
-        put(b, "<p>");
+        put(b, "<div class=\"desc\">");
         for (int j = 0; desc[j]; j++) {
             if (desc[j] == '\n') put(b, "<br>");
             else if (desc[j] == '<') put(b, "&lt;"); else if (desc[j] == '>') put(b, "&gt;"); else if (desc[j] == '&') put(b, "&amp;");
             else putn(b, desc + j, 1);
         }
-        put(b, "</p>");
+        put(b, "</div>");
     }
-    put(b, "</body></html>");
+    put(b, "</div></body></html>");
     return b->n;
 }
 static int yt_home(struct sb *b) {
-    head(b, "YouTube", YT_CSS); yt_header(b, "");
-    put(b, "<p>Busca un vídeo arriba o empieza por aquí:</p><ul>");
-    static const char *topics[] = { "Música", "Videojuegos", "Noticias", "Deportes", "Tecnología", "Ciencia", "Humor", "Cocina", 0 };
-    for (int i = 0; topics[i]; i++) {
-        put(b, "<li><a href=\"https://www.youtube.com/results?search_query="); urlenc_(b, topics[i]); put(b, "\">"); put(b, topics[i]); put(b, "</a></li>");
-    }
-    put(b, "</ul><hr><p class=\"foot\">Vista de YouTube de Bega: lista de vídeos sin anuncios ni rastreadores. Bega todavía no puede reproducir vídeo.</p></body></html>");
+    head(b, "YouTube", YT_CSS); yt_header(b, ""); yt_chips(b, "");
+    put(b, "<div class=\"empty\"><div class=\"hello\">Busca algo para empezar</div>Escribe arriba o toca un tema. Sin anuncios ni rastreadores.</div>");
+    put(b, "</body></html>");
     return b->n;
 }
 

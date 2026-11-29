@@ -69,7 +69,7 @@ enum { PR_DISPLAY, PR_POSITION, PR_FLOAT, PR_CLEAR, PR_BOXSIZING, PR_OVERFLOW, P
        PR_FLEX, PR_GROW, PR_SHRINK, PR_BASIS, PR_GAP, PR_ROWGAP, PR_COLGAP, PR_ORDER, PR_GRIDCOLS, PR_GRIDROWS, PR_GRIDCOL,
        PR_GRIDCOLSTART, PR_GRIDCOLEND, PR_GRIDROW, PR_TRANSFORM, PR_ZINDEX, PR_OPACITY, PR_TEXTOVERFLOW, PR_CURSOR, PR_INDENT,
        PR_MINLINE, PR_MBLOCK, PR_PINLINE, PR_PBLOCK, PR_MIS, PR_MIE, PR_MBS, PR_MBE, PR_PIS, PR_PIE, PR_PBS, PR_PBE,
-       PR_ASPECT, PR_BRTL, PR_INSETINLINE, PR_INSETBLOCK, PR_WORDBREAK, PR_GRIDAREA, PR_TEXTSHADOW, PR_CONTENT, PR_MASKIMG, PR_MASK, PR_GRIDAREAS, PR_GRIDTEMPLATE, PR_GRIDROWSTART, PR_GRIDROWEND, PR_SRC, PR_COUNT };
+       PR_ASPECT, PR_BRTL, PR_INSETINLINE, PR_INSETBLOCK, PR_WORDBREAK, PR_GRIDAREA, PR_TEXTSHADOW, PR_CONTENT, PR_MASKIMG, PR_MASK, PR_GRIDAREAS, PR_GRIDTEMPLATE, PR_GRIDROWSTART, PR_GRIDROWEND, PR_SRC, PR_BSPACING, PR_JITEMS, PR_JSELF, PR_COUNT };
 static const char *PROPS[PR_COUNT] = { "display", "position", "float", "clear", "box-sizing", "overflow", "overflow-x", "overflow-y", "visibility",
     "white-space", "flex-direction", "flex-wrap", "flex-flow", "justify-content", "align-items", "align-self", "align-content",
     "place-items", "place-content", "text-align", "vertical-align", "font-family", "font-weight", "font-style", "font-size",
@@ -83,7 +83,7 @@ static const char *PROPS[PR_COUNT] = { "display", "position", "float", "clear", 
     "grid-column-start", "grid-column-end", "grid-row", "transform", "z-index", "opacity", "text-overflow", "cursor", "text-indent",
     "margin-inline", "margin-block", "padding-inline", "padding-block", "margin-inline-start", "margin-inline-end", "margin-block-start", "margin-block-end",
     "padding-inline-start", "padding-inline-end", "padding-block-start", "padding-block-end",
-    "aspect-ratio", "border-top-left-radius", "inset-inline", "inset-block", "word-break", "grid-area", "text-shadow", "content", "mask-image", "mask", "grid-template-areas", "grid-template", "grid-row-start", "grid-row-end", "src" };
+    "aspect-ratio", "border-top-left-radius", "inset-inline", "inset-block", "word-break", "grid-area", "text-shadow", "content", "mask-image", "mask", "grid-template-areas", "grid-template", "grid-row-start", "grid-row-end", "src", "border-spacing", "justify-items", "justify-self" };
 static int prop_id(const char *s, int n) {
     static u32 ph[PR_COUNT]; static int init;
     if (!init) { for (int i = 0; i < PR_COUNT; i++) { int l = 0; while (PROPS[i][l]) l++; ph[i] = hashs(PROPS[i], l); } init = 1; }
@@ -208,6 +208,7 @@ static int parse_compound(const char *s, int n, int *spec, struct compound *c) {
             }
             else if (eqn(p, pl, "not")) {
                 if (a0 < 0) return 0;
+                { int z = a0; while (z < a1 && is_sp(s[z])) z++; if (z >= a1) return 0; }
                 for (int z = a0; z < a1; z++) if (s[z] == ',' || s[z] == ' ' || s[z] == '>') return 0;   // solo :not(simple)
                 void *g = grow(CP, &cpcap, ncp + 2, sizeof(struct compound), 4096); if (!g) return 0; CP = g;
                 int sub = ncp++; int sp2 = 0; struct compound tmp;
@@ -216,6 +217,7 @@ static int parse_compound(const char *s, int n, int *spec, struct compound *c) {
             }
             else if (eqn(p, pl, "is") || eqn(p, pl, "where") || eqn(p, pl, "matches")) {
                 if (a0 < 0) return 0;                       // :is(a) con un solo selector simple
+                { int z = a0; while (z < a1 && is_sp(s[z])) z++; if (z >= a1) return 0; }   // :is() vacío no casa con nada (antes casaba con todo)
                 for (int z = a0; z < a1; z++) if (s[z] == ',' || s[z] == ' ') return 0;
                 int sp2 = 0; struct compound tmp;
                 if (!parse_compound(s + a0, a1 - a0, &sp2, &tmp)) return 0;
@@ -783,7 +785,7 @@ static void parse_tracks(const char *v, int n, struct track *t, u8 *nt, int maxt
                 t[*nt] = sub[0]; t[*nt].k = 5; if (sub[0].k == 4 || sub[0].k == 0) t[*nt].mn = sub[0].k == 4 ? sub[0].mn : sub[0].v; else t[*nt].mn = 200; (*nt)++;
                 continue;
             }
-            if (cnt > 12) cnt = 12;
+            if (cnt > maxt) cnt = maxt;
             for (int r = 0; r < cnt; r++) for (int z = 0; z < ns && *nt < maxt; z++) t[(*nt)++] = sub[z];
             continue;
         }
@@ -934,7 +936,9 @@ static void apply(struct cstyle *s, const struct cstyle *ps, int p, const char *
     case PR_ALIGNITEMS: { int a = kw_align(v, n); if (eqn(v, n, "normal")) a = J_STRETCH; if (a >= 0) s->ai = (u8)a; return; }
     case PR_ALIGNSELF: { int a = kw_align(v, n); if (eqn(v, n, "auto") || eqn(v, n, "normal")) a = 255; if (a >= 0) s->as = (u8)a; return; }
     case PR_ALIGNCONTENT: { int a = kw_align(v, n); if (a >= 0) s->ac = (u8)a; return; }
-    case PR_PLACEITEMS: { int ws[2], we[2]; int k = words(v, n, ws, we, 2); if (k) apply(s, ps, PR_ALIGNITEMS, v + ws[0], we[0] - ws[0]); return; }
+    case PR_PLACEITEMS: { int ws[2], we[2]; int k = words(v, n, ws, we, 2); if (k) { apply(s, ps, PR_ALIGNITEMS, v + ws[0], we[0] - ws[0]); apply(s, ps, PR_JITEMS, v + ws[k - 1], we[k - 1] - ws[k - 1]); } return; }
+    case PR_JITEMS: { int a = kw_align(v, n); if (eqn(v, n, "normal") || eqn(v, n, "legacy")) a = J_STRETCH; if (a >= 0) s->ji = (u8)a; return; }
+    case PR_JSELF: { int a = kw_align(v, n); if (eqn(v, n, "auto") || eqn(v, n, "normal")) a = 255; if (a >= 0) s->js = (u8)a; return; }
     case PR_PLACECONTENT: { int ws[2], we[2]; int k = words(v, n, ws, we, 2); if (k) { apply(s, ps, PR_ALIGNCONTENT, v + ws[0], we[0] - ws[0]); apply(s, ps, PR_JUSTIFY, v + ws[k - 1], we[k - 1] - ws[k - 1]); } return; }
     case PR_TEXTALIGN: s->talign = inherit ? ps->talign : (eqn(v, n, "center") || eqn(v, n, "-webkit-center")) ? 1 : (eqn(v, n, "right") || eqn(v, n, "end") || eqn(v, n, "-webkit-right")) ? 2 : eqn(v, n, "justify") ? 3 : 0; return;
     case PR_VALIGN: s->valign = eqn(v, n, "middle") ? 1 : eqn(v, n, "top") ? 2 : eqn(v, n, "bottom") ? 3 : eqn(v, n, "sub") ? 4 : eqn(v, n, "super") ? 5 : eqn(v, n, "text-top") ? 6 : eqn(v, n, "text-bottom") ? 3 : 0; return;
@@ -961,8 +965,9 @@ static void apply(struct cstyle *s, const struct cstyle *ps, int p, const char *
             else if (eqn(x, xl, "italic")) s->italic = 1;
             else if (eqn(x, xl, "normal")) { }
             else if (isnum(x, xl, 0) && xl == 3 && x[1] == '0' && x[2] == '0') { int q = 0; s->bold = num(x, xl, &q) >= 600; }
-            else if (isnum(x, xl, 0) || starts(x, xl, "calc") || starts(x, xl, "var")) {
-                int sl = 0; while (sl < xl && x[sl] != '/') sl++;
+            else if (isnum(x, xl, 0) || starts(x, xl, "calc") || starts(x, xl, "var") || starts(x, xl, "clamp") || starts(x, xl, "min(") || starts(x, xl, "max(") ||
+                     eqn(x, xl, "small") || eqn(x, xl, "medium") || eqn(x, xl, "large") || eqn(x, xl, "x-large") || eqn(x, xl, "smaller") || eqn(x, xl, "larger")) {
+                int sl = 0, dp = 0; while (sl < xl && (x[sl] != '/' || dp)) { if (x[sl] == '(') dp++; else if (x[sl] == ')') dp--; sl++; }   // la «/» de la altura de línea, fuera de paréntesis
                 apply(s, ps, PR_FONTSIZE, x, sl);
                 if (sl < xl) { const char *lh = x + sl + 1; int ll = xl - sl - 1; if (ll) apply(s, ps, PR_LINEHEIGHT, lh, ll); }
                 else if (i + 1 < k && v[ws[i + 1]] == '/') { apply(s, ps, PR_LINEHEIGHT, v + ws[i + 1] + 1, we[i + 1] - ws[i + 1] - 1); i++; }
@@ -1001,6 +1006,7 @@ static void apply(struct cstyle *s, const struct cstyle *ps, int p, const char *
     case PR_BGCOLOR: if (parse_color(v, n, &c)) s->bg = c; return;
     case PR_BACKGROUND: {
         if (eqn(v, n, "none") || eqn(v, n, "transparent") || initial) { s->bg = 0; s->bgimg = -1; s->bg_grad = 0; return; }
+        s->bg = 0; s->bgimg = -1; s->bg_grad = 0; s->bgrep = 1; s->bgposx = s->bgposy = 0; s->bgp_px = 0; s->bgsize = 0; s->bgsz_len = 0;   // el atajo empieza de cero: «background: 0 0» quita el color
         if (starts(v, n, "linear-gradient") || starts(v, n, "-webkit-linear-gradient") || starts(v, n, "radial-gradient") || starts(v, n, "repeating-linear")) { gradient(s, v, n); }
         int ws[12], we[12]; int k = words(v, n, ws, we, 12);
         for (int i = 0; i < k; i++) { const char *x = v + ws[i]; int xl = we[i] - ws[i];
@@ -1020,7 +1026,13 @@ static void apply(struct cstyle *s, const struct cstyle *ps, int p, const char *
         if (eqn(v, n, "none")) { s->bgimg = -1; s->bg_grad = 0; return; }
         if (starts(v, n, "linear-gradient") || starts(v, n, "-webkit-linear-gradient") || starts(v, n, "radial-gradient") || starts(v, n, "repeating-linear")) { gradient(s, v, n); return; }
         s->bgimg = bg_image_url(v, n); return;
-    case PR_BGSIZE: s->bgsize = starts(v, n, "cover") ? 1 : starts(v, n, "contain") ? 2 : (starts(v, n, "100%") ? 3 : 0); return;
+    case PR_BGSIZE: {
+        s->bgsize = starts(v, n, "cover") ? 1 : starts(v, n, "contain") ? 2 : (eqn(v, n, "100%") || eqn(v, n, "100% 100%") ? 3 : 0); s->bgsz_len = 0;
+        if (!s->bgsize) { int ws[3], we[3]; int k = words(v, n, ws, we, 3); struct len a, b;
+            if (k >= 1 && parse_len(v + ws[0], we[0] - ws[0], &a)) { b.k = LK_AUTO; b.px = b.pct = 0;
+                if (k >= 2) parse_len(v + ws[1], we[1] - ws[1], &b);
+                s->bgsw = a; s->bgsh = b; s->bgsz_len = 1; } }
+        return; }
     case PR_BGPOS: {
         int ws[4], we[4]; int k = words(v, n, ws, we, 4); s->bgposx = s->bgposy = 0; s->bgp_px = 0;
         if (k == 2 && isnum(v + ws[0], we[0] - ws[0], 0) && isnum(v + ws[1], we[1] - ws[1], 0) && v[we[0] - 1] != '%' && v[we[1] - 1] != '%') {
@@ -1032,6 +1044,7 @@ static void apply(struct cstyle *s, const struct cstyle *ps, int p, const char *
             else if (eqn(x, xl, "left") || eqn(x, xl, "right")) s->bgposx = val;
             else if (i == 0) { s->bgposx = val; if (k == 1) s->bgposy = 0.5f; } else s->bgposy = val; }
         return; }
+    case PR_BSPACING: { int q = 0; float a = 0; if (parse_len(v, n, &L) && L.k == LK_VAL) a = L.px; else if (isnum(v, n, 0)) a = num(v, n, &q); s->gap_c = a < 0 ? 0 : a; return; }   // las tablas lo usan como separación entre celdas
     case PR_BGREPEAT: s->bgrep = eqn(v, n, "no-repeat") ? 0 : eqn(v, n, "repeat-x") ? 2 : eqn(v, n, "repeat-y") ? 3 : 1; return;
     case PR_WIDTH: LEN(width) return;
     case PR_HEIGHT: LEN(height) return;
@@ -1093,7 +1106,18 @@ static void apply(struct cstyle *s, const struct cstyle *ps, int p, const char *
     case PR_BTC: case PR_BRC: case PR_BBC: case PR_BLC: if (parse_color(v, n, &c)) s->bcol[p - PR_BTC] = c; return;
     case PR_BTS: case PR_BRS: case PR_BBS: case PR_BLS: { int b = bstyle(v, n); if (b >= 0) s->bs[p - PR_BTS] = (u8)b; return; }
     case PR_RADIUS: case PR_BRTL: { int ws[4], we[4]; int k = words(v, n, ws, we, 4);
-        if (k && parse_len(v + ws[0], we[0] - ws[0], &L) && L.k == LK_VAL) { s->radius = L.pct >= 50 ? 9999 : L.px + L.pct * 0.4f; } return; }
+        if (p == PR_BRTL) { if (k && parse_len(v + ws[0], we[0] - ws[0], &L) && L.k == LK_VAL) { s->radius = L.pct >= 50 ? 9999 : L.px + L.pct * 0.4f; } return; }
+        { int sl = 0; while (sl < k && v[ws[sl]] != '/') sl++; k = sl; }      // "a b / c d": solo la parte horizontal
+        float cr[4]; int ok = 0;
+        for (int i = 0; i < k; i++) { if (parse_len(v + ws[i], we[i] - ws[i], &L) && L.k == LK_VAL) { cr[i] = L.pct >= 50 ? 9999 : L.px + L.pct * 0.4f; ok++; } else cr[i] = 0; }
+        if (!ok) return;
+        if (k == 1) cr[1] = cr[2] = cr[3] = cr[0];
+        else if (k == 2) { cr[2] = cr[0]; cr[3] = cr[1]; }
+        else if (k == 3) cr[3] = cr[1];
+        float mx = 0; for (int i = 0; i < 4; i++) if (cr[i] > mx) mx = cr[i];
+        s->radius = mx; s->rsq = 0;
+        for (int i = 0; i < 4; i++) if (cr[i] < 0.5f) s->rsq |= (u8)(1 << i);
+        return; }
     case PR_SHADOW: {
         if (eqn(v, n, "none")) { s->has_shadow = 0; return; }
         int e = 0, d = 0; while (e < n && (v[e] != ',' || d)) { if (v[e] == '(') d++; if (v[e] == ')') d--; e++; }   // la primera sombra
@@ -1229,7 +1253,7 @@ static void init_initial(void) {
     struct cstyle *s = &initial_style;
     for (int i = 0; i < (int)sizeof *s; i++) ((u8 *)s)[i] = 0;
     s->display = D_INLINE; s->color = 0xFF000000; s->fsize = 16; s->family = 1; s->opacity = 255; s->shrink = 1; s->zauto = 1;
-    s->as = 255; s->ai = J_STRETCH; s->bgimg = -1; s->vars = -1; s->liststyle = 1; s->bgrep = 1; s->content = -1;
+    s->as = 255; s->ai = J_STRETCH; s->js = 255; s->ji = J_STRETCH; s->bgimg = -1; s->vars = -1; s->liststyle = 1; s->bgrep = 1; s->content = -1;
     for (int i = 0; i < 4; i++) { s->bcol[i] = 0xFF000000; s->pos[i].k = LK_AUTO; s->m[i].k = LK_VAL; s->p[i].k = LK_VAL; }
     s->width.k = s->height.k = s->minw.k = s->minh.k = LK_AUTO; s->maxw.k = s->maxh.k = LK_NONE;
     s->basis.k = LK_AUTO;
@@ -1308,7 +1332,7 @@ static void compute(int node, const struct cstyle *ps) {
         for (int i = 0; i < nmd; i++) {
             struct decl *d = &DE[MD[i].d];
             if (d->prop < 0) continue;
-            int early = d->prop == PR_FONTSIZE || d->prop == PR_FONT || d->prop == PR_COLOR;
+            int early = d->prop == PR_FONTSIZE || d->prop == PR_FONT || d->prop == PR_COLOR || d->prop == PR_FONTWEIGHT || d->prop == PR_FONTSTYLE || d->prop == PR_FONTFAMILY;   // el atajo «font» y sus partes, en orden de cascada
             if ((pass == 0) != early) continue;
             const char *v = TX + d->val; int vl = d->vl;
             for (int z = 0; z + 3 < vl; z++) if (v[z] == 'v' && v[z + 1] == 'a' && v[z + 2] == 'r' && v[z + 3] == '(') {
@@ -1320,6 +1344,13 @@ static void compute(int node, const struct cstyle *ps) {
     }
     nde -= snd;                                           // las del atributo style ya no hacen falta
     if (npse) make_pseudo(node, pse_rules, npse);
+}
+// Los hijos de flex y grid se «blockifican»: inline -> block, inline-flex -> flex... (como en los navegadores)
+static void blockify(struct cstyle *s, const struct cstyle *ps) {
+    if (ps->display != D_FLEX && ps->display != D_INLINE_FLEX && ps->display != D_GRID && ps->display != D_INLINE_GRID) return;
+    if (s->display == D_INLINE || s->display == D_INLINE_BLOCK) s->display = D_BLOCK;
+    else if (s->display == D_INLINE_FLEX) s->display = D_FLEX;
+    else if (s->display == D_INLINE_GRID) s->display = D_GRID;
 }
 // ::before / ::after: estilo propio a partir del elemento; si tienen "content", se crean
 static void make_pseudo(int node, const int *rules, int nr) {
@@ -1336,12 +1367,13 @@ static void make_pseudo(int node, const int *rules, int nr) {
         g_fs = ps.fsize; cur_color = ps.color;
         for (int pass = 0; pass < 2; pass++)
             for (int i = 0; i < nmd; i++) { struct decl *d = &DE[MD[i].d]; if (d->prop < 0) continue;
-                int early = d->prop == PR_FONTSIZE || d->prop == PR_FONT || d->prop == PR_COLOR; if ((pass == 0) != early) continue;
+                int early = d->prop == PR_FONTSIZE || d->prop == PR_FONT || d->prop == PR_COLOR || d->prop == PR_FONTWEIGHT || d->prop == PR_FONTSTYLE || d->prop == PR_FONTFAMILY;   // el atajo «font» y sus partes, en orden de cascada if ((pass == 0) != early) continue;
                 const char *v = TX + d->val; int vl = d->vl;
                 for (int z = 0; z + 3 < vl; z++) if (v[z] == 'v' && v[z + 1] == 'a' && v[z + 2] == 'r' && v[z + 3] == '(') { int rr = subst_vars(v, vl, st.vars, vbuf[0], sizeof vbuf[0], 0); if (rr < 0) { vl = -1; break; } v = vbuf[0]; vl = rr; break; }
                 if (vl < 0) continue;
                 apply(&st, &ps, d->prop, v, vl); if (pass == 0) { g_fs = st.fsize; cur_color = st.color; } }
         if (st.content < 0 || st.display == D_NONE) continue;
+        blockify(&st, &ps);
         // decorativos vacíos sin tamaño ni fondo: no hace falta crearlos
         if (!st.contentl && !(st.bg >> 24) && !st.bs[0] && !st.bs[1] && !st.bs[2] && !st.bs[3] && st.bgimg < 0 && !st.bg_grad && !st.clear) continue;
         int e = rh_pseudo(node, which == 2, TX + st.content, st.contentl); if (e < 0) continue;
@@ -1350,6 +1382,7 @@ static void make_pseudo(int node, const int *rules, int nr) {
         int t = R.n[e].first; if (t >= 0) R.n[t].st = -1;
     }
 }
+static void blockify(struct cstyle *s, const struct cstyle *ps);
 static void walk(int node) {
     for (int c = R.n[node].first; c >= 0; c = R.n[c].next) {
         if (R.n[c].type != N_ELEM) continue;
@@ -1362,12 +1395,20 @@ static void walk(int node) {
         if (R.n[c].flags & NF_PSEUDO) { walk(c); continue; }
         compute(c, ps);
         s = &R.cs[R.n[c].st];
+        if (s->position != P_ABSOLUTE && s->position != P_FIXED) blockify(s, ps);
+        else if (s->display == D_INLINE || s->display == D_INLINE_BLOCK) s->display = D_BLOCK;   // posicionados: siempre en bloque (como Chrome)
+        else if (s->display == D_INLINE_FLEX) s->display = D_FLEX;
+        else if (s->display == D_INLINE_GRID) s->display = D_GRID;
         // atributos de presentación (cuando el CSS no dice nada)
         if (t == T_IMG || t == T_VIDEO || t == T_CANVAS || t == T_IFRAME || t == T_SVG || t == T_TABLE || t == T_TD || t == T_TH || t == T_EMBED || t == T_OBJECT || t == T_INPUT) {
             const char *w = rh_attr(c, "width"), *h = rh_attr(c, "height");
             struct len L;
+            int css_w = s->width.k != LK_AUTO;
+            if ((t == T_IMG || t == T_VIDEO || t == T_CANVAS) && w && h && !(s->aspect > 0)) {   // width+height en el HTML dan la proporción (como Chrome)
+                struct len A, B; int l1 = 0, l2 = 0; while (w[l1]) l1++; while (h[l2]) l2++;
+                if (parse_len(w, l1, &A) && parse_len(h, l2, &B) && A.k == LK_VAL && B.k == LK_VAL && A.px > 0 && B.px > 0) s->aspect = A.px / B.px; }
             if (w && s->width.k == LK_AUTO) { int l = 0; while (w[l]) l++; if (parse_len(w, l, &L) && L.k == LK_VAL && (L.px > 0 || L.pct > 0)) s->width = L; }
-            if (h && s->height.k == LK_AUTO && t != T_TD && t != T_TH && t != T_TABLE) { int l = 0; while (h[l]) l++; if (parse_len(h, l, &L) && L.k == LK_VAL && L.px > 0) s->height = L; }
+            if (h && s->height.k == LK_AUTO && t != T_TD && t != T_TH && t != T_TABLE && !(css_w && (t == T_IMG || t == T_VIDEO || t == T_CANVAS))) { int l = 0; while (h[l]) l++; if (parse_len(h, l, &L) && L.k == LK_VAL && L.px > 0) s->height = L; }
         }
         { const char *bg = rh_attr(c, "bgcolor"); u32 cc; if (bg && !(s->bg >> 24)) { int l = 0; while (bg[l]) l++; if (parse_color(bg, l, &cc)) s->bg = cc; } }
         { const char *al = rh_attr(c, "align"); if (al && (t == T_DIV || t == T_P || t == T_TD || t == T_TH || t == T_TR || t == T_H1 || t == T_H2 || t == T_H3 || t == T_TABLE)) {
@@ -1375,6 +1416,12 @@ static void walk(int node) {
         if (t == T_FONT) { const char *co = rh_attr(c, "color"); u32 cc; if (co) { int l = 0; while (co[l]) l++; if (parse_color(co, l, &cc)) s->color = cc; }
                            const char *sz = rh_attr(c, "size"); if (sz) { int v = sz[0] - '0'; if (sz[0] == '+') v = 3 + sz[1] - '0'; if (sz[0] == '-') v = 3 - (sz[1] - '0'); static const float fz[8] = { 10, 10, 13, 16, 18, 24, 32, 48 }; if (v >= 1 && v <= 7) s->fsize = fz[v]; } }
         if ((t == T_TD || t == T_TH) && rh_attr(c, "nowrap")) s->wsp = 1;
+        if (t == T_TABLE) { const char *cs = rh_attr(c, "cellspacing"); if (cs) { float a = 0; for (int z = 0; cs[z] >= '0' && cs[z] <= '9'; z++) a = a * 10 + cs[z] - '0'; s->gap_c = a; } }
+        if (t == T_TD || t == T_TH) {                       // cellpadding de la tabla (si el CSS deja el relleno de serie)
+            int tb = R.n[c].parent; for (int z = 0; z < 3 && tb >= 0 && R.n[tb].tag != T_TABLE; z++) tb = R.n[tb].parent;
+            const char *cp = tb >= 0 && R.n[tb].tag == T_TABLE ? rh_attr(tb, "cellpadding") : 0;
+            if (cp) { float a = 0; for (int z = 0; cp[z] >= '0' && cp[z] <= '9'; z++) a = a * 10 + cp[z] - '0';
+                for (int z = 0; z < 4; z++) if (s->p[z].px == 1 && s->p[z].pct == 0) s->p[z].px = a; } }
         { const char *va = rh_attr(c, "valign"); if (va && (t == T_TD || t == T_TH || t == T_TR)) s->valign = va[0] == 't' ? 2 : va[0] == 'b' ? 3 : 1; }
         if (rh_attr(c, "hidden")) s->display = D_NONE;
         if (t == T_INPUT) { const char *ty = rh_attr(c, "type"); if (ty && (ty[0] == 'h' || ty[0] == 'H')) s->display = D_NONE; }

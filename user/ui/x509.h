@@ -7,11 +7,12 @@
 #endif
 #include "bega.h"
 #endif
-#define CERT_NAMES 12
+#define CERT_SAN 8192                    // espacio para los nombres (Google pone más de 100)
 struct certinfo {
     int parsed, nnames;
     char cn[64], issuer[64];
-    char names[CERT_NAMES][64];          // nombres para los que vale (SAN)
+    char san[CERT_SAN];                  // nombres para los que vale (SAN), uno tras otro separados por \0
+    int sanlen;
     i64 not_before, not_after;           // segundos desde 1970 (UTC)
     int nchain, chain_ok;                // cadena: cuántos certificados y si cuadra (1 sí, <0 no, 0 sin comprobar)
     char chain[4][48];                   // quién es cada uno (CN u organización)

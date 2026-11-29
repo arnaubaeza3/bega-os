@@ -230,6 +230,7 @@ static int utf8_valid(const char *s, int n) {
 
 void rh_reset(void) { R.nn = 0; R.nat = 0; R.nsp = 0; R.ncs = 0; R.nd = 0; R.title[0] = 0; }
 
+static int quirks;
 int rh_parse(const char *h, int n) {
     rh_reset();
     rh_str("", 0);
@@ -237,7 +238,10 @@ int rh_parse(const char *h, int n) {
     doc_utf = utf8_valid(h, n);
     R.root = new_node(N_ELEM); R.n[R.root].name = rh_str("#document", 9);
     int sc;
-    R.html = add_elem("html", 4, "", 0, &sc); append(R.root, R.html);
+    // Sin <!DOCTYPE> la página va en «modo quirks» (como en los navegadores): se marca para la hoja del sistema
+    int dt = 0; for (int k = 0; k + 9 < n && k < 4096; k++) if (h[k] == '<' && h[k + 1] == '!' && (h[k + 2] | 32) == 'd' && (h[k + 3] | 32) == 'o' && (h[k + 4] | 32) == 'c') { dt = 1; break; }
+    quirks = !dt;
+    R.html = dt ? add_elem("html", 4, "", 0, &sc) : add_elem("html", 4, "data-bega-quirks", 16, &sc); append(R.root, R.html);
     head = add_elem("head", 4, "", 0, &sc); append(R.html, head);
     R.body = add_elem("body", 4, "", 0, &sc); append(R.html, R.body);
     nstk = 0; stk[nstk++] = R.html; stk[nstk++] = head;
@@ -282,7 +286,10 @@ int rh_parse(const char *h, int n) {
             continue;
         }
         // etiqueta de apertura
-        if (t == T_HTML) { int x = add_elem(h + s, e - s, h + e, j - e, &sc); if (x >= 0) { merge_attrs(R.html, x); R.nn--; } i = j + 1; continue; }
+        if (t == T_HTML) {
+            const char *ab = h + e; int al = j - e; static char qb[2048];
+            if (quirks && al < (int)sizeof qb - 20) { for (int z = 0; z < al; z++) qb[z] = ab[z]; const char *q = " data-bega-quirks"; int ql = 0; while (q[ql]) { qb[al + ql] = q[ql]; ql++; } ab = qb; al += ql; }   // no perder la marca
+            int x = add_elem(h + s, e - s, ab, al, &sc); if (x >= 0) { merge_attrs(R.html, x); R.nn--; } i = j + 1; continue; }
         if (t == T_HEAD) { i = j + 1; continue; }
         if (t == T_BODY) {
             int x = add_elem(h + s, e - s, h + e, j - e, &sc); if (x >= 0) { merge_attrs(R.body, x); R.nn--; }

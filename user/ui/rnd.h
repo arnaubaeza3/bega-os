@@ -55,11 +55,12 @@ enum { D_NONE, D_BLOCK, D_INLINE, D_INLINE_BLOCK, D_FLEX, D_INLINE_FLEX, D_GRID,
        D_TABLE, D_TABLE_ROW, D_TABLE_CELL, D_TABLE_GROUP, D_TABLE_CAPTION, D_CONTENTS, D_INLINE_TABLE, D_TABLE_COL };
 enum { P_STATIC, P_RELATIVE, P_ABSOLUTE, P_FIXED, P_STICKY };
 enum { J_START, J_END, J_CENTER, J_BETWEEN, J_AROUND, J_EVENLY, J_STRETCH, J_BASELINE };
-#define NTRACK 16
+#define NTRACK 24
 struct track { u8 k; float v; float mn; };   // k: 0 px, 1 %, 2 fr, 3 auto, 4 minmax(px, fr)
 struct cstyle {
     u8 display, position, flt, clear, boxsz, ovf, vis, wsp;        // wsp: 0 normal, 1 nowrap, 2 pre, 3 pre-wrap, 4 pre-line
-    u8 fdir, fwrap, jc, ai, as, ac, talign, valign;                 // valign: 0 baseline, 1 middle, 2 top, 3 bottom, 4 sub, 5 super, 6 text-top
+    u8 fdir, fwrap, jc, ai, as, ac, talign, valign;
+    u8 ji, js;                             // justify-items / justify-self (rejilla); js 255 = auto                 // valign: 0 baseline, 1 middle, 2 top, 3 bottom, 4 sub, 5 super, 6 text-top
     u8 family, bold, italic, deco, ttrans, liststyle, object_fit, bgsize;   // deco: 1 subrayado, 2 tachado
     u8 bgrep, ntrack, bg_grad, has_shadow, ellipsis, cursorptr, order_set, gauto;
     u8 nrtrack, inherit_vis, textshadow, uasel, masked;
@@ -71,6 +72,7 @@ struct cstyle {
     struct len width, height, minw, minh, maxw, maxh;
     struct len m[4], p[4], pos[4];         // arriba, derecha, abajo, izquierda
     float bw[4]; u8 bs[4];                 // ancho y estilo de borde (0 none)
+    u8 rsq;                                // esquinas sin redondear (bits: 1 arriba-izq, 2 arriba-der, 4 abajo-der, 8 abajo-izq)
     float radius, shadow_x, shadow_y, shadow_blur, shadow_spread;
     float grow, shrink; struct len basis;
     float gap_r, gap_c; u8 gap_pct;
@@ -84,6 +86,7 @@ struct cstyle {
     float bgpx, bgpy; u8 bgp_px;           // posición del fondo en píxeles (sprites)
     int vars;                              // variables CSS heredadas (lista enlazada en el almacén)
     float indent, aspect;
+    struct len bgsw, bgsh; u8 bgsz_len;                     // background-size con medidas ("0 1px", "100% 2px")
     int content, contentl;              // ::before / ::after: texto (-1 = sin contenido)
 };
 enum { O_VISIBLE, O_HIDDEN, O_SCROLL };
@@ -91,7 +94,7 @@ enum { O_VISIBLE, O_HIDDEN, O_SCROLL };
 // ---------- Lista de dibujo ----------
 enum { DI_RECT, DI_BORDER, DI_TEXT, DI_IMG, DI_FIELD, DI_SHADOW, DI_GRAD, DI_CLIP, DI_UNCLIP, DI_BULLET, DI_SVG, DI_CHECK };
 struct ditem {
-    u8 kind, face, deco, fixed;
+    u8 kind, face, deco, fixed, rsq;
     short layer;
     float x, y, w, h;
     u32 col, col2;
