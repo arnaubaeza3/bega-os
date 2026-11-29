@@ -152,7 +152,11 @@ int bf_kern64(int face, int px, int a, int b) {
 }
 
 // ---------------- Imágenes ----------------
+int webp_is(const unsigned char *d, int n);
+int webp_decode(const unsigned char *d, int n, int *w, int *h, int *alpha, unsigned **px);
+int webp_info(const unsigned char *d, int n, int *w, int *h);
 int bimg_decode(const unsigned char *d, int n, int *w, int *h, int *alpha, unsigned **px) {
+    if (webp_is(d, n)) return webp_decode(d, n, w, h, alpha, px);   // WebP: lector propio (webp.c)
     int comp = 0;
     unsigned char *p = stbi_load_from_memory(d, n, w, h, &comp, 4);
     if (!p) return -1;
@@ -167,4 +171,4 @@ int bimg_decode(const unsigned char *d, int n, int *w, int *h, int *alpha, unsig
     return 0;
 }
 void bimg_free(void *p) { stbi_image_free(p); }
-int bimg_info(const unsigned char *d, int n, int *w, int *h) { int c; return stbi_info_from_memory(d, n, w, h, &c) ? 0 : -1; }
+int bimg_info(const unsigned char *d, int n, int *w, int *h) { int c; if (webp_is(d, n)) return webp_info(d, n, w, h); return stbi_info_from_memory(d, n, w, h, &c) ? 0 : -1; }
