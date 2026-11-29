@@ -926,7 +926,7 @@ void present(void) {
 static const char *km_n = "\0\0" "1234567890'\xA1" "\0\0" "qwertyuiop`+" "\0\0" "asdfghjkl\xF1\xB4\xBA" "\0\xE7" "zxcvbnm,.-";
 static const char *km_s = "\0\0" "!\"\xB7$%&/()=?\xBF" "\0\0" "QWERTYUIOP^*" "\0\0" "ASDFGHJKL\xD1\xA8\xAA" "\0\xC7" "ZXCVBNM;:_";
 static int shift, ctrl, altgr, caps, alt;
-int ui_ctrl;
+int ui_ctrl, ui_shift;
 static int keymap(int code) {
     if (code == 57) return ' ';
     if (code == 86) return shift ? '>' : '<';
@@ -939,6 +939,35 @@ static int keymap(int code) {
     int c = (u8)(shift ? km_s : km_n)[code];
     if (caps && ((c >= 'a' && c <= 'z') || c == 0xF1)) c = (u8)km_s[code];
     return c;
+}
+
+// ================= Portapapeles =================
+// Uno para todo Bega: copiar en una app y pegar en otra (Editor, Terminal, Bega Web, Mei, lanzador...).
+static char clipb[64 * 1024]; static int cliplen;
+int ui_clip_get(char *out, int max) { int n = cliplen < max - 1 ? cliplen : max - 1; for (int i = 0; i < n; i++) out[i] = clipb[i]; out[n] = 0; return n; }
+void ui_clip_set(const char *t, int n) { if (n > (int)sizeof clipb - 1) n = sizeof clipb - 1; for (int i = 0; i < n; i++) clipb[i] = t[i]; clipb[n] = 0; cliplen = n; }
+static void clip_key(int code) {
+    static char tmp[64 * 1024]; int n = 0;
+    if (code == 47) {                                                     // pegar
+        if (!cliplen) return;
+        if (launcher) { int i = 0, cp; while ((cp = utf8_next(clipb, &i))) if (cp >= 32) utf8_put(lq, &lqlen, 60, cp); lsel = 0; launcher_search(); damage_all(); return; }
+        if (focus < 0 || !wins[focus].open) return;
+        if (focus == APP_EDITOR) { extern void editor_paste(const char *, int); editor_paste(clipb, cliplen); damage_win(&wins[focus]); return; }
+        if (!apps[focus].key) return;
+        int i = 0, cp, k = 0;
+        while ((cp = utf8_next(clipb, &i)) && k++ < 4000) apps[focus].key(&wins[focus], cp == '\n' || cp == '\t' ? ' ' : cp, 0);
+        return;
+    }
+    if (focus < 0 || !wins[focus].open) return;                           // copiar / cortar
+    extern int editor_copy(char *, int, int), term_copy(char *, int), web_copy(char *, int), mei_copy(char *, int);
+    if (focus == APP_EDITOR) { n = editor_copy(tmp, sizeof tmp, code == 45); damage_win(&wins[focus]); }
+    else if (focus == APP_TERMINAL) n = term_copy(tmp, sizeof tmp);
+    else if (focus == APP_WEB) n = web_copy(tmp, sizeof tmp);
+    else if (focus == APP_MEI) n = mei_copy(tmp, sizeof tmp);
+    if (n <= 0) return;
+    ui_clip_set(tmp, n);
+    char b[64]; int k = 0; for (int i = 0; tmp[i] && k < 40; i++) b[k++] = tmp[i] == '\n' ? ' ' : tmp[i]; b[k] = 0; if (n > 40) ustrcat(b, "...", 64);
+    toast(code == 45 ? "Cortado" : "Copiado", b); toast_icon = 3; toast_ttl = 3;
 }
 
 // ================= Entrada =================
@@ -1039,7 +1068,7 @@ static void on_key(int code, int val) {
         return;
     }
     if (super_down && val) { super_used = 1; if (code != 42 && code != 54 && code != 29 && code != 97) return; }
-    if (code == 42 || code == 54) { shift = val != 0; return; }
+    if (code == 42 || code == 54) { shift = val != 0; ui_shift = shift; return; }
     if (code == 29 || code == 97) { ctrl = val != 0; ui_ctrl = ctrl; return; }
     if (code == 100) { altgr = val != 0; return; }
     if (code == 56) { alt = val != 0; return; }
@@ -1078,6 +1107,7 @@ static void on_key(int code, int val) {
     if (ctrl && !launcher && focus == APP_WEB && wins[APP_WEB].open) {   // pestañas, marcadores, historial
         extern int web_shortcut(int); if (web_shortcut(code)) { damage_win(&wins[APP_WEB]); return; }
     }
+    if (ctrl && (code == 46 || code == 45 || code == 47)) { clip_key(code); return; }   // Ctrl+C / X / V
     if (ctrl && !launcher && focus == APP_TERMINAL && wins[APP_TERMINAL].open) {   // pestañas de la Terminal
         extern int term_shortcut(struct win *, int); if (term_shortcut(&wins[APP_TERMINAL], code)) { damage_win(&wins[APP_TERMINAL]); return; }
     }

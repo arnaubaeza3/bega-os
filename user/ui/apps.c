@@ -112,6 +112,14 @@ void term_click(struct win *w, int x, int y) {
     damage_win(w);
 }
 void term_scroll(struct win *w, int d) { struct term *t = cur_term(w); if (t) { t->sb += d > 0 ? 3 : -3; if (t->sb < 0) t->sb = 0; damage_win(w); } }
+// Ctrl+C en la Terminal: lo que estás escribiendo o, si no hay nada, la última línea que salió
+int term_copy(char *out, int max) {
+    struct tset *ts = TS; if (!ts || !ts->n) return 0;
+    struct term *t = ts->tab[ts->cur];
+    if (t->inlen) { ustrcpy(out, t->in, max); return ustrlen(out); }
+    for (int i = t->n - 1; i >= 0; i--) if (t->lines[i][0]) { ustrcpy(out, t->lines[i], max); return ustrlen(out); }
+    return 0;
+}
 // Ctrl+T / Ctrl+W / Ctrl+Tab con la Terminal delante
 int term_shortcut(struct win *w, int code) {
     struct tset *ts = w->state; if (!ts) return 0;

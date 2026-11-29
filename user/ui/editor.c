@@ -2,7 +2,7 @@
 #include "ui.h"
 #include "fs.h"
 void *malloc(unsigned long n); void free(void *p);
-extern int ui_ctrl;
+extern int ui_ctrl, ui_shift;
 static void mcpy(void *d, const void *s, int n) { for (int i = 0; i < n; i++) ((char *)d)[i] = ((const char *)s)[i]; }
 #define EMAX (512 * 1024)
 struct ed { char *b; int len, cur, top, node, dirty, lang, sel; char name[48], msg[80]; u64 msg_t; };
@@ -18,13 +18,13 @@ static int lang_of(const char *n) {
 static void load(struct ed *e, int node) {
     struct fnode *n = fs_node(node); e->len = 0; e->cur = 0; e->top = 0; e->dirty = 0; e->node = node;
     if (n && !n->dir) { int l = n->size < EMAX - 1 ? n->size : EMAX - 1; if (n->data) mcpy(e->b, n->data, l); e->len = l; ustrcpy(e->name, n->name, 48); }
-    e->b[e->len] = 0; e->lang = lang_of(e->name);
+    e->b[e->len] = 0; e->lang = lang_of(e->name); e->sel = -1;
 }
 void editor_open_node(int node);
 void editor_open(struct win *w) {
     if (!w->state) {
         struct ed *e = w->state = ui_alloc(sizeof(struct ed)); E_ = e;
-        e->b = ui_alloc(EMAX + 16); e->node = -1; ustrcpy(e->name, "sin título.txt", 48);
+        e->b = ui_alloc(EMAX + 16); e->node = -1; e->sel = -1; ustrcpy(e->name, "sin título.txt", 48);
     }
 }
 void editor_open_node(int node) {                      // desde Archivos
@@ -55,6 +55,21 @@ static void del(struct ed *e, int at, int n) {
     for (int i = at; i + n < e->len; i++) e->b[i] = e->b[i + n];
     e->len -= n; e->b[e->len] = 0; e->dirty = 1;
 }
+// ---- Selección (Mayús + flechas, Ctrl+A) y portapapeles ----
+static int sel_range(struct ed *e, int *a, int *b) {
+    if (e->sel < 0 || e->sel == e->cur) return 0;
+    *a = e->sel < e->cur ? e->sel : e->cur; *b = e->sel < e->cur ? e->cur : e->sel; return 1;
+}
+static int del_sel(struct ed *e) { int a, b; if (!sel_range(e, &a, &b)) { e->sel = -1; return 0; } del(e, a, b - a); e->cur = a; e->sel = -1; return 1; }
+int editor_copy(char *out, int max, int cut) {         // Ctrl+C / Ctrl+X: la selección o, si no hay, la línea entera
+    struct ed *e = E_; if (!e || !e->b) return 0;
+    int a, b, line = 0;
+    if (!sel_range(e, &a, &b)) { a = line_start(e, e->cur); b = line_end(e, e->cur); if (b < e->len) b++; line = 1; }
+    int n = b - a; if (n > max - 1) n = max - 1; mcpy(out, e->b + a, n); out[n] = 0;
+    if (cut) { del(e, a, b - a); e->cur = a; e->sel = -1; }
+    (void)line; return n;
+}
+void editor_paste(const char *t, int n) { struct ed *e = E_; if (!e || !e->b) return; del_sel(e); ins(e, t, n); }
 static const char *KW[5][40] = {
     { 0 },
     { "int","char","void","return","if","else","for","while","struct","static","const","unsigned","long","short","float","double","sizeof","switch","case","break","continue","typedef","enum","union","do","default","goto","extern","u8","u16","u32","u64","i64","#include","#define", 0 },
@@ -77,6 +92,13 @@ void editor_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     for (int r = 0; r < rows && p <= e->len; r++) {
         int ln = e->top + r, ly = y + 6 + r * LH, ls = p, le = line_end(e, p);
         if (ln == cl) fill(s, x + gw, ly - 1, ww - gw, LH, dark ? 0x242428 : 0xF3F3F6);
+        { int a, b; if (sel_range(e, &a, &b) && a <= le && b > ls) {       // trozo seleccionado de esta línea
+            int sa = a > ls ? a : ls, sbb = b < le ? b : le; char pre[512]; int n;
+            n = sa - ls; if (n > 511) n = 511; mcpy(pre, e->b + ls, n); pre[n] = 0; for (int z = 0; z < n; z++) if (pre[z] == '\t') pre[z] = ' ';
+            int x0 = x + gw + 10 + text_w(&MONO, pre);
+            n = sbb - ls; if (n > 511) n = 511; mcpy(pre, e->b + ls, n); pre[n] = 0; for (int z = 0; z < n; z++) if (pre[z] == '\t') pre[z] = ' ';
+            int x1 = x + gw + 10 + text_w(&MONO, pre); if (b > le) x1 += 8;
+            if (x1 > x0) fill(s, x0, ly - 1, x1 - x0, LH, dark ? 0x264F78 : 0xB4D5FE); } }
         char nb[16]; itoa_u(nb, (u64)(ln + 1)); text(s, &MONO, x + gw - 10 - text_w(&MONO, nb), ly, nb, ln == cl ? fg : gut);
         int cx = x + gw + 10; int i = ls;
         while (i < le) {
@@ -113,7 +135,15 @@ void editor_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
 }
 void editor_key(struct win *w, int cp, int code) {
     struct ed *e = w->state; if (!e) return;
-    if (ui_ctrl) { if (code == 31) save(e); damage_win(w); return; }   // Ctrl+S
+    if (ui_ctrl) {
+        if (code == 31) save(e);                                          // Ctrl+S
+        else if (code == 30) { e->sel = 0; e->cur = e->len; }             // Ctrl+A: todo
+        damage_win(w); return;
+    }
+    int moving = code == K_LEFT || code == K_RIGHT || code == K_UP || code == K_DOWN || code == 104 || code == 109 || code == 102 || code == 107;
+    if (moving) { if (ui_shift) { if (e->sel < 0) e->sel = e->cur; } else e->sel = -1; }
+    else if (code == K_BACKSPACE || code == 111) { if (del_sel(e)) { damage_win(w); return; } }
+    else if (code == K_ENTER || code == K_TAB || cp >= 32) del_sel(e);
     int ls = line_start(e, e->cur);
     if (code == K_LEFT) { if (e->cur > 0) e->cur--; }
     else if (code == K_RIGHT) { if (e->cur < e->len) e->cur++; }
@@ -146,7 +176,7 @@ void editor_click(struct win *w, int x, int y) {
     int ln = e->top + (y - 6) / LH; if (ln < 0) ln = 0;
     int p = pos_of_line(e, ln), le = line_end(e, p), cx = 54 + 10;
     while (p < le) { char c[2] = { e->b[p] == '\t' ? ' ' : e->b[p], 0 }; int cw = text_w(&MONO, c); if (cx + cw / 2 > x) break; cx += cw; p++; }
-    e->cur = p; damage_win(w);
+    e->cur = p; e->sel = -1; damage_win(w);
 }
 void editor_scroll(struct win *w, int d) {
     struct ed *e = w->state; if (!e) return;

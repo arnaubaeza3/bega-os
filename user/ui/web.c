@@ -2705,3 +2705,4 @@ void civil_date(i64 days, char *out, int max) {           // días desde 1970 ->
     char n[12]; out[0] = 0; if (d < 10) ustrcat(out, "0", max); ustrcat(out, itoa_u(n, (u64)d), max); ustrcat(out, m < 10 ? "/0" : "/", max);
     ustrcat(out, itoa_u(n, (u64)m), max); ustrcat(out, "/", max); ustrcat(out, itoa_u(n, (u64)y), max);
 }
+int web_copy(char *out, int max) { if (!W || W->home || !W->url[0]) return 0; ustrcpy(out, W->url, max); return ustrlen(out); }   // Ctrl+C: la dirección

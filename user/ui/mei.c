@@ -463,3 +463,4 @@ void mei_answer(const char *question, char *out, int max) {
     answer(question, out, max);
     ustrcpy(last_answer, out, 200);
 }
+int mei_copy(char *out, int max) { ustrcpy(out, last_answer, max); return ustrlen(out); }   // Ctrl+C: la última respuesta
