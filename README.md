@@ -922,6 +922,14 @@ Se guardan por usuario en `~/.ajustes`. Mei también los cambia: «activa el alt
 
 Además, el texto ya dibuja bien la tipografía que la fuente no tenía: los puntos suspensivos «…» salen como tres puntos (antes «?»), y las rayas y comillas tipográficas como «-», «'» y «"». Se nota en Mei, en Notas y en las webs.
 
+### Versión 0.92 — Menú del clic derecho ✅
+
+**Clic derecho** con menú, como en cualquier escritorio:
+
+- **En el escritorio**: Nueva nota (abre Notas con una nota en blanco), Abrir Terminal, Captura de una zona, Buscar o preguntar a Mei, Cambiar el fondo y Bloquear.
+- **En la barra de título de una ventana**: Minimizar, Pantalla completa (o volver), Mitad izquierda, Mitad derecha y Cerrar.
+- Se resalta al pasar el ratón, se coloca solo para no salirse de la pantalla, y se cierra con Esc o con un clic fuera.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
