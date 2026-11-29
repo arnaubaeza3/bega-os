@@ -7,16 +7,42 @@ void snd_stop(void); void snd_play(const short *pcm, int frames, int rate, int f
 void snd_pause(void); void snd_resume(void); int snd_state(void); int snd_present(void);
 void web_audio_stop(void);
 #define NT 120
-struct mus { int nodes[NT], n, cur, playing, frames, rate, scroll, shuffle, repeat; const short *pcm; char msg[80]; };   // repeat: 0 no, 1 la lista, 2 la canción
+struct mus { int nodes[NT], n, cur, playing, frames, rate, scroll, shuffle, repeat; const short *pcm; char msg[80]; int view, nall, nfav; };   // view: 0 todas, 1 favoritas   // repeat: 0 no, 1 la lista, 2 la canción
 static int ends_mp3(const char *n) { int l = ustrlen(n); return l > 4 && n[l - 4] == '.' && (n[l - 3] | 32) == 'm' && (n[l - 2] | 32) == 'p' && n[l - 1] == '3'; }
 static void scan(struct mus *m, int dir, int depth) {
     int k[160]; int n = fs_children(dir, k, 160);
     for (int i = 0; i < n && m->n < NT; i++) { struct fnode *f = fs_node(k[i]); if (!f) continue;
         if (f->dir) { if (depth < 3) scan(m, k[i], depth + 1); } else if (ends_mp3(f->name)) m->nodes[m->n++] = k[i]; }
 }
+// Favoritas: ~/.favoritas, un nombre de canción por línea
+static int fav_node(void) { int h = fs_home(), e, f = fs_lookup(h, ".favoritas"); if (f < 0) f = fs_create(h, ".favoritas", 0, &e); return f; }
+static int is_fav(const char *nm) {
+    struct fnode *f = fs_node(fav_node()); if (!f || !f->data) return 0;
+    int l = ustrlen(nm);
+    for (int i = 0; i + l <= f->size; ) { int j = i; while (j < f->size && f->data[j] != '\n') j++;
+        if (j - i == l) { int k = 0; while (k < l && f->data[i + k] == nm[k]) k++; if (k == l) return 1; }
+        i = j + 1; }
+    return 0;
+}
+static void fav_toggle(const char *nm) {
+    int fn = fav_node(); struct fnode *f = fs_node(fn); if (!f) return;
+    static char buf[4096]; int n = 0, l = ustrlen(nm), had = 0;
+    for (int i = 0; i < f->size; ) { int j = i; while (j < f->size && f->data[j] != '\n') j++;
+        int same = j - i == l; for (int k = 0; same && k < l; k++) if (f->data[i + k] != nm[k]) same = 0;
+        if (same) had = 1; else if (j > i && n + (j - i) + 1 < 4000) { for (int k = i; k < j; k++) buf[n++] = f->data[k]; buf[n++] = '\n'; }
+        i = j + 1; }
+    if (!had && n + l + 1 < 4000) { for (int k = 0; k < l; k++) buf[n++] = nm[k]; buf[n++] = '\n'; }
+    fs_write(fn, buf, n, 0); fs_mark_dirty();
+}
 static void rescan(struct mus *m) {
     int h = fs_home(), e; if (fs_lookup(h, "Música") < 0) fs_create(h, "Música", 1, &e);
-    m->n = 0; scan(m, h, 0);
+    int curnode = m->cur >= 0 && m->cur < m->n ? m->nodes[m->cur] : -1;
+    m->n = 0; scan(m, h, 0); m->nall = m->n;
+    int k = 0; for (int i = 0; i < m->n; i++) { struct fnode *f = fs_node(m->nodes[i]); int fv = f && is_fav(f->name); if (m->view == 0 || fv) m->nodes[k++] = m->nodes[i]; }
+    if (m->view == 1) m->n = k;
+    m->nfav = 0; for (int i = 0; i < m->nall && m->view == 0; i++) { struct fnode *f = fs_node(m->nodes[i]); if (f && is_fav(f->name)) m->nfav++; }
+    if (m->view == 1) m->nfav = m->n;
+    m->cur = -1; for (int i = 0; i < m->n; i++) if (m->nodes[i] == curnode) m->cur = i;
 }
 static struct mus *M;
 void music_open(struct win *w) { if (!w->state) { struct mus *m = w->state = ui_alloc(sizeof(struct mus)); m->cur = -1; } M = w->state; rescan(w->state); }
@@ -37,6 +63,11 @@ void music_play_node(int node) {                        // desde Archivos
 }
 static void tm(char *b, int ms) { char n[16]; int s = ms / 1000; b[0] = 0; ustrcat(b, itoa_u(n, (u64)(s / 60)), 16); ustrcat(b, s % 60 < 10 ? ":0" : ":", 16); ustrcat(b, itoa_u(n, (u64)(s % 60)), 16); }
 #define ROW 40
+static void star(Surf *s, int x, int y, u32 c, int full) {     // estrella de 5 puntas, 20 px
+    static const char *SH[10] = { "    #     ", "   ###    ", "   ###    ", "##########", " ######## ", "  ######  ", "  ######  ", " ###  ### ", " ##    ## ", "#        #" };
+    static const char *SO[10] = { "    #     ", "   # #    ", "   # #    ", "###   ### ", " #     #  ", "  #   #   ", "  # # #   ", " # #  # # ", " ##    ## ", "#        #" };
+    for (int r = 0; r < 10; r++) for (int k = 0; k < 10; k++) if ((full ? SH : SO)[r][k] == '#') fill(s, x + k * 2, y + r * 2, 2, 2, c);
+}
 void music_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     struct mus *m = w->state; if (!m) return;
     fill(s, x, y, ww, hh, C_PANEL);
@@ -63,9 +94,16 @@ void music_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     if (m->msg[0]) text(s, &F16, px, py + 40, m->msg, C_ERR);
     // lista
     int ly = y + 176; fill(s, x, ly - 8, ww, 1, C_LINE);
+    {   char t1[32] = "Todas (", t2[32] = "Favoritas (", z[12];
+        ustrcat(t1, itoa_u(z, (u64)(m->view ? m->nall : m->n)), 32); ustrcat(t1, ")", 32); ustrcat(t2, itoa_u(z, (u64)m->nfav), 32); ustrcat(t2, ")", 32);
+        rrect(s, x + 24, ly, 110, 28, 14, m->view == 0 ? C_TXT : C_PANEL2, 255); text_c(s, &F16, x + 79, ly + 5, t1, m->view == 0 ? C_BG : C_TXT);
+        rrect(s, x + 142, ly, 130, 28, 14, m->view == 1 ? C_TXT : C_PANEL2, 255); text_c(s, &F16, x + 207, ly + 5, t2, m->view == 1 ? C_BG : C_TXT);
+        text(s, &F16, x + 290, ly + 5, "Pulsa la estrella para guardar una canción en Favoritas.", C_TXT3);
+        ly += 40; }
+    if (!m->n && m->view == 1) { text(s, &F16, x + 24, ly + 10, "Aún no tienes favoritas. Vuelve a «Todas» y pulsa la estrella de una canción.", C_TXT3); return; }
     if (!m->n) { text(s, &F16, x + 24, ly + 10, "No hay MP3 en tu carpeta. Descarga alguno con Bega Web (se guardan en Descargas)", C_TXT3);
                  text(s, &F16, x + 24, ly + 32, "o ponlos en la carpeta Música.", C_TXT3); return; }
-    int rows = (hh - (ly - y)) / ROW;
+    int rows = (hh - (ly - y)) / ROW;   // (ly ya incluye las pestañas)
     if (m->scroll > m->n - rows) m->scroll = m->n - rows; if (m->scroll < 0) m->scroll = 0;
     for (int i = m->scroll; i < m->n && i - m->scroll < rows; i++) {
         int ry = ly + (i - m->scroll) * ROW; struct fnode *f = fs_node(m->nodes[i]); if (!f) continue;
@@ -73,7 +111,8 @@ void music_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         char n[8]; itoa_u(n, (u64)(i + 1)); text(s, &F16, x + 28, ry + 9, n, C_TXT3);
         text(s, &F16, x + 60, ry + 9, f->name, i == m->cur ? C_TXT : C_TXT2);
         char kb[24], z[16]; ustrcpy(kb, itoa_u(z, (u64)(f->size / 1024)), 24); ustrcat(kb, " KB", 24);
-        text(s, &F16, x + ww - 28 - text_w(&F16, kb), ry + 9, kb, C_TXT3);
+        text(s, &F16, x + ww - 64 - text_w(&F16, kb), ry + 9, kb, C_TXT3);
+        star(s, x + ww - 44, ry + 8, is_fav(f->name) ? 0xFFC107 : C_TXT3, is_fav(f->name));
     }
 }
 static u32 mrng;
@@ -108,7 +147,11 @@ void music_click(struct win *w, int x, int y) {
         else if (x >= bx + 112 && x < bx + 152) { int k = next_of(m); play(m, k >= 0 ? k : 0); }
         else if (x >= bx + 170 && x < bx + 262) m->shuffle = !m->shuffle;
         else if (x >= bx + 270 && x < bx + 380) m->repeat = (m->repeat + 1) % 3;
-    } else if (y >= 176) { int i = m->scroll + (y - 176) / ROW; if (i >= 0 && i < m->n) play(m, i); }
+    } else if (y >= 176 && y < 204) {
+        int v = x >= 24 && x < 134 ? 0 : x >= 142 && x < 272 ? 1 : -1;
+        if (v >= 0 && v != m->view) { m->view = v; m->scroll = 0; rescan(m); }
+    } else if (y >= 216) { int i = m->scroll + (y - 216) / ROW;
+        if (i >= 0 && i < m->n) { if (x >= ww - 56) { struct fnode *f = fs_node(m->nodes[i]); if (f) { fav_toggle(f->name); rescan(m); } } else play(m, i); } }
     damage_win(w);
 }
 void music_tick(struct win *w) {

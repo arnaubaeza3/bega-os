@@ -243,7 +243,21 @@ static void run(struct win *w, struct term *t, const char *c) {
     else if (starts(c, "abrir ")) {
         const char *a = c + 6;
         int id = starts(a, "arch") || starts(a, "fich") ? APP_FILES : starts(a, "aju") || starts(a, "conf") ? APP_SETTINGS : starts(a, "calc") ? APP_CALC : starts(a, "rel") || starts(a, "alar") ? APP_CLOCK : starts(a, "mon") ? APP_MONITOR : starts(a, "mei") ? APP_MEI : starts(a, "ace") ? APP_ABOUT : starts(a, "ter") ? APP_TERMINAL : starts(a, "web") || starts(a, "nav") ? APP_WEB : starts(a, "not") ? APP_NOTES : -1;
-        if (id < 0) tputs(t, "No conozco esa app. Prueba: archivos, ajustes, calculadora, reloj, monitor, mei, web, terminal");
+        if (id < 0) {                                       // si no, por el nombre de la app (sin tildes ni mayúsculas)
+            extern int app_installed(int);
+            for (int k = 0; k < APP_COUNT && id < 0; k++) {
+                const char *nm = apps[k].name; int i = 0, j = 0, ok = 1;
+                while (a[j] && a[j] != ' ' && ok) {
+                    int cn = (u8)nm[i]; if (!cn) { ok = 0; break; }
+                    if (cn == 0xC3) { cn = (u8)nm[i + 1]; i++; cn = cn == 0xA1 || cn == 0x81 ? 'a' : cn == 0xA9 || cn == 0x89 ? 'e' : cn == 0xAD || cn == 0x8D ? 'i' : cn == 0xB3 || cn == 0x93 ? 'o' : cn == 0xBA || cn == 0x9A ? 'u' : cn; }
+                    int ca = (u8)a[j]; if (ca == 0xC3) { ca = (u8)a[j + 1]; j++; ca = ca == 0xA1 ? 'a' : ca == 0xA9 ? 'e' : ca == 0xAD ? 'i' : ca == 0xB3 ? 'o' : ca == 0xBA ? 'u' : ca; }
+                    if ((cn | 32) != (ca | 32)) ok = 0;
+                    i++; j++;
+                }
+                if (ok && j >= 3 && app_installed(k)) id = k;
+            }
+        }
+        if (id < 0) tputs(t, "No conozco esa app. Prueba: archivos, música, agenda, notas, editor, reloj, monitor, web...");
         else win_open(id);
     } else if (starts(c, "permisos")) {
         tputs(t, "La interfaz tiene estos permisos (handles):");
