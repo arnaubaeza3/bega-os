@@ -717,6 +717,13 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Avisos y alarmas** en una columna propia, con el tiempo que falta y una × para cancelarlos.
 - El Reloj es más ancho (860×560) para que quepa todo.
 
+### Versión 0.69 — Notas ✅
+
+- App nueva **Notas**: notas rápidas que se guardan solas, cada una como archivo en `~/Notas`.
+- La primera línea es el título (en grande) y da nombre a la nota en la lista; las más recientes arriba.
+- **Buscar** filtra las notas por lo que contienen; **Borrar** pide confirmación con un segundo clic.
+- Ctrl+C copia la nota entera. Se abre desde el dock, el lanzador, `abrir notas` en la Terminal o «abre notas» a Mei.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
