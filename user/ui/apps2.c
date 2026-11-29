@@ -89,6 +89,7 @@ void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         text(s, &F16, px + pw - text_w(&F16, b), ly + 8, b, C_TXT3);
         return;
     }
+    button(s, px + pw - 150, ly + 2, 150, 30, "Abrir en Editor", 0);
     int yy = ly + 40, maxy = y + hh - 22, cw = 0, k = 0; char line[160];
     const char *d = sn->data ? sn->data : "";
     for (int i = 0; ; i++) {
@@ -108,6 +109,8 @@ void files_click(struct win *w, int x, int y) {
         else if (inr(x, y, 100, 10, 92, 32)) { f->dir = fs_home(); f->sel = -1; f->scroll = 0; }
         damage_win(w); return;
     }
+    { struct fnode *sn = fs_node(f->sel); int pw = w->w - 2 - FLIST_W - 24;
+      if (sn && !sn->dir && !is_image(sn) && inr(x, y, FLIST_W + 12 + pw - 150, 62, 150, 30)) { editor_open_node(f->sel); return; } }
     if (x < FLIST_W) {
         int i = f->scroll + (y - 60) / FROW;
         if (y >= 60 && i >= 0 && i < f->nk) {

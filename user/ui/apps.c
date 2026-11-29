@@ -20,6 +20,7 @@ const struct app apps[APP_COUNT] = {
     [APP_FILES]    = { "Archivos", "Leer y escribir tus archivos\nSin red", 860, 560, files_open, files_draw, 0, 0, files_click, files_scroll },
     [APP_SETTINGS] = { "Ajustes", "Cambiar el fondo y el escritorio\nLeer el estado del sistema\nCrear usuarios (con tu contraseña)\nBloquear, reiniciar o apagar (si se lo pides)", 760, 640, settings_open, settings_draw, settings_key, 0, settings_click, 0 },
     [APP_CALC]     = { "Calculadora", "Nada: solo hace cuentas", 340, 520, calc_open, calc_draw, calc_key, 0, calc_click, 0 },
+    [APP_EDITOR]   = { "Editor", "Leer y escribir tus archivos de texto\nSin red", 900, 620, editor_open, editor_draw, editor_key, 0, editor_click, editor_scroll },
     [APP_CLOCK]    = { "Reloj", "Leer la hora\nPoner avisos con Mei", 520, 470, clock_open, clock_draw, 0, clock_tick, clock_click, 0 },
 };
 

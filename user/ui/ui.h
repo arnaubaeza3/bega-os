@@ -92,7 +92,7 @@ void date_str(char *out);
 u64  ui_now_secs(void);
 
 // ---- Ventanas y apps (main.c / apps.c) ----
-enum { APP_TERMINAL, APP_MONITOR, APP_MEI, APP_ABOUT, APP_WEB, APP_FILES, APP_SETTINGS, APP_CALC, APP_CLOCK, APP_COUNT };
+enum { APP_TERMINAL, APP_MONITOR, APP_MEI, APP_ABOUT, APP_WEB, APP_FILES, APP_SETTINGS, APP_CALC, APP_CLOCK, APP_EDITOR, APP_COUNT };
 struct win;
 struct app {
     const char *name, *perms;              // nombre y permisos que usa (inspector)
@@ -151,6 +151,7 @@ void about_draw(struct win *w, Surf *s, int x, int y, int ww, int hh);
 void *ui_alloc(u64 size);
 void files_open(struct win *w); void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void files_click(struct win *w, int x, int y); void files_scroll(struct win *w, int d);
 void settings_open(struct win *w); void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void settings_click(struct win *w, int x, int y); void settings_key(struct win *w, int cp, int code);
+void editor_open(struct win *w); void editor_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void editor_key(struct win *w, int cp, int code); void editor_click(struct win *w, int x, int y); void editor_scroll(struct win *w, int d); void editor_open_node(int node);
 void calc_open(struct win *w); void calc_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void calc_click(struct win *w, int x, int y); void calc_key(struct win *w, int cp, int code);
 void clock_open(struct win *w); void clock_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void clock_click(struct win *w, int x, int y); void clock_tick(struct win *w);
 void web_open(struct win *w);

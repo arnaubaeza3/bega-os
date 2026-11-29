@@ -897,6 +897,7 @@ void present(void) {
 static const char *km_n = "\0\0" "1234567890'\xA1" "\0\0" "qwertyuiop`+" "\0\0" "asdfghjkl\xF1\xB4\xBA" "\0\xE7" "zxcvbnm,.-";
 static const char *km_s = "\0\0" "!\"\xB7$%&/()=?\xBF" "\0\0" "QWERTYUIOP^*" "\0\0" "ASDFGHJKL\xD1\xA8\xAA" "\0\xC7" "ZXCVBNM;:_";
 static int shift, ctrl, altgr, caps, alt;
+int ui_ctrl;
 static int keymap(int code) {
     if (code == 57) return ' ';
     if (code == 86) return shift ? '>' : '<';
@@ -1010,7 +1011,7 @@ static void on_key(int code, int val) {
     }
     if (super_down && val) { super_used = 1; if (code != 42 && code != 54 && code != 29 && code != 97) return; }
     if (code == 42 || code == 54) { shift = val != 0; return; }
-    if (code == 29 || code == 97) { ctrl = val != 0; return; }
+    if (code == 29 || code == 97) { ctrl = val != 0; ui_ctrl = ctrl; return; }
     if (code == 100) { altgr = val != 0; return; }
     if (code == 56) { alt = val != 0; return; }
     if (!val) return;
