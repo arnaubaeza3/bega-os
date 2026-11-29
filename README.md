@@ -574,6 +574,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - Las carpetas personales nuevas traen ya la carpeta **Música**.
 - En Bega Web, un MP3 que la web manda **como descarga** (`Content-Disposition: attachment`) se guarda en Descargas en vez de reproducirse, y aparece en Música.
 
+### Versión 0.44 — Agenda (y Mei la conoce) ✅
+- **Nueva app Agenda** (`user/ui/calendar.c`): calendario del mes (semana de lunes a domingo, hoy marcado, puntito en los días con citas), lista de citas del día elegido, **nueva cita** con hora y título (Tab cambia de campo, Intro guarda; "1030" o "10:30"), y borrar con ×. Se guarda en tu carpeta (`.agenda`).
+- **Aviso a la hora de cada cita** en el centro de notificaciones.
+- **Mei**: «¿qué tengo hoy?» o «mi agenda» te lee las citas del día.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
