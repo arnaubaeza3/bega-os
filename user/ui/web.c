@@ -1777,6 +1777,26 @@ static void build_req(void) {
     W->reqlen = ustrlen(q);
 }
 static int fail_load(const char *title, const char *msg) { stop_load(); show_error(title, msg, 0, 0); set_status("Error"); wdamage(); return 0; }
+// Raíces que el usuario añade a mano: certificados (.der, .crt o .pem) en ~/.raices
+static int b64v(int c) { return c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1; }
+void load_user_roots(void) {
+    static u8 der[8][2048]; static struct root_ca r[8]; static char nm[8][48]; int n = 0;
+    int d = fs_lookup(fs_home(), ".raices"); if (d < 0) { x509_user_roots(r, 0); return; }
+    int k[16]; int nk = fs_children(d, k, 16);
+    for (int i = 0; i < nk && n < 8; i++) {
+        struct fnode *f = fs_node(k[i]); if (!f || f->dir || !f->data) continue;
+        int len = 0;
+        if (f->size > 10 && f->data[0] == '-') {                  // PEM: base64 entre las líneas -----
+            int i0 = 0; while (i0 < f->size && f->data[i0] != '\n') i0++;
+            int acc = 0, bits = 0;
+            for (int j = i0; j < f->size && f->data[j] != '-' && len < 2048; j++) { int v = b64v((u8)f->data[j]); if (v < 0) continue; acc = acc << 6 | v; bits += 6; if (bits >= 8) { bits -= 8; der[n][len++] = (u8)(acc >> bits); } }
+        } else { len = f->size < 2048 ? f->size : 0; for (int j = 0; j < len; j++) der[n][j] = (u8)f->data[j]; }
+        static struct x509 c; if (!len || !x509_parse(der[n], len, &c) || !c.spki) continue;
+        x509_who(&c, nm[n], 48);
+        r[n].name = nm[n]; r[n].subj = c.subject; r[n].sl = c.subjectlen; r[n].spki = c.spki; r[n].kl = c.spkilen; n++;
+    }
+    x509_user_roots(r, n);
+}
 // Identidad de la web: el certificado tiene que ser para este nombre y estar en sus fechas.
 static struct certinfo page_cert;                      // el de la página mostrada (para el candado)
 static int cert_check(void) {
@@ -2098,6 +2118,7 @@ int web_poll(void) {
         if (W->https) {
             u8 rnd[64]; bega_net_random(H_NET, rnd, 64);
             { extern u64 ui_wall_secs(void); W->tls->now = (i64)ui_wall_secs(); }
+            load_user_roots();
             tls_start(W->tls, W->host, rnd);
             W->lstate = L_TLS; set_status("Cifrando la conexión...");
             flush_out();
@@ -2378,7 +2399,7 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     }
     int tx = bx + 16;
     int bpage = !W->editing && !W->home && pfx(W->url, "bega:");
-    if (!W->editing && !W->home && !bpage) { lock_icon(s, tx, y + 20, W->secure_page ? C_TXT2 : C_ERR, W->secure_page); tx += 20; }
+    if (!W->editing && !W->home && !bpage) { lock_icon(s, tx, y + 20, !W->secure_page ? C_ERR : page_cert.trusted ? 0x4ADE80 : 0xF5A524, W->secure_page); tx += 20; }
     int status_w = W->status[0] && !W->editing ? text_w(&F16, W->status) + 18 : 0;
     int maxw = bw - (tx - bx) - 18 - status_w;
     if (W->editing && !W->home) {
@@ -2528,7 +2549,8 @@ void web_click(struct win *w, int x, int y) {
             char b[200] = "Emitido por "; ustrcat(b, page_cert.issuer[0] ? page_cert.issuer : "?", 200);
             if (page_cert.not_after) { i64 d = page_cert.not_after / 86400; extern void civil_date(i64, char *, int); char ds[24]; civil_date(d, ds, 24); ustrcat(b, " · válido hasta el ", 200); ustrcat(b, ds, 200); }
             if (page_cert.nchain > 1 && page_cert.chain_ok > 0) { ustrcat(b, " · cadena comprobada: ", 200); for (int i = 1; i < page_cert.nchain; i++) { if (i > 1) ustrcat(b, " ← ", 200); ustrcat(b, page_cert.chain[i], 200); } }
-            ustrcat(b, ". Nombre y fechas comprobados; la cadena hasta la raíz, aún no.", 200);
+            if (page_cert.trusted) { ustrcpy(t, "Conexión segura · verificada por ", 96); ustrcat(t, page_cert.root, 96); }
+            else { ustrcpy(t, "Conexión cifrada, pero sin verificar", 96); ustrcat(b, ". Ninguna autoridad de confianza respalda este certificado.", 200); }
             notify(t, b);
         }
         else if (x >= 118 && !W->editing) start_edit();

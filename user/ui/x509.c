@@ -137,6 +137,9 @@ static void spki(struct der s, struct pubkey *k) {               // SubjectPubli
         if (k->curve) { k->type = K_EC; k->q = bits.p; k->qlen = bits.n; }
     }
 }
+int x509_spki(const u8 *der, int len, struct pubkey *k) {        // SubjectPublicKeyInfo suelto (el de una raíz)
+    struct der d = { der, len }, s; int t; if (!der_next(&d, &t, &s) || t != 0x30) return 0; spki(s, k); return k->type != K_NONE;
+}
 int x509_parse(const u8 *der, int len, struct x509 *c) {
     for (int i = 0; i < (int)sizeof *c; i++) ((u8 *)c)[i] = 0;
     struct der d = { der, len }, cert, tbs, x, alg, sig; int t;
@@ -155,7 +158,8 @@ int x509_parse(const u8 *der, int len, struct x509 *c) {
     const u8 *ip = tbs.p; if (!der_next(&tbs, &t, &is)) return 0; c->issuer = ip; c->issuerlen = (int)(is.p + is.n - ip);
     if (!der_next(&tbs, &t, &va)) return 0;
     const u8 *sp = tbs.p; if (!der_next(&tbs, &t, &su)) return 0; c->subject = sp; c->subjectlen = (int)(su.p + su.n - sp);
-    if (!der_next(&tbs, &t, &pk) || t != 0x30) return 0;
+    const u8 *kp = tbs.p; if (!der_next(&tbs, &t, &pk) || t != 0x30) return 0;
+    c->spki = kp; c->spkilen = (int)(pk.p + pk.n - kp);
     spki(pk, &c->key);
     while (der_next(&tbs, &t, &x)) {                              // extensiones: ¿es una autoridad (CA)?
         if (t != 0xA3) continue;
@@ -193,19 +197,51 @@ static i64 cert_time(const u8 *der, int len, int which) {
     if (!der_next(&va, &t, &tm)) return 0; if (which && !der_next(&va, &t, &tm)) return 0;
     return der_time(t, tm);
 }
+static struct root_ca uroots[8]; static int nuser;
+void x509_user_roots(const struct root_ca *r, int n) { nuser = n > 8 ? 8 : n; for (int i = 0; i < nuser; i++) uroots[i] = r[i]; }
+static int mcmp(const u8 *a, const u8 *b, int n) { for (int i = 0; i < n; i++) if (a[i] != b[i]) return 1; return 0; }
 static void sset(char *d, int max, const char *s) { int k = 0; while (s[k] && k < max - 1) { d[k] = s[k]; k++; } d[k] = 0; }
+// ¿Es «c» una raíz de confianza (misma clave) o la firmó una? Devuelve el índice de la raíz o -1.
+static int by_root(const struct x509 *c) {
+    for (int r = 0; r < NROOTS + nuser; r++) {
+        const struct root_ca *R = r < NROOTS ? &ROOTS[r] : &uroots[r - NROOTS];
+        int same = c->subjectlen == R->sl; for (int k = 0; same && k < R->sl; k++) if (c->subject[k] != R->subj[k]) same = 0;
+        if (same) {                                               // el servidor mandó la raíz: tiene que ser la misma clave
+            struct pubkey pk;
+            if (x509_spki(R->spki, R->kl, &pk) && pk.type == c->key.type &&
+                (pk.type == K_RSA ? pk.nlen == c->key.nlen && !mcmp(pk.n, c->key.n, pk.nlen) : pk.qlen == c->key.qlen && !mcmp(pk.q, c->key.q, pk.qlen))) return r;
+            continue;
+        }
+        int iss = c->issuerlen == R->sl; for (int k = 0; iss && k < R->sl; k++) if (c->issuer[k] != R->subj[k]) iss = 0;
+        if (!iss) continue;
+        static struct x509 rc; for (int k = 0; k < (int)sizeof rc; k++) ((u8 *)&rc)[k] = 0;
+        rc.subject = R->subj; rc.subjectlen = R->sl;
+        if (x509_spki(R->spki, R->kl, &rc.key) && x509_signed_by(c, &rc)) return r;
+    }
+    return -1;
+}
+// La cadena que mandó el servidor, de la web hacia arriba: cada certificado firmado por el siguiente
+// (los de en medio, autoridades) hasta llegar a uno que firma una raíz de confianza. Lo que el servidor
+// mande de más por encima de ese punto (raíces viejas, firmas cruzadas caducadas) no cuenta.
 void x509_chain(const u8 *buf, const int *off, const int *len, int n, i64 now, struct certinfo *ci) {
-    static struct x509 c[4]; ci->nchain = 0; ci->chain_ok = 1; ci->chain_err[0] = 0;
+    static struct x509 c[4]; ci->nchain = 0; ci->chain_ok = 1; ci->chain_err[0] = 0; ci->trusted = 0; ci->root[0] = 0;
     for (int i = 0; i < n && i < 4; i++) {
-        if (!x509_parse(buf + off[i], len[i], &c[i])) { ci->chain_ok = -1; sset(ci->chain_err, 80, "No se puede leer un certificado de la cadena"); return; }
+        if (!x509_parse(buf + off[i], len[i], &c[i])) break;      // uno ilegible: la cadena acaba aquí
         x509_who(&c[i], ci->chain[i], 48); ci->nchain = i + 1;
     }
-    for (int i = 0; i + 1 < ci->nchain; i++) {
+    if (!ci->nchain) { ci->chain_ok = -1; sset(ci->chain_err, 80, "No se puede leer el certificado"); return; }
+    for (int i = 0; i < ci->nchain; i++) {
+        if (i > 0 && now > 1700000000) {                         // fechas de los de arriba (el de la web lo mira web.c)
+            i64 a = cert_time(buf + off[i], len[i], 0), b = cert_time(buf + off[i], len[i], 1);
+            if ((b && now > b) || (a && now + 86400 < a)) { if (i >= 1) { ci->nchain = i; } break; }   // caducado: no se sigue subiendo
+        }
+        int r = by_root(&c[i]);
+        if (r >= 0) { ci->trusted = 1; ci->nchain = i + 1; sset(ci->root, 48, r < NROOTS ? ROOTS[r].name : uroots[r - NROOTS].name); return; }
+        if (i + 1 >= ci->nchain) break;
+        if (!x509_signed_by(&c[i], &c[i + 1])) {                 // el de arriba no firmó a este
+            if (i == 0) { ci->chain_ok = -1; sset(ci->chain_err, 80, "La firma de la cadena no cuadra"); return; }
+            ci->nchain = i + 1; break;                            // (por encima de la intermedia: certificados de más)
+        }
         if (!c[i + 1].is_ca) { ci->chain_ok = -2; sset(ci->chain_err, 80, "Un certificado intermedio no es una autoridad"); return; }
-        if (!x509_signed_by(&c[i], &c[i + 1])) { ci->chain_ok = -1; sset(ci->chain_err, 80, "La firma de la cadena no cuadra"); return; }
-    }
-    if (now > 1700000000) for (int i = 1; i < ci->nchain; i++) {
-        i64 a = cert_time(buf + off[i], len[i], 0), b = cert_time(buf + off[i], len[i], 1);
-        if ((b && now > b) || (a && now + 86400 < a)) { ci->chain_ok = -3; sset(ci->chain_err, 80, "Un certificado de la cadena está caducado"); return; }
     }
 }
