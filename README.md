@@ -1164,6 +1164,15 @@ Tercera versión de **pulido**, a partir de un fallo de las pruebas de la 0.97:
 - **YouTube: botón «Iniciar sesión»** arriba a la derecha, que abre el inicio de sesión de Google.
 - Bega Render: el fondo de los elementos en línea (`<code>`, `<mark>`, etiquetas…) se pinta debajo del texto; antes lo tapaba y se veían cajas vacías.
 
+### Versión 1.5 — YouTube: peticiones arregladas y menos tirones ✅
+
+- **Arreglado el error `manifest.net.connect` de YouTube**: las peticiones de la página con muchas cabeceras (las de YouTube llevan `x-goog-visitor-id` y otras) se cortaban a 600 caracteres a mitad de una cabecera y el servidor respondía «400 Bad Request». Ahora caben 4 KB y nunca se parte una cabecera.
+- **Direcciones largas**: las de los vídeos (`googlevideo.com/videoplayback?...`) pasan de 1.000 caracteres y se cortaban a 400. Ahora llegan enteras (hasta 4 KB), también en las redirecciones.
+- **Respuestas sin cuerpo** (204, 304): se dan por terminadas al llegar las cabeceras; antes se esperaba al cierre de la conexión y se acababan dando por fallidas.
+- **4 peticiones a la vez** desde el JavaScript de la página (antes, de una en una: una lenta bloqueaba a todas).
+- **Menos tirones con páginas pesadas**: los temporizadores de la página se ejecutan como mucho ~12 ms por fotograma y, si volver a maquetar la página es lento, se espera más entre una vez y la siguiente.
+- El registro del sistema anota cada petición de la página (`net: POST 200 ...`) y, si falla, el principio de la respuesta.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
