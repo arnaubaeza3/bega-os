@@ -1137,6 +1137,14 @@ Tercera versión de **pulido**, a partir de un fallo de las pruebas de la 0.97:
 - **Los MP4 suenan**: el reproductor de Bega Web lee la pista de sonido, la decodifica y sincroniza las imágenes con el reloj de la tarjeta de sonido.
 - **Lector de MP4 nuevo**: entiende también los MP4 por fragmentos (los del streaming), las listas de edición y el orden de presentación con fotogramas B. Es la base para Media Source Extensions, el siguiente paso hacia YouTube.
 
+### Versión 1.2 — MSE: vídeo por streaming y el reproductor de YouTube ✅
+
+- **Vídeo por streaming (MSE) propio**: `MediaSource`, `SourceBuffer` y `<video>` con su API completa (tiempo, pausa, saltos, esperas, eventos `playing`/`waiting`/`seeked`/`ended`...). Los trozos de MP4 que mete la página van al lector de MP4, al decodificador H.264 y al AAC de Bega; el sonido manda el reloj y la imagen espera si faltan datos. Cambios de calidad a mitad de vídeo y quitar lo ya visto (`remove`) incluidos.
+- **Red binaria en JavaScript**: `fetch`/`XMLHttpRequest` reciben y envían bytes (`arrayBuffer`, `Blob`, `response.body`, cuerpos gzip o protobuf), con `Request`, `AbortController`/`AbortSignal`, `MessageChannel` y `postMessage`.
+- **Scripts añadidos por la página** (`createElement('script')`): se descargan y se ejecutan, como hacen YouTube y muchas webs para cargar sus módulos.
+- **Reproductor oficial de YouTube**: en la vista de un vídeo, al pulsar la miniatura se abre el reproductor de YouTube (`/embed`) y Bega lo ejecuta como un navegador. Bega Web se identifica ante YouTube con la cabecera `Referer` de app de escritorio (`https://io.github.arnaubaeza3.bega/`), como pide YouTube en sus requisitos. El reproductor ya arranca, pide el vídeo y abre el MediaSource de Bega; que YouTube sirva el vídeo depende de su servidor (en la red de pruebas lo rechazó, igual que a Chrome).
+- Errores de promesas sin capturar y mensajes de la consola de las webs van al registro del sistema.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
