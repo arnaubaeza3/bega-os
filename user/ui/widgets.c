@@ -9,6 +9,7 @@
 //   Mei         — avisos con su cuenta atrás y notas. Clic: abrir Mei.
 // Se redibujan solo cuando cambia algo, y el tiempo se descarga sin bloquear.
 #include "ui.h"
+#include "fs.h"
 
 #define H_NET H_NET_
 #define WX 28
@@ -60,6 +61,27 @@ static struct {
     char raw[1024]; int len;
     char place[48], temp[16], cond[64], feels[16], hum[16];
 } wx;
+// Tu ciudad (Mei: «mi ciudad es Bilbao»): se guarda en ~/.ciudad. Sin ella, wttr.in adivina por la red.
+static char wx_city[64]; static int wx_city_loaded;
+static void city_load(void) {
+    if (wx_city_loaded) return; wx_city_loaded = 1;
+    int f = fs_lookup(fs_home(), ".ciudad"); struct fnode *n = f >= 0 ? fs_node(f) : 0;
+    if (n && n->data) { int k = 0; for (int i = 0; i < n->size && k < 63 && n->data[i] != '\n'; i++) wx_city[k++] = n->data[i]; wx_city[k] = 0; }
+}
+void weather_set_city(const char *c) {
+    ustrcpy(wx_city, c, 64); wx_city_loaded = 1;
+    int h = fs_home(), e; int f = fs_lookup(h, ".ciudad"); if (f < 0) f = fs_create(h, ".ciudad", 0, &e);
+    if (f >= 0) { fs_write(f, wx_city, ustrlen(wx_city), 0); fs_mark_dirty(); }
+    if (wx.st != 1) { wx.st = 0; wx.next = 0; }
+}
+int weather_info(char *out, int max) {                    // para Mei
+    if (wx.st != 2) { ustrcpy(out, wx.st == 1 ? "Estoy mirando el tiempo, pregúntame en unos segundos." : "Ahora mismo no puedo saber el tiempo (¿hay red?).", max); return 0; }
+    ustrcpy(out, "En ", max); ustrcat(out, wx.place, max); ustrcat(out, " hace ", max); ustrcat(out, wx.temp, max);
+    ustrcat(out, " y está ", max); { char c[64]; ustrcpy(c, wx.cond, 64); if (c[0] >= 'A' && c[0] <= 'Z') c[0] += 32; ustrcat(out, c, max); }
+    ustrcat(out, ". Sensación de ", max); ustrcat(out, wx.feels, max); ustrcat(out, ", humedad ", max); ustrcat(out, wx.hum, max); ustrcat(out, ".", max);
+    return 1;
+}
+const char *weather_cond(void) { return wx.st == 2 ? wx.cond : ""; }
 static void wx_parse(void) {
     wx.raw[wx.len] = 0;
     char *b = 0;
@@ -103,9 +125,16 @@ static int wx_poll(void) {
         i64 st = bega_net_state(H_NET, wx.sock);
         if (st == 0) return 1;
         if (st < 0) goto fail;
-        static const char req[] = "GET /?format=%25l%7C%25t%7C%25C%7C%25f%7C%25h&lang=es&m HTTP/1.1\r\nHost: wttr.in\r\n"
-                                  "User-Agent: curl/8.0 (Bega OS)\r\nAccept: text/plain\r\nConnection: close\r\n\r\n";
-        bega_net_send(H_NET, wx.sock, req, sizeof req - 1);
+        city_load();
+        static char req[400]; int k = 0; const char *a = "GET /";
+        while (*a) req[k++] = *a++;
+        for (int i = 0; wx_city[i] && k < 200; i++) { u8 c = (u8)wx_city[i];               // la ciudad, con %XX
+            if (c == ' ') req[k++] = '+';
+            else if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-') req[k++] = (char)c;
+            else { req[k++] = '%'; req[k++] = "0123456789ABCDEF"[c >> 4]; req[k++] = "0123456789ABCDEF"[c & 15]; } }
+        a = "?format=%25l%7C%25t%7C%25C%7C%25f%7C%25h&lang=es&m HTTP/1.1\r\nHost: wttr.in\r\nUser-Agent: curl/8.0 (Bega OS)\r\nAccept: text/plain\r\nConnection: close\r\n\r\n";
+        while (*a) req[k++] = *a++;
+        bega_net_send(H_NET, wx.sock, req, (u64)k);
         wx.phase = 2; return 1;
     }
     for (;;) {

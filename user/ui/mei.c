@@ -315,6 +315,19 @@ static int actions(const char *q, char *out, int max) {
         if (m > 0 && (has(q, "minutos") || has(q, "min"))) { ui_set_autolock(m); char n2[12]; ustrcpy(out, "Vale: se bloqueará tras ", max); ustrcat(out, itoa_u(n2, (u64)m), max); ustrcat(out, m == 1 ? " minuto sin usarla." : " minutos sin usarla.", max); return 1; }
         extern void ui_system(int); ui_system(0); ustrcpy(out, "Pantalla bloqueada.", max); return 1;
     }
+    // el tiempo: «¿qué tiempo hace?», «¿hace frío?», «mi ciudad es Bilbao», «el tiempo en Bilbao»
+    { extern int weather_info(char *, int); extern void weather_set_city(const char *); extern const char *weather_cond(void);
+      const char *c = 0;
+      if ((c = after_word(q, "mi ciudad es")) || (c = after_word(q, "vivo en")) || (c = after_word(q, "el tiempo en")) || (c = after_word(q, "que tiempo hace en"))) {
+          if (*c) { char cc[64]; ustrcpy(cc, c, 64); if (cc[0] >= 'a' && cc[0] <= 'z') cc[0] -= 32; weather_set_city(cc);
+              ustrcpy(out, "Hecho: miro el tiempo de ", max); ustrcat(out, cc, max); ustrcat(out, ". En unos segundos lo tienes en el widget (pregúntame «¿qué tiempo hace?»).", max); return 1; } }
+      if (has(q, "que tiempo") || has(q, "tiempo hace") || has(q, "temperatura") || has(q, "hace frio") || has(q, "hace calor") || has(q, "llueve") || has(q, "llover") || has(q, "paraguas")) {
+          char w[200]; int ok = weather_info(w, 200); ustrcpy(out, w, max);
+          if (ok && (has(q, "llueve") || has(q, "llover") || has(q, "paraguas"))) { const char *cd = weather_cond(); int rain = 0;
+              for (int i = 0; cd[i]; i++) if ((cd[i] | 32) == 'l' && (cd[i + 1] | 32) == 'l' && (cd[i + 2] | 32) == 'u') rain = 1;
+              ustrcat(out, rain ? " Sí, coge paraguas." : " No parece que llueva.", max); }
+          return 1; }
+    }
     if (has(q, "luz nocturna") || has(q, "modo noche") || has(q, "luz calida")) {
         extern void ui_set_night(int); int off = has(q, "quita") || has(q, "desactiva") || has(q, "apaga"), aut = has(q, "automatica") || has(q, "auto");
         ui_set_night(off ? 0 : aut ? 2 : 1);
