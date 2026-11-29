@@ -677,6 +677,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Resumen del día**: «resumen», «¿qué hay hoy?» o «mi día» junta la fecha, el tiempo de tu ciudad, tus citas de hoy, el próximo aviso y cuántas notas tienes.
 - Las respuestas de Mei pueden ser más largas (hasta 320 caracteres) para que el resumen quepa entero.
 
+### Versión 0.62 — Música: aleatorio, repetir y saltar ✅
+- **Aleatorio** y **Repetir** (todo / una canción) con botones en Música; Mei: «modo aleatorio».
+- **Clic en la barra de progreso** para saltar a ese punto de la canción. Con el teclado: espacio pausa o sigue, flechas izquierda y derecha saltan 10 segundos, arriba y abajo cambian de canción.
+- **El lanzador ya no distingue tildes**: «musica» encuentra Música y «imagenes» la carpeta Imágenes.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
