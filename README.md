@@ -877,6 +877,14 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - Cuenta los movimientos y te avisa al ganar con el tiempo que has tardado; N empieza otra partida.
 - Se instala desde la Tienda o diciéndole a Mei «instala solitario». Tiene su propio icono.
 
+### Versión 0.87 — Pantalla de bloqueo con avisos y música ✅
+
+La pantalla de bloqueo ya no es solo una contraseña:
+
+- **Notificaciones mientras no estabas**: si llega algo con el equipo bloqueado (un recordatorio de Mei, un aviso de la Agenda…), aparece abajo a la izquierda con la hora («ahora», «3 min»). Se ven las tres últimas y el total.
+- **Música en la pantalla de bloqueo**: si hay una canción sonando o en pausa, una tarjeta con el nombre, la barra de progreso y los botones ⏯ y ⏭, sin tener que desbloquear.
+- **La sesión sigue viva bloqueada**: antes, con el equipo bloqueado, los recordatorios de Mei, los avisos de la Agenda y el paso a la siguiente canción esperaban a que entraras. Ahora siguen funcionando.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
