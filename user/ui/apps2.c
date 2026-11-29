@@ -510,10 +510,10 @@ void clock_key(struct win *w, int cp, int code) {
 }
 
 // =================== Ajustes ===================
-struct settings { int tab, focus; char name[32], pw[64], adm[64]; int nl, pl, al; char msg[80]; u32 mcol; };
+struct settings { int tab, focus; char name[32], pw[64], adm[64]; int nl, pl, al; char msg[80]; u32 mcol; int empty_confirm; };
 void settings_open(struct win *w) { if (!w->state) w->state = ui_alloc(sizeof(struct settings)); }
-static const char *TABS[] = { "Apariencia", "Escritorio", "Sistema", "Red", "Privacidad", "Usuarios" };
-#define NTABS 6
+static const char *TABS[] = { "Apariencia", "Escritorio", "Sistema", "Red", "Privacidad", "Usuarios", "Almacenamiento" };
+#define NTABS 7
 int ui_user_add(const char *admin, const char *name, const char *pw);
 int ui_user_del(const char *admin, int idx);
 int ui_users(const char **names);
@@ -526,6 +526,10 @@ static void field(Surf *s, int x, int y, int w, const char *label, const char *v
 }
 static const char *WALLS[] = { "Grafito", "Noche", "Aurora", "Atardecer", "Bosque" };
 static const u32 WALLC[] = { 0x2A2A2F, 0x1E2A4A, 0x1F3D3A, 0x4A2A2A, 0x22351F };
+static int tree_size(int node) {                                   // bytes de un archivo o de todo lo que hay en una carpeta
+    struct fnode *n = fs_node(node); if (!n) return 0; if (!n->dir) return n->size;
+    int k[160], t = 0, c = fs_children(node, k, 160); for (int i = 0; i < c; i++) t += tree_size(k[i]); return t;
+}
 void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     struct settings *st = w->state;
     fill(s, x, y, ww, hh, C_PANEL);
@@ -583,6 +587,34 @@ void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
             text(s, &F16, px, py, b, C_TXT2); py += 26;
         } else { text(s, &F16, px, py, "Esperando dirección IP (DHCP)...", C_TXT2); py += 26; }
         text(s, &F16, px, py + 10, "Bega usa su propia pila TCP/IP (DHCP, DNS, TCP, TLS 1.3).", C_TXT3);
+    } else if (st->tab == 6) {                                        // Almacenamiento: qué ocupa cada carpeta
+        int fi, di, by; int used = fs_count(&fi, &di, &by);
+        ustrcpy(b, itoa_u(n, (u64)(used / 1024)), 128); ustrcat(b, " KB usados de 4096 KB", 128); text(s, &B16, px, py, b, C_TXT); py += 30;
+        int bw = ww - (px - x) - 30; rrect(s, px, py, bw, 14, 7, C_PANEL2, 255);
+        int f = (int)((long)bw * used / (4096 * 1024)); if (f > bw) f = bw; if (f > 0) rrect(s, px, py, f < 14 ? 14 : f, 14, 7, used > 3500 * 1024 ? C_ERR : accent == C_TXT ? C_TXT2 : accent, 255);
+        py += 34;
+        ustrcpy(b, itoa_u(n, (u64)fi), 128); ustrcat(b, " archivos · ", 128); ustrcat(b, itoa_u(n, (u64)di), 128); ustrcat(b, " carpetas", 128); text(s, &F16, px, py, b, C_TXT3); py += 36;
+        text(s, &B16, px, py, "Por carpeta (en tu carpeta personal)", C_TXT); py += 30;
+        int k[160]; int nk = fs_children(fs_home(), k, 160), sz[160], ord[160], no = 0, mx = 1;
+        for (int i = 0; i < nk; i++) { sz[i] = tree_size(k[i]); if (sz[i] > mx) mx = sz[i]; }
+        for (int i = 0; i < nk; i++) { int j = no; while (j > 0 && sz[ord[j - 1]] < sz[i]) { ord[j] = ord[j - 1]; j--; } ord[j] = i; no++; }
+        for (int r = 0; r < no && r < 8; r++) {
+            int i = ord[r]; struct fnode *nd = fs_node(k[i]);
+            text(s, &F16, px, py, nd->name, C_TXT2);
+            int gx = px + 170, gw = bw - 170 - 90;
+            rrect(s, gx, py + 6, gw, 8, 4, C_PANEL2, 255);
+            int g = (int)((long)gw * sz[i] / mx); if (g > 0) rrect(s, gx, py + 6, g < 8 ? 8 : g, 8, 4, C_TXT2, 255);
+            ustrcpy(b, sz[i] < 1024 ? itoa_u(n, (u64)sz[i]) : itoa_u(n, (u64)((sz[i] + 512) / 1024)), 128); ustrcat(b, sz[i] < 1024 ? " B" : " KB", 128);
+            text(s, &F16, px + bw - text_w(&F16, b), py, b, C_TXT3);
+            py += 28;
+        }
+        py += 14;
+        int t = fs_lookup(fs_home(), "Papelera"), tn = 0; if (t >= 0) { int kk[160]; tn = fs_children(t, kk, 160); }
+        ustrcpy(b, "Papelera: ", 128); ustrcat(b, itoa_u(n, (u64)tn), 128); ustrcat(b, tn == 1 ? " elemento" : " elementos", 128);
+        text(s, &F16, px, py + 8, b, C_TXT2);
+        button(s, px + 200, py, 170, 36, st->empty_confirm ? "¿Seguro? Pulsa otra vez" : "Vaciar Papelera", st->empty_confirm);
+        button(s, px + 380, py, 130, 36, "Guardar ahora", 0);
+        if (st->msg[0] && st->tab == 6) text(s, &F16, px, py + 50, st->msg, C_TXT2);
     } else if (st->tab == 5) {
         const char *nm[12]; int n = ui_users(nm);
         for (int i = 0; i < n; i++) {
@@ -652,6 +684,17 @@ void settings_click(struct win *w, int x, int y) {
             if (r == 0) { st->nl = st->pl = 0; st->name[0] = 0; }
             for (int i = 0; i < 64; i++) { ((volatile char *)st->pw)[i] = 0; ((volatile char *)st->adm)[i] = 0; } st->pl = st->al = 0;
         }
+    }
+    else if (st->tab == 6) {
+        int fi, di, by; fs_count(&fi, &di, &by);
+        int k[160]; int nk = fs_children(fs_home(), k, 160); int rows = nk < 8 ? nk : 8;
+        int yy = py + 30 + 34 + 36 + 30 + rows * 28 + 14;
+        if (inr(x, y, px + 200, yy, 170, 36)) {
+            if (!st->empty_confirm) st->empty_confirm = 1;
+            else { int t = fs_lookup(fs_home(), "Papelera"), c = 0; if (t >= 0) { int kk[160]; int m = fs_children(t, kk, 160); for (int i = 0; i < m; i++) if (fs_remove(kk[i], 1) == 0) c++; }
+                   char z[12]; ustrcpy(st->msg, "Papelera vaciada: ", 80); ustrcat(st->msg, itoa_u(z, (u64)c), 80); ustrcat(st->msg, " borrados para siempre.", 80); st->empty_confirm = 0; fs_mark_dirty(); }
+        } else { st->empty_confirm = 0;
+            if (inr(x, y, px + 380, yy, 130, 36)) { int r = fs_save(); ustrcpy(st->msg, r == 0 ? "Guardado en el disco." : r == -1 ? "No hay disco donde guardar." : "No se pudo guardar.", 80); } }
     }
     else if (st->tab == 2) {
         int by = py + 28 + 26 * 6 + 40;
