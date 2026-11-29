@@ -2127,7 +2127,8 @@ int web_poll(void) {
                       return fail_load("Web no encontrada", m); }
         i64 s = bega_net_connect(H_NET, (u32)ip, (u16)W->port);
         if (s == E_AGAIN) return 1;
-        if (s < 0) return fail_load("Sin conexión", "No quedan conexiones libres.");
+        if (s < 0) { extern int fetch_pool_drop(int all); if (fetch_pool_drop(1)) return 1;   // soltar una conexión en reserva y reintentar
+            return fail_load("Demasiadas conexiones", "Bega tiene abiertas todas las conexiones que admite. Espera unos segundos y vuelve a cargar la página."); }
         W->sock = (int)s; W->lstate = L_CONNECT;
         char m[120] = "Conectando con "; ustrcat(m, W->host, 120); ustrcat(m, "...", 120); set_status(m);
         return 1;

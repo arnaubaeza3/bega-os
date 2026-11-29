@@ -33,7 +33,7 @@ static void close_sock(struct fetch *f) { if (f->sock >= 0) bega_net_close(H_NET
 static void fail(struct fetch *f) { close_sock(f); f->state = F_ERR; }
 
 // ---- Conexiones abiertas para reaprovechar (keep-alive): evita repetir el saludo TLS ----
-#define NPOOL 8
+#define NPOOL 4
 static struct pconn { char host[80]; int port, https, sock; u64 t; struct tls *t_; } pool[NPOOL];
 static void pool_init(void) { static int ok; if (ok) return; ok = 1; for (int i = 0; i < NPOOL; i++) pool[i].sock = -1; }
 static void park(struct fetch *f) {                  // guardar la conexión al terminar
@@ -47,6 +47,16 @@ static void park(struct fetch *f) {                  // guardar la conexión al 
     struct tls *tmp = p->t_; p->t_ = f->tls; f->tls = tmp;
     ustrcpy(p->host, f->host, 80); p->port = f->port; p->https = f->https; p->sock = f->sock; p->t = bega_time() / 1000000;
     f->sock = -1;
+}
+// Cerrar las conexiones en reserva que ya no sirven (viejas o cortadas); con all=1, también la más antigua aunque valga.
+// Devuelve 1 si ha liberado alguna: así una conexión nueva nunca se queda sin hueco por culpa de la reserva.
+int fetch_pool_drop(int all) {
+    pool_init(); u64 now = bega_time() / 1000000; int freed = 0, old = -1;
+    for (int i = 0; i < NPOOL; i++) { struct pconn *p = &pool[i]; if (p->sock < 0) continue;
+        if (now - p->t > 12000 || bega_net_state(H_NET, p->sock) != 1) { bega_net_close(H_NET, p->sock); p->sock = -1; freed = 1; }
+        else if (old < 0 || p->t < pool[old].t) old = i; }
+    if (!freed && all && old >= 0) { bega_net_close(H_NET, pool[old].sock); pool[old].sock = -1; freed = 1; }
+    return freed;
 }
 void (*fetch_cookies)(const char *host, char *out, int max);
 void (*fetch_setcookie)(const char *host, const char *v);
@@ -202,7 +212,7 @@ int fetch_poll(struct fetch *f) {
         if (ip < 0) { fail(f); return 0; }
         i64 s = bega_net_connect(H_NET, (u32)ip, (u16)f->port);
         if (s == E_AGAIN) return 1;
-        if (s < 0) { fail(f); return 0; }
+        if (s < 0) { if (fetch_pool_drop(1)) return 1; fail(f); return 0; }     // sin hueco: soltar una de reserva y reintentar
         f->sock = (int)s; f->state = F_CONNECT; return 1;
     }
     char *req = reqbuf; int rl = 0;
