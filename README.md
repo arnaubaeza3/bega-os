@@ -900,6 +900,16 @@ Nueva app **Fotos** (viene instalada, icono del marco con la montaña):
 - **Usar como fondo** y **Ver en Archivos** desde la propia foto.
 - Mei la abre con «abre fotos» y la Terminal con `abrir fotos`.
 
+### Versión 0.90 — Accesibilidad ✅
+
+Nueva pestaña **Ajustes ▸ Accesibilidad**, con tres interruptores:
+
+- **Alto contraste**: los textos secundarios y las pistas pasan a casi blanco (o casi negro en el tema claro) y los bordes se marcan más. Funciona con los dos temas y con cualquier color de acento.
+- **Menos movimiento**: sin animaciones; el buscador, los menús y las ventanas aparecen al momento.
+- **Cursor grande**: el puntero al doble de tamaño.
+
+Se guardan por usuario en `~/.ajustes`. Mei también los cambia: «activa el alto contraste», «quita las animaciones», «pon el cursor grande».
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
