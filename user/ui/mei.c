@@ -315,7 +315,7 @@ static int actions(const char *q, char *out, int max) {
         for (int r = 0; r < 3; r++) { static const char *art[] = { "el ", "la ", "los ", "las ", "un ", "una ", "juego ", "de ", 0 };
             for (int k = 0; art[k]; k++) if (!memcmp_s(ins, art[k])) { ins += ustrlen(art[k]); break; } }
         int a = store_install_by_name(ins);
-        if (a >= 0) { win_open(a); ustrcpy(out, "Instalado. Ya lo tienes en el dock: ", max); ustrcat(out, apps[a].name, max); ustrcat(out, ".", max); }
+        if (a >= 0) { ustrcpy(out, "Instalado. Ya lo tienes en el dock: ", max); ustrcat(out, apps[a].name, max); ustrcat(out, ". Dime «abre ", max); ustrcat(out, apps[a].name, max); ustrcat(out, "» para jugar.", max); }   // sin abrirlo: puedes seguir hablando conmigo
         else { win_open(APP_STORE); ustrcpy(out, "Eso no está en la Tienda. Te la abro para que veas lo que hay.", max); }
         return 1;
     }
