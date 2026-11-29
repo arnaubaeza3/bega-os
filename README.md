@@ -618,6 +618,12 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - Probado contra un servidor TLS 1.3 propio con tres certificados: bueno, caducado y de otro nombre.
 - **Límite honesto**: aún no se comprueba la firma de la cadena hasta una raíz de confianza (RSA/ECDSA). Es lo siguiente.
 
+### Versión 0.51 — Portapapeles ✅
+- **Copiar y pegar en todo Bega**: Ctrl+C, Ctrl+X y Ctrl+V con un portapapeles común. Lo que copias en una app se pega en otra: Editor, Terminal, Bega Web (dirección y formularios), Mei, Agenda y el lanzador.
+- **Qué copia cada app**: el Editor, lo seleccionado (o la línea entera si no hay nada); la Terminal, lo que estás escribiendo o la última línea; Bega Web, la dirección de la página; Mei, su última respuesta.
+- **Selección en el Editor**: Mayús + flechas (también Inicio/Fin y Re Pág/Av Pág) y Ctrl+A para todo. Escribir o borrar sustituye lo seleccionado.
+- Un aviso corto confirma «Copiado» o «Cortado» con el principio del texto.
+
 ### Resumen de 0.30 a 0.50
 Vídeo y sonido de verdad (HD Audio), pestañas, formularios completos y JavaScript con cookies, descargas, fuentes web, ventanas que se encajan y 4 escritorios, centro de control, varios usuarios, archivos, editor, música, agenda, Mei 2, Tienda con juegos, Terminal con pestañas, rendimiento, el guardián que relanza la interfaz y la identidad de las webs.
 
