@@ -1,4 +1,4 @@
-// Bega OS — Tienda de apps y los juegos que instala: Serpiente, 2048 y Buscaminas.
+// Bega OS — Tienda de apps y los juegos que instala: Serpiente, 2048, Buscaminas, Bloques y Solitario.
 // Lo instalado se guarda con los ajustes (fs_set[5]) y aparece en el dock y el lanzador.
 // Creado por Arnau.
 #include "ui.h"
@@ -15,8 +15,9 @@ static const struct item CAT[] = {
     { APP_2048,  "2048", "Desliza las fichas con las flechas y junta números iguales hasta llegar a 2048.", "7 KB" },
     { APP_MINES, "Buscaminas", "Descubre las casillas sin pisar ninguna de las 10 minas. Marca con banderas.", "8 KB" },
     { APP_BLOCKS, "Bloques", "Encaja las piezas que caen y completa líneas. Flechas para mover y girar, espacio para soltar.", "9 KB" },
+    { APP_SOLITAIRE, "Solitario", "El de las cartas de toda la vida: ordénalas por palos del as al rey. Clic para elegir y clic para poner.", "11 KB" },
 };
-#define NCAT 4
+#define NCAT 5
 static int bit_of(int a) { for (int i = 0; i < NCAT; i++) if (CAT[i].app == a) return 1 << i; return 0; }
 int app_installed(int a) { int b = bit_of(a); return !b || (fs_set[5] & b); }
 static void set_installed(int a, int on) {
