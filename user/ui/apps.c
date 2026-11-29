@@ -216,10 +216,10 @@ static void run(struct win *w, struct term *t, const char *c) {
         tputs(t, "           cat <archivo>  rm [-r] <ruta>  mv <de> <a>  cp <de> <a>  espacio  disco");
         tputs(t, "           Comodines: cat *  rm *.txt  ls doc*   (se guarda solo en el disco)");
         tputs(t, "           eco <texto> > archivo   (>> para añadir al final)");
-        tputs(t, "           buscar <texto> [carpeta]  contar <archivo>  primeras|ultimas <archivo> [n]");
+        tputs(t, "           buscar <texto> [carpeta]  contar <archivo>  primeras|ultimas <archivo> [n]  ordenar <archivo> [-r]");
         tputs(t, "Sistema:   info  cpu  memoria  hora  fecha  encendido  procesos  permisos  quien");
         tputs(t, "Utilidades: calc <cuenta>  temporizador <5 min> [motivo]  alarma <07:30> [motivo]");
-        tputs(t, "           historial  limpiar  abrir <app>  mei <pregunta>  js <código JavaScript>");
+        tputs(t, "           historial  !! (repite)  !N  limpiar  abrir <app>  mei <pregunta>  js <código JavaScript>");
         tputs(t, "Energía:   reiniciar  apagar        Trucos: ↑↓ historial, Tab completa nombres");
     } else if (starts(c, "limpiar") || starts(c, "clear")) t->n = 0;
     else if (!ustrcmp_(c, "simular-fallo")) {               // para probar el guardián: la interfaz se cae a propósito
@@ -346,6 +346,30 @@ static int fs_cmd(struct win *w, struct term *t, const char *c) {
         if (n->size && n->data[n->size - 1] != '\n') lines++;
         char b[TC], z[16]; ustrcpy(b, itoa_u(z, (u64)lines), TC); ustrcat(b, " líneas · ", TC); ustrcat(b, itoa_u(z, (u64)words), TC); ustrcat(b, " palabras · ", TC); ustrcat(b, itoa_u(z, (u64)n->size), TC); ustrcat(b, " bytes", TC);
         tputs(t, b); return 1;
+    }
+    if (starts(c, "ordenar ") || starts(c, "sort ")) {            // ordenar <archivo> [-r]: líneas en orden alfabético
+        const char *a = c + (c[0] == 'o' ? 8 : 5); while (*a == ' ') a++;
+        char nm[96]; int k = 0; while (a[k] && a[k] != ' ' && k < 95) { nm[k] = a[k]; k++; } nm[k] = 0;
+        int rev = a[k] == ' ' && a[k + 1] == '-' && a[k + 2] == 'r';
+        int f = fs_lookup(t->cwd, nm); struct fnode *n = f >= 0 ? fs_node(f) : 0;
+        if (!n || n->dir) { tputs(t, "No existe ese archivo."); return 1; }
+        static int st[400], ln[400]; int cnt = 0, s0 = 0;
+        for (int i = 0; i <= n->size && cnt < 400; i++) if (i == n->size || n->data[i] == '\n') { if (i > s0 || i < n->size) { st[cnt] = s0; ln[cnt] = i - s0; cnt++; } s0 = i + 1; }
+        for (int i = 1; i < cnt; i++) {                         // inserción, sin distinguir mayúsculas
+            int ks = st[i], kl = ln[i], j = i - 1;
+            while (j >= 0) {
+                int r = 0, m = ln[j] < kl ? ln[j] : kl;
+                for (int q = 0; q < m && !r; q++) { int x = n->data[st[j] + q], y = n->data[ks + q]; if (x >= 'A' && x <= 'Z') x += 32; if (y >= 'A' && y <= 'Z') y += 32; r = x - y; }
+                if (!r) r = ln[j] - kl;
+                if (rev ? r >= 0 : r <= 0) break;
+                st[j + 1] = st[j]; ln[j + 1] = ln[j]; j--;
+            }
+            st[j + 1] = ks; ln[j + 1] = kl;
+        }
+        char b[TC];
+        for (int i = 0; i < cnt; i++) { int l = ln[i] < TC - 1 ? ln[i] : TC - 1; for (int q = 0; q < l; q++) b[q] = n->data[st[i] + q] == '\t' ? ' ' : n->data[st[i] + q]; b[l] = 0; tputs(t, b); }
+        if (!cnt) tputs(t, "(archivo vacío)");
+        return 1;
     }
     if (starts(c, "primeras ") || starts(c, "ultimas ") || starts(c, "head ") || starts(c, "tail ")) {
         int last = c[0] == 'u' || c[0] == 't'; const char *a = c; while (*a && *a != ' ') a++; while (*a == ' ') a++;
@@ -497,6 +521,12 @@ void term_key(struct win *w, int cp, int code) {
     struct term *t = cur_term(w); if (!t) return;
     t->sb = 0;
     if (code == K_ENTER) {
+        if (t->in[0] == '!' && t->nh) {                         // !! repite la última orden, !N la número N del historial
+            int idx = -1, lo = t->nh > 16 ? t->nh - 16 : 0;
+            if (t->in[1] == '!' && !t->in[2]) idx = t->nh - 1;
+            else if (t->in[1] >= '1' && t->in[1] <= '9') { int v = 0; for (const char *p = t->in + 1; *p >= '0' && *p <= '9'; p++) v = v * 10 + *p - '0'; if (v >= lo + 1 && v <= t->nh) idx = v - 1; }
+            if (idx >= 0) { ustrcpy(t->in, t->hist[idx % 16], TC); t->inlen = ustrlen(t->in); }
+        }
         char line[TC + 160]; term_prompt(t, line, 160); ustrcat(line, " ", TC + 160); ustrcat(line, t->in, TC + 160);
         tputs(t, line);
         if (t->in[0] && (!t->nh || ustrcmp_(t->hist[(t->nh - 1) % 16], t->in))) { ustrcpy(t->hist[t->nh % 16], t->in, TC); t->nh++; }
