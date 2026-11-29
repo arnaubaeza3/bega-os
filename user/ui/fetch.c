@@ -148,6 +148,11 @@ static void finish(struct fetch *f) {
     { char cv[40]; int closing = he < 0 || (hdr(f, he, "connection:", cv, 40) && ieq(cv, "close", 5)) || (f->https && f->tls->closed) || !complete(f);
       if (!closing && f->sock >= 0) park(f); else close_sock(f); }
     if (he < 12) { f->state = F_ERR; return; }
+    {   // con longitud conocida (Content-Length o por trozos) y sin llegar entera: es un error, no una página a medias
+        char tv[40]; int framed = hdr(f, he, "content-length:", tv, 40) || (hdr(f, he, "transfer-encoding:", tv, 40) && lower(tv[0]) == 'c');
+        int head = f->method[0] == 'H';
+        if (framed && !head && !complete(f) && !(f->buf[9] == '3' || (f->buf[9] == '2' && f->buf[10] == '0' && f->buf[11] == '4'))) { f->state = F_ERR; return; }
+    }
     f->code = (f->buf[9] - '0') * 100 + (f->buf[10] - '0') * 10 + (f->buf[11] - '0');
     if (fetch_setcookie)                                        // todas las Set-Cookie
         for (int i = 0; i < he; i++) if (f->buf[i] == '\n' && ieq((char *)f->buf + i + 1, "set-cookie:", 11)) {

@@ -96,10 +96,10 @@ static struct web {
 // ---------------- Imágenes de la página ----------------
 #define NIMG 400
 #define NFZ 6                                     // descargas a la vez
-struct pimg { char url[300]; int aw, ah, state, w, h; u32 *px; u32 *spx; int sw, sh; };   // state: 0 en cola, 1 bajando, 2 lista, 3 fallo
+struct pimg { char url[300]; int aw, ah, state, w, h, pw, ph, tries; u32 *px; u32 *spx; int sw, sh; };   // state: 0 en cola, 1 bajando, 2 lista, 3 fallo
 static struct pimg imgs[NIMG]; static int nimgs;
 static long img_bytes;                            // memoria usada por las imágenes de la página
-static struct sheet { char url[1100]; int state; char *txt; int len; } sheets[24];
+static struct sheet { char url[1100]; int state, tries; char *txt; int len; } sheets[24];
 static int nsheets;
 static struct fetch fz[NFZ]; static int fz_img[NFZ] = { -1, -1, -1, -1, -1, -1 }, fz_sheet[NFZ] = { -1, -1, -1, -1, -1, -1 };
 static int relayout_pending, restyle_pending; static u64 last_relayout;
@@ -111,7 +111,7 @@ static void imgs_reset(void) {
 static int img_slot(const char *url, int aw, int ah) {
     for (int i = 0; i < nimgs; i++) if (!ustrcmp_(imgs[i].url, url)) return i;
     if (nimgs >= NIMG) return -1;
-    struct pimg *m = &imgs[nimgs]; ustrcpy(m->url, url, 300); m->aw = aw; m->ah = ah; m->state = 0; m->px = 0; m->spx = 0; m->sw = m->sh = 0;
+    struct pimg *m = &imgs[nimgs]; ustrcpy(m->url, url, 300); m->aw = aw; m->ah = ah; m->state = 0; m->tries = 0; m->px = 0; m->spx = 0; m->sw = m->sh = 0;
     return nimgs++;
 }
 static void wdamage(void) { if (W && W->w) damage_win(W->w); }
@@ -649,7 +649,7 @@ static void css_collect(char *h, int n) {               // <style> de la página
         if (!attr(h + a + 1, b - a - 1, "href", href, 400) || !href[0]) continue;
         char abs[300]; resolve_href(href, abs);
         int dup = 0; for (int i = 0; i < nsheets; i++) if (!ustrcmp_(sheets[i].url, abs)) dup = 1;
-        if (!dup) { ustrcpy(sheets[nsheets].url, abs, 300); sheets[nsheets].state = 0; nsheets++; }
+        if (!dup) { ustrcpy(sheets[nsheets].url, abs, 300); sheets[nsheets].state = 0; sheets[nsheets].tries = 0; nsheets++; }
     }
 }
 static void layout_page(char *h, int n, int plain) {
@@ -984,18 +984,69 @@ static int field_editable(int n) {
     return !t || !t[0] || pfx(t, "text") || pfx(t, "search") || pfx(t, "email") || pfx(t, "password") || pfx(t, "url") || pfx(t, "tel") || pfx(t, "number");
 }
 // Elige la URL de una imagen: src, o las de carga diferida (data-src...) y srcset
+// Ancho al que se va a ver la imagen según el atributo sizes: "(max-width: 640px) 100vw, 360px"
+static int sizes_px(const char *sz, int vw) {
+    if (!sz) return vw;
+    while (*sz) {
+        while (*sz == ' ' || *sz == ',') sz++;
+        if (!*sz) break;
+        const char *e = sz; int dep = 0; while (*e && (*e != ',' || dep)) { if (*e == '(') dep++; if (*e == ')') dep--; e++; }
+        const char *v = sz; int ok = 1;
+        if (*v == '(') {                                             // condición: solo max-width / min-width en px
+            const char *c = v; while (c < e && (*c < '0' || *c > '9')) c++;
+            int n = 0; while (c < e && *c >= '0' && *c <= '9') n = n * 10 + *c++ - '0';
+            int ismax = 0; for (const char *q = v; q + 9 <= e; q++) if (pfx(q, "max-width")) { ismax = 1; break; }
+            ok = ismax ? vw <= n : vw >= n;
+            while (v < e && *v != ')') v++;
+            if (v < e) v++;
+            while (v < e && *v == ' ') v++;
+        }
+        if (ok) {
+            int n = 0; const char *c = v; while (c < e && *c >= '0' && *c <= '9') n = n * 10 + *c++ - '0';
+            if (c < e && pfx(c, "vw")) return vw * n / 100;
+            if (c < e && pfx(c, "px") && n > 0) return n;
+            if (pfx(v, "calc(") || pfx(v, "min(") || pfx(v, "max(")) return vw;
+            return n > 0 ? n : vw;
+        }
+        sz = e;
+    }
+    return vw;
+}
+// De un srcset ("a.webp 480w, b.webp 960w, c.webp 1600w" o "a.jpg 1x, b.jpg 2x") la más pequeña que llegue a need px
+static int srcset_pick(const char *ss, int need, char *out, int max) {
+    int best_w = 0, have = 0; char cand[300];
+    int fall_w = 0;                                                  // si ninguna llega: la mayor
+    while (ss && *ss) {
+        while (*ss == ' ' || *ss == ',' || *ss == '\n') ss++;
+        if (!*ss) break;
+        int k = 0; while (ss[k] && ss[k] != ' ' && !(ss[k] == ',' && (ss[k + 1] == ' ' || !ss[k + 1])) && k < 299) { cand[k] = ss[k]; k++; } cand[k] = 0;
+        ss += k; while (*ss == ' ') ss++;
+        int w = 0; const char *d = ss; while (*d >= '0' && *d <= '9') w = w * 10 + *d++ - '0';
+        if (*d == 'x' || *d == '.') w = w ? w * 1000 : 1000;         // densidades: 1x < 2x (no conocemos el ancho)
+        else if (*d != 'w') w = 1000;                              // sin descriptor: 1x
+        while (*ss && *ss != ',') ss++;
+        if (!k || pfx(cand, "data:")) continue;
+        int dens = w >= 1000 && *d != 'w';
+        int fits = dens ? w >= 1000 : w >= need;
+        if (fits && (!have || w < best_w)) { ustrcpy(out, cand, max); best_w = w; have = 1; }
+        if (!have && w > fall_w) { ustrcpy(out, cand, max); fall_w = w; }
+    }
+    return have || fall_w;
+}
 static int pick_src(int n, char *out) {
     static const char *A[] = { "src", "data-src", "data-lazy-src", "data-original", "data-lazy", "data-url", 0 };
     const char *best = 0;
     for (int i = 0; A[i]; i++) { const char *v = rh_attr(n, A[i]); if (v && v[0] && !pfx(v, "data:") && !has_sub(v, "blank.gif") && !has_sub(v, "spacer.gif")) { best = v; break; } }
     char tmp[300];
-    if (!best) {
-        const char *ss = rh_attr(n, "srcset"); if (!ss) ss = rh_attr(n, "data-srcset");
-        if (!ss && R.n[n].parent >= 0 && R.n[R.n[n].parent].tag == T_PICTURE)
-            for (int c = R.n[R.n[n].parent].first; c >= 0; c = R.n[c].next) if (R.n[c].type == N_ELEM && R.n[c].tag == T_SOURCE) {
-                const char *ty = rh_attr(c, "type"); if (ty && (has_sub(ty, "avif") || has_sub(ty, "jxl"))) continue;
-                ss = rh_attr(c, "srcset"); if (ss) break; }
-        if (ss) { int k = 0; while (*ss == ' ') ss++; while (ss[k] && ss[k] != ' ' && ss[k] != ',' && k < 299) { tmp[k] = ss[k]; k++; } tmp[k] = 0; if (k && !pfx(tmp, "data:")) best = tmp; }
+    const char *ss = rh_attr(n, "srcset"); if (!ss) ss = rh_attr(n, "data-srcset");
+    if (!ss && R.n[n].parent >= 0 && R.n[R.n[n].parent].tag == T_PICTURE)
+        for (int c = R.n[R.n[n].parent].first; c >= 0; c = R.n[c].next) if (R.n[c].type == N_ELEM && R.n[c].tag == T_SOURCE) {
+            const char *ty = rh_attr(c, "type"); if (ty && (has_sub(ty, "avif") || has_sub(ty, "jxl"))) continue;
+            if (rh_attr(c, "media")) continue;
+            ss = rh_attr(c, "srcset"); if (ss) break; }
+    if (ss) {                                                        // la versión del tamaño justo: menos bytes, carga antes
+        int vw = W && W->width > 200 ? W->width : 1100;
+        if (srcset_pick(ss, sizes_px(rh_attr(n, "sizes"), vw), tmp, sizeof tmp)) best = tmp;
     }
     if (!best) return 0;
     int l = ustrlen(best);
@@ -1845,39 +1896,67 @@ static int cert_check(void) {
 }
 
 // Imagen descargada -> píxeles al tamaño en que se va a mostrar (en la zona de imágenes)
+// Tamaño al que se dibuja la imagen en la página (0 si aún no se sabe)
+static void img_disp(int id, int *dw, int *dh) {
+    *dw = *dh = 0;
+    if (!RM) return;
+    for (int k = 0; k < R.nd; k++) { struct ditem *d = &R.d[k];
+        if (d->kind == DI_IMG && d->b == id) { if ((int)d->w > *dw) *dw = (int)(d->w + 0.99f); if ((int)d->h > *dh) *dh = (int)(d->h + 0.99f); } }
+}
+// Reduce con media de cada bloque (se ve bien aunque se reduzca mucho)
+static u32 *img_shrink(const u32 *px, int w, int h, int tw, int th) {
+    u32 *q = malloc((unsigned long)tw * th * 4); if (!q) return 0;
+    if (tw == w && th == h) { for (long i = 0; i < (long)w * h; i++) q[i] = px[i]; return q; }
+    for (int y = 0; y < th; y++) {
+        int y0 = (int)((long)y * h / th), y1 = (int)((long)(y + 1) * h / th); if (y1 <= y0) y1 = y0 + 1;
+        for (int x = 0; x < tw; x++) {
+            int x0 = (int)((long)x * w / tw), x1 = (int)((long)(x + 1) * w / tw); if (x1 <= x0) x1 = x0 + 1;
+            u32 a = 0, r = 0, g = 0, b = 0, n = 0;
+            int sx = (x1 - x0 + 3) / 4, sy = (y1 - y0 + 3) / 4;      // como mucho 4x4 muestras por píxel
+            for (int yy = y0; yy < y1; yy += sy) for (int xx = x0; xx < x1; xx += sx) { u32 p = px[(long)yy * w + xx]; a += p >> 24; r += p >> 16 & 255; g += p >> 8 & 255; b += p & 255; n++; }
+            q[(long)y * tw + x] = (a / n) << 24 | (r / n) << 16 | (g / n) << 8 | (b / n);
+        }
+    }
+    return q;
+}
+// Guarda los píxeles al tamaño en que se ven (no al original): una portada con 80 fotos grandes
+// ocuparía cientos de MB. w/h siguen siendo el tamaño original (es el que usa la maquetación).
+static void img_store(int id, const u32 *px, int w, int h) {
+    struct pimg *m = &imgs[id];
+    int dw, dh; img_disp(id, &dw, &dh);
+    float sc = 1;
+    if (dw > 0 && dh > 0) { float a = (float)dw / w, b = (float)dh / h; sc = a > b ? a : b; if (sc < 0.02f) sc = 0.02f; }
+    else if (w > 1600) sc = 1600.0f / w;
+    if (h * sc > 2400) sc = 2400.0f / h;
+    if (sc > 1) sc = 1;
+    int tw = (int)(w * sc + 0.5f), th = (int)(h * sc + 0.5f); if (tw < 1) tw = 1; if (th < 1) th = 1;
+    u32 *q = img_shrink(px, w, h, tw, th);
+    if (!q) { m->state = 3; return; }
+    m->px = q; m->pw = tw; m->ph = th; m->w = w; m->h = h; m->state = 2; img_bytes += (long)tw * th * 4;
+    relayout_pending = 1;
+}
 static void img_ready(int id, struct fetch *f) {
     struct pimg *m = &imgs[id];
     int w = 0, h = 0, alpha = 0; unsigned *px = 0;
-    if (img_bytes > (200l << 20) || bimg_decode(f->body, f->blen, &w, &h, &alpha, &px) || !px || w <= 0 || h <= 0) {
+    if (img_bytes > (300l << 20)) { m->state = 3; return; }
+    if (bimg_decode(f->body, f->blen, &w, &h, &alpha, &px) || !px || w <= 0 || h <= 0) {
         // formato que stb no lee: el decodificador propio de Bega
         u64 mark = img_arena_mark(); struct image im;
         if (px) bimg_free(px);
-        if (img_bytes > (200l << 20) || img_decode(f->body, f->blen, &im) || !im.px || im.w <= 0) { img_arena_back(mark); m->state = 3; return; }
-        u32 *q = malloc((unsigned long)im.w * im.h * 4); if (!q) { img_arena_back(mark); m->state = 3; return; }
-        for (long i = 0; i < (long)im.w * im.h; i++) q[i] = im.px[i];
+        if (img_decode(f->body, f->blen, &im) || !im.px || im.w <= 0) { img_arena_back(mark); m->state = 3; return; }
+        img_store(id, im.px, im.w, im.h);
         img_arena_back(mark);
-        m->px = q; m->w = im.w; m->h = im.h; m->state = 2; img_bytes += (long)im.w * im.h * 4; relayout_pending = 1; return;
+        return;
     }
-    // imágenes enormes: se reducen al guardarlas (nadie las ve a más de 1600 px)
-    int tw = w, th = h;
-    if (tw > 1600) { th = (int)((long)th * 1600 / tw); tw = 1600; }
-    if (th > 2400) { tw = (int)((long)tw * 2400 / th); th = 2400; }
-    if (tw < 1) tw = 1;
-    if (th < 1) th = 1;
-    u32 *q = malloc((unsigned long)tw * th * 4);
-    if (!q) { bimg_free(px); m->state = 3; return; }
-    if (tw == w && th == h) for (long i = 0; i < (long)w * h; i++) q[i] = px[i];
-    else for (int y = 0; y < th; y++) { int sy = (int)((long)y * h / th); for (int x = 0; x < tw; x++) q[(long)y * tw + x] = px[(long)sy * w + (long)x * w / tw]; }
+    img_store(id, px, w, h);
     bimg_free(px);
-    m->px = q; m->w = tw; m->h = th; m->state = 2; img_bytes += (long)tw * th * 4;
-    relayout_pending = 1;
 }
 int web_img_slot(const char *url, int aw, int ah) { return img_slot(url, aw, ah); }
 int web_img_size(int id, int *w, int *h) { if (id < 0 || id >= nimgs || imgs[id].state != 2) return 0; *w = imgs[id].w; *h = imgs[id].h; return 1; }
 const u32 *web_img_scaled(int id, int w, int h) {         // píxeles al tamaño pedido (se guarda el último)
     if (id < 0 || id >= nimgs || imgs[id].state != 2 || w <= 0 || h <= 0) return 0;
     struct pimg *m = &imgs[id];
-    if (w == m->w && h == m->h) return m->px;
+    if (w == m->pw && h == m->ph) return m->px;
     if (m->spx && m->sw == w && m->sh == h) return m->spx;
     if ((long)w * h > 3000l * 3000) return 0;
     if (m->spx) { free(m->spx); img_bytes -= (long)m->sw * m->sh * 4; }
@@ -1885,14 +1964,14 @@ const u32 *web_img_scaled(int id, int w, int h) {         // píxeles al tamaño
     if (!o) return 0;
     img_bytes += (long)w * h * 4;
     for (int y = 0; y < h; y++) {
-        int sy0 = (int)((long)y * m->h / h), sy1 = (int)((long)(y + 1) * m->h / h); if (sy1 <= sy0) sy1 = sy0 + 1;
+        int sy0 = (int)((long)y * m->ph / h), sy1 = (int)((long)(y + 1) * m->ph / h); if (sy1 <= sy0) sy1 = sy0 + 1;
         for (int x = 0; x < w; x++) {
-            int sx0 = (int)((long)x * m->w / w), sx1 = (int)((long)(x + 1) * m->w / w); if (sx1 <= sx0) sx1 = sx0 + 1;
-            if (sx1 - sx0 == 1 && sy1 - sy0 == 1) { o[(long)y * w + x] = m->px[(long)sy0 * m->w + sx0]; continue; }
+            int sx0 = (int)((long)x * m->pw / w), sx1 = (int)((long)(x + 1) * m->pw / w); if (sx1 <= sx0) sx1 = sx0 + 1;
+            if (sx1 - sx0 == 1 && sy1 - sy0 == 1) { o[(long)y * w + x] = m->px[(long)sy0 * m->pw + sx0]; continue; }
             u32 a = 0, r = 0, g = 0, b = 0, n = 0;
             int sty = (sy1 - sy0) > 4 ? (sy1 - sy0) / 4 : 1, stx = (sx1 - sx0) > 4 ? (sx1 - sx0) / 4 : 1;
             for (int yy = sy0; yy < sy1; yy += sty) for (int xx = sx0; xx < sx1; xx += stx) {
-                u32 p = m->px[(long)yy * m->w + xx], al = p >> 24;
+                u32 p = m->px[(long)yy * m->pw + xx], al = p >> 24;
                 a += al; r += (p >> 16 & 255) * al; g += (p >> 8 & 255) * al; b += (p & 255) * al; n++;
             }
             o[(long)y * w + x] = a ? (a / n) << 24 | (r / a) << 16 | (g / a) << 8 | (b / a) : 0;
@@ -1929,7 +2008,7 @@ static int imgs_poll(void) {
         if (fz_sheet[k] >= 0) {                                    // hoja de estilos externa
             if (fetch_poll(&fz[k])) { busy = 1; continue; }
             struct sheet *sh = &sheets[fz_sheet[k]]; fz_sheet[k] = -1;
-            sh->state = 3;
+            sh->state = !fetch_ok(&fz[k]) && ++sh->tries < 3 ? 0 : 3;     // falló: se vuelve a pedir (hasta 3 veces)
             if (fetch_ok(&fz[k]) && fz[k].blen > 0) {
                 sh->txt = img_arena_alloc((u64)fz[k].blen + 1);
                 if (sh->txt) { for (int i = 0; i < fz[k].blen; i++) sh->txt[i] = (char)fz[k].body[i]; sh->len = fz[k].blen; sh->state = 2; relayout_pending = 1; restyle_pending = 1; }
@@ -1948,7 +2027,7 @@ static int imgs_poll(void) {
         if (fz_img[k] >= 0) {
             if (fetch_poll(&fz[k])) { busy = 1; continue; }
             int id = fz_img[k]; fz_img[k] = -1;
-            if (id < nimgs) { if (fetch_ok(&fz[k])) img_ready(id, &fz[k]); else imgs[id].state = 3; }
+            if (id < nimgs) { if (fetch_ok(&fz[k])) img_ready(id, &fz[k]); else imgs[id].state = ++imgs[id].tries < 2 ? 0 : 3; }
             fetch_reset(&fz[k]);
         }
         if (fz_sheet[k] >= 0 || fz_img[k] >= 0) continue;
