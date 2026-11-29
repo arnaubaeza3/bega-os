@@ -8,7 +8,7 @@ extern int cpu_pct[16];
 
 const struct app apps[APP_COUNT] = {
     [APP_TERMINAL] = { "Terminal", "Leer el estado del sistema\nApagar o reiniciar (si se lo pides)\nEscribir solo en su ventana",
-                       640, 400, term_open, term_draw, term_key, 0 },
+                       720, 440, term_open, term_draw, term_key, 0, term_click, term_scroll },
     [APP_MONITOR]  = { "Monitor", "Leer el estado del sistema\n(solo lectura: no puede cambiar nada)",
                        620, 590, mon_open, mon_draw, 0, mon_tick },
     [APP_MEI]    = { "Mei", "Leer el estado del sistema\nAbrir y cerrar apps\nSin red: todo se queda en tu equipo",
@@ -33,7 +33,10 @@ const struct app apps[APP_COUNT] = {
 // =================== Terminal ===================
 #define TL 120
 #define TC 100
-struct term { char lines[TL][TC]; int n; char in[TC]; int inlen; int cwd; char hist[16][TC]; int nh, hpos; };
+struct term { char lines[TL][TC]; int n; char in[TC]; int inlen; int cwd; char hist[16][TC]; int nh, hpos, sb; };
+#define NTABS 6
+struct tset { struct term *tab[NTABS]; int n, cur; };          // pestañas de la Terminal
+#define TABH 34
 
 static void tputs(struct term *t, const char *s) {
     if (t->n == TL) { for (int i = 1; i < TL; i++) ustrcpy(t->lines[i - 1], t->lines[i], TC); t->n--; }
@@ -41,23 +44,81 @@ static void tputs(struct term *t, const char *s) {
 }
 static void term_prompt(struct term *t, char *out, int max);
 static void term_complete(struct term *t);
-void term_open(struct win *w) {
-    struct term *t = w->state ? w->state : (w->state = ui_alloc(sizeof(struct term)));
-    t->n = 0; t->inlen = 0; t->in[0] = 0; t->nh = 0; t->hpos = 0;
-    fs_init(info.user); t->cwd = fs_home();
+static void term_init(struct term *t) {
+    t->n = 0; t->inlen = 0; t->in[0] = 0; t->nh = 0; t->hpos = 0; t->sb = 0;
+    t->cwd = fs_home();
     tputs(t, "Terminal de Bega. Escribe 'ayuda' para ver los comandos.");
+    tputs(t, "Ctrl+T nueva pestaña · Ctrl+W cerrarla · Ctrl+Tab cambiar · rueda para ver lo anterior");
     tputs(t, "");
 }
+static struct tset *TS;
+static int term_new_tab(void) {
+    if (!TS || TS->n >= NTABS) return 0;
+    struct term *t = TS->tab[TS->n] ? TS->tab[TS->n] : (TS->tab[TS->n] = ui_alloc(sizeof(struct term)));
+    if (!t) return 0;
+    term_init(t); TS->cur = TS->n++; return 1;
+}
+void term_open(struct win *w) {
+    if (!w->state) { TS = w->state = ui_alloc(sizeof(struct tset)); }
+    TS = w->state; fs_init(info.user);
+    TS->n = 0; TS->cur = 0; term_new_tab();
+}
+static int tab_w(struct tset *ts, int ww) { int k = ts->n + 1 < 3 ? 3 : ts->n + 1; int tw = (ww - 50) / k; return tw > 190 ? 190 : tw; }
+static struct term *cur_term(struct win *w) { struct tset *ts = w->state; return ts && ts->n ? ts->tab[ts->cur] : 0; }
+static void tab_title(struct term *t, char *out, int max) {
+    char p[160]; fs_path(t->cwd, p, 160); int k = ustrlen(p); while (k > 0 && p[k - 1] != '/') k--;
+    ustrcpy(out, p[k] ? p + k : "/", max);
+    char hp[160]; fs_path(fs_home(), hp, 160); if (!ustrcmp_(p, hp)) ustrcpy(out, "~", max);
+}
 void term_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
-    struct term *t = w->state;
+    struct tset *ts = w->state; struct term *t = cur_term(w); if (!t) return;
     fill(s, x, y, ww, hh, C_PANEL);
-    int rows = (hh - 20) / 18, first = t->n + 1 > rows ? t->n + 1 - rows : 0, yy = y + 10;
-    for (int i = first; i < t->n; i++, yy += 18) text(s, &MONO, x + 14, yy, t->lines[i], C_TXT2);
+    // barra de pestañas
+    fill(s, x, y, ww, TABH, C_BG);
+    int tw = tab_w(ts, ww);
+    for (int i = 0; i < ts->n; i++) {
+        int tx = x + 8 + i * (tw + 4), on = i == ts->cur;
+        rrect(s, tx, y + 5, tw, TABH - 8, 8, on ? C_PANEL : C_PANEL2, on ? 255 : 160);
+        char nm[48]; tab_title(ts->tab[i], nm, 48);
+        while (ustrlen(nm) > 1 && text_w(&F16, nm) > tw - 40) nm[ustrlen(nm) - 1] = 0;
+        text(s, &F16, tx + 12, y + 10, nm, on ? C_TXT : C_TXT3);
+        if (ts->n > 1) text(s, &F16, tx + tw - 18, y + 10, "×", C_TXT3);
+    }
+    if (ts->n < NTABS) { int px = x + 8 + ts->n * (tw + 4); rrect(s, px, y + 5, 26, TABH - 8, 8, C_PANEL2, 160); text_c(s, &B16, px + 13, y + 9, "+", C_TXT2); }
+    y += TABH; hh -= TABH;
+    int rows = (hh - 20) / 18, total = t->n + 1;
+    int first = total > rows ? total - rows : 0;
+    if (t->sb > first) t->sb = first; if (t->sb < 0) t->sb = 0;
+    first -= t->sb;
+    int yy = y + 10;
+    for (int i = first; i < t->n && yy + 18 <= y + hh; i++, yy += 18) text(s, &MONO, x + 14, yy, t->lines[i], C_TXT2);
+    if (t->sb) { text(s, &F16, x + ww - 200, y + hh - 24, "Rueda abajo para volver", C_TXT3); return; }
     char pr[160]; term_prompt(t, pr, 160);
     int px = x + 14 + text(s, &MONO, x + 14, yy, pr, C_TXT3);
     px += 8;
     px += text(s, &MONO, px, yy, t->in, C_TXT);
     fill(s, px + 1, yy + 2, 7, 15, C_TXT2);
+}
+void term_click(struct win *w, int x, int y) {
+    struct tset *ts = w->state; if (!ts || y >= TABH) return;
+    int tw = tab_w(ts, w->w - 2);
+    int i = (x - 8) / (tw + 4); if (x < 8) return;
+    if (i < ts->n) {
+        if (ts->n > 1 && x - 8 - i * (tw + 4) > tw - 26) {                // ×: cerrar la pestaña
+            struct term *t = ts->tab[i]; for (int k = i; k < ts->n - 1; k++) ts->tab[k] = ts->tab[k + 1]; ts->tab[--ts->n] = t;
+            if (ts->cur >= ts->n) ts->cur = ts->n - 1; else if (ts->cur > i) ts->cur--;
+        } else ts->cur = i;
+    } else if (i == ts->n && x - 8 - i * (tw + 4) < 26) term_new_tab();
+    damage_win(w);
+}
+void term_scroll(struct win *w, int d) { struct term *t = cur_term(w); if (t) { t->sb += d > 0 ? 3 : -3; if (t->sb < 0) t->sb = 0; damage_win(w); } }
+// Ctrl+T / Ctrl+W / Ctrl+Tab con la Terminal delante
+int term_shortcut(struct win *w, int code) {
+    struct tset *ts = w->state; if (!ts) return 0;
+    if (code == 20) { term_new_tab(); return 1; }
+    if (code == 17) { if (ts->n <= 1) return 0; int i = ts->cur; struct term *t = ts->tab[i]; for (int k = i; k < ts->n - 1; k++) ts->tab[k] = ts->tab[k + 1]; ts->tab[--ts->n] = t; if (ts->cur >= ts->n) ts->cur = ts->n - 1; return 1; }
+    if (code == 15) { ts->cur = (ts->cur + 1) % ts->n; return 1; }
+    return 0;
 }
 static int starts(const char *s, const char *p) { while (*p) if (*s++ != *p++) return 0; return 1; }
 
@@ -364,7 +425,8 @@ static int fs_cmd(struct win *w, struct term *t, const char *c) {
     return 0;
 }
 void term_key(struct win *w, int cp, int code) {
-    struct term *t = w->state;
+    struct term *t = cur_term(w); if (!t) return;
+    t->sb = 0;
     if (code == K_ENTER) {
         char line[TC + 160]; term_prompt(t, line, 160); ustrcat(line, " ", TC + 160); ustrcat(line, t->in, TC + 160);
         tputs(t, line);

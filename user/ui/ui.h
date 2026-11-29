@@ -152,6 +152,7 @@ void *ui_alloc(u64 size);
 void files_open(struct win *w); void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void files_click(struct win *w, int x, int y); void files_scroll(struct win *w, int d);
 void settings_open(struct win *w); void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void settings_click(struct win *w, int x, int y); void settings_key(struct win *w, int cp, int code);
 void editor_open(struct win *w); void editor_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void editor_key(struct win *w, int cp, int code); void editor_click(struct win *w, int x, int y); void editor_scroll(struct win *w, int d); void editor_open_node(int node);
+void term_click(struct win *w, int x, int y); void term_scroll(struct win *w, int d);
 void store_open(struct win *w); void store_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void store_click(struct win *w, int x, int y);
 void snake_open(struct win *w); void snake_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void snake_key(struct win *w, int cp, int code);
 void g2048_open(struct win *w); void g2048_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void g2048_key(struct win *w, int cp, int code);

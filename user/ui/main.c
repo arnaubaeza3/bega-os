@@ -1062,6 +1062,9 @@ static void on_key(int code, int val) {
     if (ctrl && !launcher && focus == APP_WEB && wins[APP_WEB].open) {   // pestañas, marcadores, historial
         extern int web_shortcut(int); if (web_shortcut(code)) { damage_win(&wins[APP_WEB]); return; }
     }
+    if (ctrl && !launcher && focus == APP_TERMINAL && wins[APP_TERMINAL].open) {   // pestañas de la Terminal
+        extern int term_shortcut(struct win *, int); if (term_shortcut(&wins[APP_TERMINAL], code)) { damage_win(&wins[APP_TERMINAL]); return; }
+    }
     if (ctrl && !launcher) {                                       // atajos de teclado
         if (code == 50) { win_open(APP_MEI); return; }                     // Ctrl+M: Mei
         if (code == 20) { win_open(APP_TERMINAL); return; }                // Ctrl+T: Terminal
