@@ -951,6 +951,18 @@ Pulido de **archivos ocultos**:
 - **Archivos** ya no enseña los archivos internos que empiezan por punto (`.ajustes`, `.bienvenida`, `.mei-recuerdos`, `.favoritas`…), que solo hacían ruido. **Ctrl+H** los enseña o los esconde, y el panel lateral lo recuerda.
 - En la **Terminal**, `ls` también los esconde; `ls -a` los enseña y se puede combinar: `ls -la`.
 
+### Versión 0.95 — Fondo dinámico ✅
+
+Nuevo **fondo dinámico** (Ajustes ▸ Apariencia ▸ «Dinámico»): el resplandor del escritorio sigue al cielo a lo largo del día.
+
+- **Noche** (hasta las 5:00 y desde las 21:30): azul índigo profundo.
+- **Amanecer** (hacia las 7:00): tonos ámbar cálidos.
+- **Día** (10:00 a 17:00): azul.
+- **Atardecer** (hacia las 19:30): rosa y granate.
+- Entre medias pasa de uno a otro poco a poco; se recalcula cada 10 minutos, también en la pantalla de inicio.
+
+Mei también lo pone: «pon el fondo dinámico».
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
