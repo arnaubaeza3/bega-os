@@ -544,8 +544,8 @@ void clock_key(struct win *w, int cp, int code) {
 // =================== Ajustes ===================
 struct settings { int tab, focus; char name[32], pw[64], adm[64]; int nl, pl, al; char msg[80]; u32 mcol; int empty_confirm; };
 void settings_open(struct win *w) { if (!w->state) w->state = ui_alloc(sizeof(struct settings)); }
-static const char *TABS[] = { "Apariencia", "Escritorio", "Sistema", "Red", "Privacidad", "Usuarios", "Almacenamiento" };
-#define NTABS 7
+static const char *TABS[] = { "Apariencia", "Escritorio", "Sistema", "Red", "Privacidad", "Usuarios", "Almacenamiento", "Accesibilidad" };
+#define NTABS 8
 int ui_user_add(const char *admin, const char *name, const char *pw);
 int ui_user_del(const char *admin, int idx);
 int ui_users(const char **names);
@@ -619,6 +619,16 @@ void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
             text(s, &F16, px, py, b, C_TXT2); py += 26;
         } else { text(s, &F16, px, py, "Esperando dirección IP (DHCP)...", C_TXT2); py += 26; }
         text(s, &F16, px, py + 10, "Bega usa su propia pila TCP/IP (DHCP, DNS, TCP, TLS 1.3).", C_TXT3);
+    } else if (st->tab == 7) {                                        // Accesibilidad
+        static const char *T[3] = { "Alto contraste", "Menos movimiento", "Cursor grande" };
+        static const char *D[3] = { "Textos secundarios y bordes más marcados, para leer mejor.", "Sin animaciones: menús y ventanas aparecen al momento.", "El puntero del ratón al doble de tamaño." };
+        int v[3] = { ui_contrast, ui_reduce_motion, ui_big_cursor };
+        for (int i = 0; i < 3; i++, py += 76) {
+            text(s, &B16, px, py, T[i], C_TXT); text(s, &F16, px, py + 24, D[i], C_TXT2);
+            int sx = x + ww - 30 - 52; rrect(s, sx, py + 4, 52, 30, 15, v[i] ? (accent == C_TXT ? 0x34C27A : accent) : C_PANEL2, 255);   // interruptor
+            rrect(s, sx + (v[i] ? 25 : 3), py + 7, 24, 24, 12, 0xFFFFFF, 255);
+        }
+        text(s, &F16, px, py + 10, "Cada usuario tiene los suyos. Mei también los cambia: «activa el alto contraste».", C_TXT3);
     } else if (st->tab == 6) {                                        // Almacenamiento: qué ocupa cada carpeta
         int fi, di, by; int used = fs_count(&fi, &di, &by);
         ustrcpy(b, itoa_u(n, (u64)(used / 1024)), 128); ustrcat(b, " KB usados de 4096 KB", 128); text(s, &B16, px, py, b, C_TXT); py += 30;
@@ -732,6 +742,10 @@ void settings_click(struct win *w, int x, int y) {
             if (r == 0) { st->nl = st->pl = 0; st->name[0] = 0; }
             for (int i = 0; i < 64; i++) { ((volatile char *)st->pw)[i] = 0; ((volatile char *)st->adm)[i] = 0; } st->pl = st->al = 0;
         }
+    }
+    else if (st->tab == 7) {
+        int sx = w->w - 2 - 30 - 52; int v[3] = { ui_contrast, ui_reduce_motion, ui_big_cursor };
+        for (int i = 0; i < 3; i++) if (inr(x, y, 200, py + i * 76 - 6, sx - 200 + 60, 60)) { v[i] = !v[i]; ui_set_access(v[0], v[1], v[2]); }
     }
     else if (st->tab == 6) {
         int fi, di, by; fs_count(&fi, &di, &by);

@@ -60,8 +60,10 @@ int  text_s(Surf *s, const struct font *f, int x, int y, const char *utf8, u32 c
 u32  mix(u32 a, u32 b, int t);
 void icon(Surf *s, int kind, int x, int y, int size);
 void cursor_draw(Surf *s, int x, int y);
-#define CURSOR_W 12
-#define CURSOR_H 19
+extern int ui_big_cursor, ui_contrast, ui_reduce_motion;   // accesibilidad
+#define CURSOR_W (ui_big_cursor ? 24 : 12)
+#define CURSOR_H (ui_big_cursor ? 38 : 19)
+void ui_set_access(int contrast, int motion, int cursor);
 
 // ---- Utilidades ----
 int  ustrlen(const char *s);

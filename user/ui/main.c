@@ -19,6 +19,7 @@ static const u32 PAL_LIGHT[8] = { 0xEEEEF1, 0xFAFAFB, 0xE9E9EC, 0xDCDCE1, 0xD9D9
 static const u32 ACCENTS[6] = { 0, 0x4C8DF6, 0x9B6BF2, 0x34C27A, 0xF29B38, 0xEF5A7A };   // 0: el del texto
 u32 accent = 0xF4F4F5;
 int ui_theme, ui_accent;
+int ui_big_cursor, ui_contrast, ui_reduce_motion;
 
 static Surf fb, back, wall, glass, login_bg;
 static enum { ST_LOGIN, ST_DESKTOP, ST_SLEEP, ST_OFF } state = ST_LOGIN;
@@ -384,6 +385,7 @@ static int anim_vis(struct anim *a) { int e = ease(anim_p(a)); return a->dir < 0
 static int anim_running(struct anim *a) { return a->t0 && frame_now - a->t0 < (u64)a->dur; }
 static void anim_start(struct anim *a, int dir, int dur) {
     int p = anim_p(a), np = (a->t0 && a->dir == -dir && p < 256) ? 256 - p : 0;   // invertir a medio camino
+    if (ui_reduce_motion) dur = 1;                     // menos movimiento: todo aparece al momento
     a->dir = dir; a->dur = dur;
     a->t0 = frame_now - (u64)np * (u64)dur / 256;
     if (!a->t0) a->t0 = 1;
@@ -817,10 +819,20 @@ static void smenu_toggle(int on) {
 }
 static void power_now(int reboot);
 void ui_set_wallpaper(int k) { ui_wallpaper = k; make_wallpaper(); damage_all(); fs_set[0] = ui_wallpaper + 1; fs_mark_dirty(); }
+// Accesibilidad: alto contraste, menos movimiento y cursor grande (en ~/.ajustes, por usuario)
+void ui_set_access(int contrast, int motion, int cursor) {
+    ui_contrast = contrast; ui_reduce_motion = motion; ui_big_cursor = cursor;
+    if (state == ST_DESKTOP) { cfg_set("contraste", contrast); cfg_set("sin_animaciones", motion); cfg_set("cursor_grande", cursor); }
+    ui_set_theme(ui_theme, ui_accent);
+}
 void ui_set_theme(int theme, int acc) {
     if (theme < 0 || theme > 1) theme = 0; if (acc < 0 || acc > 5) acc = 0;
     ui_theme = theme; ui_accent = acc;
     for (int i = 0; i < 8; i++) ui_pal[i] = theme ? PAL_LIGHT[i] : PAL_DARK[i];
+    if (ui_contrast) {                                 // alto contraste: textos secundarios y filos más marcados
+        if (theme) { ui_pal[4] = 0x71717A; ui_pal[6] = 0x18181B; ui_pal[7] = 0x3F3F46; }
+        else { ui_pal[2] = 0x34343A; ui_pal[4] = 0x7A7A84; ui_pal[6] = 0xF4F4F5; ui_pal[7] = 0xD4D4D8; }
+    }
     accent = acc ? ACCENTS[acc] : C_TXT;
     fs_set[4] = 1 + theme + acc * 2; fs_mark_dirty();
     make_wallpaper(); damage_all();
@@ -1055,7 +1067,8 @@ static void desktop_enter(void) {
     if (fs_set[0] > 0 && fs_set[0] <= 6 && fs_set[0] - 1 != ui_wallpaper) { ui_wallpaper = fs_set[0] - 1; make_wallpaper(); }
     if (fs_set[1]) ui_widgets_on = fs_set[1] == 1;
     if (fs_set[2] > 0 && fs_set[2] <= 101) cc_vol = fs_set[2] - 1;
-    if (fs_set[4] > 0) ui_set_theme((fs_set[4] - 1) & 1, (fs_set[4] - 1) >> 1);
+    ui_contrast = cfg_get("contraste", 0); ui_reduce_motion = cfg_get("sin_animaciones", 0); ui_big_cursor = cfg_get("cursor_grande", 0);
+    if (fs_set[4] > 0) ui_set_theme((fs_set[4] - 1) & 1, (fs_set[4] - 1) >> 1); else ui_set_theme(ui_theme, ui_accent);
     isla_layout();                                       // apps instaladas desde la Tienda
     if (fs_set[3]) { cc_mute = (fs_set[3] & 3) == 2; dnd = (fs_set[3] & 4) != 0; ui_night_mode = (fs_set[3] >> 3) & 3; night_update(); }
     if (fs_set[7] > 0) ui_autolock = fs_set[7] - 1;

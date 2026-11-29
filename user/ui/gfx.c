@@ -403,18 +403,20 @@ void icon_ex(Surf *s, int kind, int x, int y, int n, int active) {
 void icon(Surf *s, int kind, int x, int y, int n) { icon_ex(s, kind, x, y, n, 0); }
 
 // ---------- Cursor ----------
-static const char *cursor_shape[CURSOR_H] = {
+static const char *cursor_shape[19] = {
     "X           ", "XX          ", "X.X         ", "X..X        ", "X...X       ",
     "X....X      ", "X.....X     ", "X......X    ", "X.......X   ", "X........X  ",
     "X.........X ", "X......XXXXX", "X...X..X    ", "X..XX..X    ", "X.X  X..X   ",
     "XX   X..X   ", "X     X..X  ", "      X..X  ", "       XX   " };
 void cursor_draw(Surf *s, int x, int y) {
-    for (int j = 0; j < CURSOR_H; j++)
-        for (int i = 0; i < CURSOR_W; i++) {
+    int k = ui_big_cursor ? 2 : 1;                                 // cursor grande (Accesibilidad): el doble
+    for (int j = 0; j < 19; j++)
+        for (int i = 0; i < 12; i++) {
             char c = cursor_shape[j][i];
             if (c == ' ') continue;
-            int px = x + i, py = y + j;
-            if (px >= 0 && py >= 0 && px < s->w && py < s->h) *P(s, px, py) = c == 'X' ? 0x0B0B0C : 0xF4F4F5;
+            for (int b = 0; b < k; b++) for (int a = 0; a < k; a++) {
+                int px = x + i * k + a, py = y + j * k + b;
+                if (px >= 0 && py >= 0 && px < s->w && py < s->h) *P(s, px, py) = c == 'X' ? 0x0B0B0C : 0xF4F4F5; }
         }
 }
 
