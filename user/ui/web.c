@@ -771,12 +771,13 @@ static int query_param(const char *path, const char *name, char *out, int max) {
 // externos se descargan uno a uno) y, cada vez que el JavaScript cambia el DOM, se vuelve a
 // dibujar con el HTML nuevo. Temporizadores, promesas, fetch y clics siguen funcionando.
 static struct {
-    int active, n, next, ready, fetching, req_id, req_busy, relayout, ran, failed;
-    struct fetch f, rf;
-#define JREQ_MAX (16 << 20)
+    int active, n, next, ready, fetching, relayout, ran, failed;
+    struct fetch f;
+#define JREQ_MAX (12 << 20)
+#define NRQ 4                                     // peticiones de la página a la vez (como un navegador)
+    struct jrq { struct fetch rf; int id, busy; char url[4096]; char body[64 * 1024]; } rq[NRQ];
     char *html; int hlen;
     u64 last_layout, t_start;
-    char req_url[400];
 } J;
 #define BEGA_APP_REFERER "https://io.github.arnaubaeza3.bega/"
 static int yt_embed(const char *host, const char *path);
@@ -793,9 +794,9 @@ static void js_stop(void) {
     con_n = con_h = 0;
     mse_close();
     if (J.active || bjs_active()) bjs_page_end();
-    fetch_reset(&J.f); fetch_reset(&J.rf);
+    fetch_reset(&J.f); for (int i = 0; i < NRQ; i++) { fetch_reset(&J.rq[i].rf); J.rq[i].busy = 0; }
     if (J.html) { bjs_free(J.html); J.html = 0; }
-    J.active = 0; J.n = J.next = J.ready = J.fetching = J.req_busy = J.relayout = J.ran = J.failed = 0;
+    J.active = 0; J.n = J.next = J.ready = J.fetching = J.relayout = J.ran = J.failed = 0;
 }
 static char status_base[80];
 static void js_status(void) {
@@ -844,30 +845,37 @@ static int js_poll(void) {
     if (J.ready) bjs_tick();
     { static char ln[300]; static int nl; while (bjs_take_log(ln, sizeof ln)) { con_add(ln); if (nl++ < 400) { logmsg("js: "); logmsg(ln); logmsg("\n"); } } }   // al registro del sistema y a la consola
     // 3) peticiones de red de la página (fetch / XMLHttpRequest), de una en una
-    if (!J.req_busy) {
-        static char rq[80 * 1024]; int rqn = 0;
-        if (bjs_take_request_bin(&J.req_id, rq, sizeof rq, &rqn)) {
+    for (int si = 0; si < NRQ; si++) {
+        struct jrq *q = &J.rq[si];
+        if (!q->busy) {
+            static char rq[80 * 1024]; int rqn = 0;
+            if (!bjs_take_request_bin(&q->id, rq, sizeof rq, &rqn)) continue;
             // "MÉTODO\nURL\nCabeceras (Nombre: valor\r\n...)\x01CUERPO"
             char *m = rq, *u = m; while (*u && *u != '\n') u++; if (*u) *u++ = 0;
             char *h = u; while (*h && *h != '\n') h++; if (*h) *h++ = 0;
             char *b = h; while (*b && *b != 1) b++; if (*b) *b++ = 0;
-            ustrcpy(J.req_url, u, sizeof J.req_url);
-            static char jbody[64 * 1024]; int bl = (int)(rq + rqn - b); if (bl < 0) bl = 0; if (bl > (int)sizeof jbody - 1) bl = (int)sizeof jbody - 1; mcpy(jbody, b, bl); jbody[bl] = 0;
-            ustrcpy(J.rf.method, (m[0] && m[0] != 'G') ? m : "", 8);
-            J.rf.pbody = J.rf.method[0] ? jbody : 0; J.rf.pblen = J.rf.method[0] ? bl : 0;
-            ustrcpy(J.rf.xhdr, h, sizeof J.rf.xhdr);
-            if (!has_sub(h, "Referer:") && ustrlen(J.rf.xhdr) + ustrlen(W->host) + 24 < (int)sizeof J.rf.xhdr) {   // como Chrome: el origen de la página
-                ustrcat(J.rf.xhdr, W->https ? "Referer: https://" : "Referer: http://", sizeof J.rf.xhdr); ustrcat(J.rf.xhdr, W->host, sizeof J.rf.xhdr); ustrcat(J.rf.xhdr, "/\r\n", sizeof J.rf.xhdr); }
-            if (!J.rf.buf) { J.rf.buf = ui_alloc((u64)JREQ_MAX + 16); if (J.rf.buf) J.rf.cap = JREQ_MAX; }   // trozos de vídeo de varios MB
-            if (fetch_start(&J.rf, J.req_url) == 0) J.req_busy = 1; else bjs_request_done(J.req_id, 0, 0, 0, J.req_url);
+            ustrcpy(q->url, u, sizeof q->url);
+            int bl = (int)(rq + rqn - b); if (bl < 0) bl = 0; if (bl > (int)sizeof q->body - 1) bl = (int)sizeof q->body - 1; mcpy(q->body, b, bl); q->body[bl] = 0;
+            ustrcpy(q->rf.method, (m[0] && m[0] != 'G') ? m : "", 8);
+            q->rf.pbody = q->rf.method[0] ? q->body : 0; q->rf.pblen = q->rf.method[0] ? bl : 0;
+            { int hl2 = ustrlen(h); if (hl2 < (int)sizeof q->rf.xhdr) ustrcpy(q->rf.xhdr, h, sizeof q->rf.xhdr);
+              else { int cut = (int)sizeof q->rf.xhdr - 1; while (cut > 1 && !(h[cut - 2] == '\r' && h[cut - 1] == '\n')) cut--; mcpy(q->rf.xhdr, h, cut); q->rf.xhdr[cut] = 0; } }   // sin partir una cabecera
+            if (!has_sub(h, "Referer:") && ustrlen(q->rf.xhdr) + ustrlen(W->host) + 24 < (int)sizeof q->rf.xhdr) {   // como Chrome: el origen de la página
+                ustrcat(q->rf.xhdr, W->https ? "Referer: https://" : "Referer: http://", sizeof q->rf.xhdr); ustrcat(q->rf.xhdr, W->host, sizeof q->rf.xhdr); ustrcat(q->rf.xhdr, "/\r\n", sizeof q->rf.xhdr); }
+            if (!q->rf.buf) { q->rf.buf = ui_alloc((u64)JREQ_MAX + 16); if (q->rf.buf) q->rf.cap = JREQ_MAX; }   // trozos de vídeo de varios MB
+            if (fetch_start(&q->rf, q->url) == 0) q->busy = 1;
+            else { logmsg("net: no arranca "); { char su[120]; ustrcpy(su, q->url, 120); logmsg(su); } logmsg("\n"); bjs_request_done(q->id, 0, 0, 0, q->url); }
+        } else if (!fetch_poll(&q->rf)) {
+            int ok = fetch_ok(&q->rf);
+            char hj[120]; ustrcpy(hj, "{\"content-type\":\"", 120); int hl = ustrlen(hj);
+            for (int i = 0; q->rf.ctype[i] && hl < 110; i++) if (q->rf.ctype[i] != '"' && q->rf.ctype[i] != '\\') hj[hl++] = q->rf.ctype[i];
+            hj[hl] = 0; ustrcat(hj, "\"}", 120);
+            { char nb[16]; logmsg("net: "); logmsg(q->rf.method[0] ? q->rf.method : "GET"); logmsg(ok ? " " : " FALLO "); logmsg(itoa_u(nb, (u64)(ok ? q->rf.code : 0))); logmsg(" "); logmsg(itoa_u(nb, (u64)(ok ? q->rf.blen : q->rf.len))); logmsg(" "); char su[120]; ustrcpy(su, q->url, 120); logmsg(su); logmsg("\n"); }
+            if (!ok && q->rf.len > 0 && q->rf.buf) { char hb[160]; int k = 0; for (; k < 150 && k < q->rf.len; k++) { char c = (char)q->rf.buf[k]; hb[k] = c == '\r' ? '|' : c == '\n' ? ' ' : c; } hb[k] = 0; logmsg("net:   respuesta: "); logmsg(hb); logmsg("\n"); }
+            q->busy = 0;
+            bjs_request_done2(q->id, ok ? (q->rf.code ? q->rf.code : 200) : 0, ok ? (const char *)q->rf.body : 0, ok ? q->rf.blen : 0, q->url, hj);
+            fetch_reset(&q->rf);
         }
-    } else if (!fetch_poll(&J.rf)) {
-        int ok = fetch_ok(&J.rf);
-        char hj[120]; ustrcpy(hj, "{\"content-type\":\"", 120); int hl = ustrlen(hj);
-        for (int i = 0; J.rf.ctype[i] && hl < 110; i++) if (J.rf.ctype[i] != '"' && J.rf.ctype[i] != '\\') hj[hl++] = J.rf.ctype[i];
-        hj[hl] = 0; ustrcat(hj, "\"}", 120);
-        bjs_request_done2(J.req_id, ok ? (J.rf.code ? J.rf.code : 200) : 0, ok ? (const char *)J.rf.body : 0, ok ? J.rf.blen : 0, J.req_url, hj);
-        fetch_reset(&J.rf); J.req_busy = 0;
     }
     // 4) lo que pide la página: navegar, avisos
     char nav[300];
@@ -876,10 +884,14 @@ static int js_poll(void) {
     if (bjs_take_notify(msg, sizeof msg)) { ustrcpy(W->notice, "La página dice: ", 160); ustrcat(W->notice, msg, 160); J.relayout = 1; }
     // 5) si el DOM cambió, volver a dibujar (como mucho 4 veces por segundo)
     if (bjs_dirty()) J.relayout = 1;
-    if (J.relayout && now - J.last_layout > 250) {
-        J.relayout = 0; J.last_layout = now;
+    // volver a maquetar cuesta: si la página cambia sin parar (relojes, barras de progreso), se espera
+    // al menos 4 veces lo que tardó la última vez, para que el resto del sistema no vaya a tirones
+    static u64 lay_cost;
+    if (J.relayout && now - J.last_layout > (250 > lay_cost * 4 ? 250 : lay_cost * 4)) {
+        J.relayout = 0; u64 tl0 = bega_time() / 1000000;
         int n; char *h = bjs_page_html(&n);
         if (h) { if (J.html) bjs_free(J.html); J.html = h; J.hlen = n; relayout_keep(h, n); }
+        u64 t1 = bega_time() / 1000000; lay_cost = t1 - tl0; J.last_layout = t1;
     }
     return busy;
 }

@@ -20,12 +20,12 @@ static int parse(struct fetch *f, const char *u) {
     if (ieq(u, "http://", 7)) u += 7;
     else if (ieq(u, "https://", 8)) { u += 8; f->https = 1; f->port = 443; }
     else return 0;
-    int i = 0; while (u[i] && u[i] != '/' && u[i] != ':' && u[i] != '?' && u[i] != '#' && i < 79) { f->host[i] = (char)lower(u[i]); i++; }
+    int i = 0; while (u[i] && u[i] != '/' && u[i] != ':' && u[i] != '?' && u[i] != '#' && i < 127) { f->host[i] = (char)lower(u[i]); i++; }
     f->host[i] = 0;
     if (u[i] == ':') { i++; int p = 0; while (u[i] >= '0' && u[i] <= '9') p = p * 10 + u[i++] - '0'; if (p > 0 && p < 65536) f->port = p; }
     while (u[i] && u[i] != '/' && u[i] != '?' && u[i] != '#') i++;
     int k = 0; if (u[i] != '/') f->path[k++] = '/';
-    while (u[i] && u[i] != '#' && k < 1098) f->path[k++] = u[i++];
+    while (u[i] && u[i] != '#' && k < 4094) f->path[k++] = u[i++];
     f->path[k] = 0;
     return f->host[0] != 0;
 }
@@ -148,6 +148,7 @@ static int hdr(struct fetch *f, int he, const char *name, char *out, int max) {
 }
 static int complete(struct fetch *f) {
     int he = header_end(f); if (he < 0) return 0;
+    if (f->len >= 12 && (f->buf[9] == '1' || (f->buf[9] == '2' && f->buf[10] == '0' && f->buf[11] == '4') || (f->buf[9] == '3' && f->buf[10] == '0' && f->buf[11] == '4') || f->method[0] == 'H')) return 1;   // sin cuerpo
     char v[40]; int chunked = hdr(f, he, "transfer-encoding:", v, 40) && (lower(v[0]) == 'c');
     if (chunked) { int n = f->len; return n - he >= 9 && f->buf[n - 1] == '\n' && f->buf[n - 3] == '\n' && f->buf[n - 5] == '0' && f->buf[n - 6] == '\n'; }
     if (hdr(f, he, "content-length:", v, 40)) { int cl = 0; for (int i = 0; v[i] >= '0' && v[i] <= '9'; i++) cl = cl * 10 + v[i] - '0'; return f->len - he - 4 >= cl; }
@@ -170,17 +171,17 @@ static void finish(struct fetch *f) {
             char cv[400]; int k = i + 12, m = 0; while (k < he && f->buf[k] == ' ') k++;
             while (k < he && f->buf[k] != '\r' && m < 399) cv[m++] = (char)f->buf[k++]; cv[m] = 0; fetch_setcookie(f->host, cv);
         }
-    char v[300];
-    if (f->code >= 300 && f->code < 400 && hdr(f, he, "location:", v, 300)) {
+    static char v[2048];
+    if (f->code >= 300 && f->code < 400 && hdr(f, he, "location:", v, sizeof v)) {
         if (++f->redirects > 4) { f->state = F_ERR; return; }
-        char abs[420];
-        if (ieq(v, "http", 4)) { int i = 0; for (; v[i] && i < 400; i++) abs[i] = v[i]; abs[i] = 0; }
+        static char abs[2100];
+        if (ieq(v, "http", 4)) { int i = 0; for (; v[i] && i < 2090; i++) abs[i] = v[i]; abs[i] = 0; }
         else {
             int k = 0; const char *sch = f->https ? "https://" : "http://";
             for (int i = 0; sch[i]; i++) abs[k++] = sch[i];
             if (v[0] == '/' && v[1] == '/') { k = 0; const char *s2 = f->https ? "https:" : "http:"; for (int i = 0; s2[i]; i++) abs[k++] = s2[i]; }
             else for (int i = 0; f->host[i]; i++) abs[k++] = f->host[i];
-            for (int i = 0; v[i] && k < 410; i++) abs[k++] = v[i];
+            for (int i = 0; v[i] && k < 2090; i++) abs[k++] = v[i];
             abs[k] = 0;
         }
         int rd = f->redirects;

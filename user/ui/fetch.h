@@ -5,7 +5,7 @@
 struct tls;
 struct fetch {
     int state, sock, https, port, redirects, code;
-    char host[80], path[1100], ctype[64];
+    char host[128], path[4096], ctype[64];
     unsigned long long t0;
     unsigned char *buf; int len, cap;
     unsigned char *body; int blen;              // cuerpo ya listo (sin trozos ni gzip)
@@ -13,7 +13,7 @@ struct fetch {
     int reused;                                 // conexión reaprovechada (keep-alive)
     char method[8];                             // "" = GET
     char *pbody; int pblen;                     // cuerpo para POST/PUT (lo guarda quien llama)
-    char xhdr[600];                             // cabeceras extra ("Nombre: valor\r\n...")
+    char xhdr[4096];                            // cabeceras extra ("Nombre: valor\r\n...")
 };
 // Las cookies las lleva el navegador: estas dos funciones las pone web.c
 extern void (*fetch_cookies)(const char *host, char *out, int max);
