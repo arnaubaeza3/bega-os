@@ -944,6 +944,13 @@ La guía de **Bienvenida** se pone al día con todo lo nuevo (ahora son 8 pasos)
 
 Se abre sola la primera vez que entras; luego, desde el buscador («Bienvenida») o con `abrir bienvenida` en la Terminal.
 
+### Versión 0.94 — Archivos ocultos, escondidos ✅
+
+Pulido de **archivos ocultos**:
+
+- **Archivos** ya no enseña los archivos internos que empiezan por punto (`.ajustes`, `.bienvenida`, `.mei-recuerdos`, `.favoritas`…), que solo hacían ruido. **Ctrl+H** los enseña o los esconde, y el panel lateral lo recuerda.
+- En la **Terminal**, `ls` también los esconde; `ls -a` los enseña y se puede combinar: `ls -la`.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
