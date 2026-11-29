@@ -569,6 +569,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Ctrl+S guarda**; un archivo nuevo va a Documentos. La barra de abajo dice línea, columna, lenguaje y si hay cambios sin guardar.
 - En **Archivos**, el botón "Abrir en Editor" abre el archivo de texto elegido.
 
+### Versión 0.43 — App Música ✅
+- **Nueva app Música** (`user/ui/music.c`): busca tus MP3 en tu carpeta personal (Música, Descargas y subcarpetas), los lista y los reproduce con el controlador de sonido de Bega: anterior / reproducir-pausa / siguiente, tiempo y barra de progreso, y pasa sola a la siguiente canción.
+- Las carpetas personales nuevas traen ya la carpeta **Música**.
+- En Bega Web, un MP3 que la web manda **como descarga** (`Content-Disposition: attachment`) se guarda en Descargas en vez de reproducirse, y aparece en Música.
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
