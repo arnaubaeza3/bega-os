@@ -360,6 +360,7 @@ static int actions(const char *q, char *out, int max) {
     }
     if (has(q, "modo oscuro") || has(q, "tema oscuro")) { ui_set_theme(0, ui_accent); ustrcpy(out, "Tema oscuro puesto.", max); return 1; }
     if (has(q, "modo claro") || has(q, "tema claro")) { ui_set_theme(1, ui_accent); ustrcpy(out, "Tema claro puesto.", max); return 1; }
+    if ((has(q, "captura") || has(q, "pantallazo")) && (has(q, "zona") || has(q, "trozo") || has(q, "parte"))) { ui_mei_ctl(5, 0); ustrcpy(out, "Arrastra con el ratón la zona que quieres guardar (Esc cancela).", max); return 1; }
     if (has(q, "captura") || has(q, "pantallazo")) { ui_mei_ctl(4, 0); ustrcpy(out, "Captura hecha. La tienes en Imágenes.", max); return 1; }
     // música
     if (has(q, "aleatorio") || has(q, "mezcla") || has(q, "shuffle")) { extern int music_shuffle(int); int on = !(has(q, "quita") || has(q, "desactiva")); music_shuffle(on); ustrcpy(out, on ? "Modo aleatorio activado." : "Modo aleatorio desactivado.", max); return 1; }

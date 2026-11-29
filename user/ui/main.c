@@ -408,10 +408,19 @@ static void win_snap(struct win *w, int how) {               // 1 mitad izquierd
 // ---- Capturas de pantalla: Impr Pant o Ctrl+Mayús+S -> Imágenes/Captura ... .png ----
 long png_encode(const u32 *px, int w, int h, int stride, u8 **out);
 void free(void *p);
-static void screenshot(void) {
-    u8 *png = 0; long n = png_encode(back.px, screen_w, screen_h, back.stride, &png);
+static void save_png(int x0, int y0, int w, int h);
+static void screenshot(void) { save_png(0, 0, screen_w, screen_h); }
+// Captura de una zona (Ctrl+Mayús+A): arrastra un rectángulo; Esc cancela
+static int shot_sel, shot_x0, shot_y0;
+static void shot_rect(int x1, int y1, int *x, int *y, int *w, int *h) {
+    *x = shot_x0 < x1 ? shot_x0 : x1; *y = shot_y0 < y1 ? shot_y0 : y1;
+    *w = (shot_x0 > x1 ? shot_x0 : x1) - *x; *h = (shot_y0 > y1 ? shot_y0 : y1) - *y;
+}
+static void save_png(int x0, int y0, int w, int h) {
+    if (w < 4 || h < 4) return;
+    u8 *png = 0; long n = png_encode(back.px + (long)y0 * back.stride + x0, w, h, back.stride, &png);
     if (n <= 0 || !png) { notify("Captura", "No hay memoria para guardarla."); return; }
-    int h = fs_home(), e; int d = fs_lookup(h, "Imágenes"); if (d < 0) d = fs_create(h, "Imágenes", 1, &e);
+    int hm = fs_home(), e; int d = fs_lookup(hm, "Imágenes"); if (d < 0) d = fs_create(hm, "Imágenes", 1, &e);
     char nm[64] = "Captura "; char t[16]; clock_str(t, 1);
     for (int i = 0; t[i]; i++) if (t[i] == ':') t[i] = '.';
     ustrcat(nm, t, 64); ustrcat(nm, ".png", 64);
@@ -813,6 +822,7 @@ int ui_mei_ctl(int what, int v) {
     if (what == 2) { cc_mute = v; cc_apply_volume(); cc_damage(); return 0; }
     if (what == 3) { dnd = v; cc_apply_volume(); damage_all(); return 0; }
     if (what == 4) { screenshot(); return 0; }
+    if (what == 5) { shot_sel = 1; damage_all(); return 0; }
     return 0;
 }
 static void cc_toggle(int on) { if (on == ccen) return; cc_damage(); ccen = on; if (on) unread = 0; cc_damage(); damage(isla_x, isla_y, isla_w, ISLA_H); }
@@ -930,6 +940,15 @@ static void draw_desktop(Surf *s) {
     draw_smenu(s);
     draw_ccen(s);
     draw_launcher_anim(s);
+    if (shot_sel) {                                              // captura de una zona: oscurecer todo menos lo elegido
+        int x, y, w, h;
+        if (shot_sel == 2) shot_rect(mx, my, &x, &y, &w, &h); else { x = y = w = h = 0; }
+        blend(s, 0, 0, screen_w, y, 0x000000, 120); blend(s, 0, y + h, screen_w, screen_h - y - h, 0x000000, 120);
+        blend(s, 0, y, x, h, 0x000000, 120); blend(s, x + w, y, screen_w - x - w, h, 0x000000, 120);
+        if (w && h) rrect_line(s, x - 1, y - 1, w + 2, h + 2, 2, 0xFFFFFF, 220);
+        const char *t = shot_sel == 1 ? "Arrastra para elegir la zona · Esc cancela" : "Suelta para guardar"; int tw = text_w(&B16, t) + 32;
+        rrect(s, (screen_w - tw) / 2, 30, tw, 40, 20, C_PANEL, 235); text_c(s, &B16, screen_w / 2, 40, t, C_TXT);
+    }
 }
 
 static void desktop_enter(void) {
@@ -1077,7 +1096,9 @@ static void on_wheel(int d) {                      // rueda / dos dedos en el to
 
 // ---- Bloqueo automático: tras N minutos sin tocar teclado ni ratón, a la pantalla de inicio ----
 void ui_set_autolock(int min) { ui_autolock = min; fs_set[7] = min + 1; fs_mark_dirty(); }
+void present(void);
 static void on_click(int x, int y) {
+    if (shot_sel == 1) { shot_sel = 2; shot_x0 = x; shot_y0 = y; damage_all(); return; }
     if (state == ST_SLEEP) { state = ST_LOGIN; damage_all(); return; }      // despertar del reposo
     if (state == ST_OFF) return;
     if (state != ST_DESKTOP) {
@@ -1168,6 +1189,8 @@ static void on_key(int code, int val) {
         return;
     }
     if (code == 99 || (ctrl && shift && code == 31)) { if (state == ST_DESKTOP) screenshot(); return; }   // captura
+    if (ctrl && shift && code == 30 && state == ST_DESKTOP) { shot_sel = 1; damage_all(); return; }        // Ctrl+Mayús+A: captura de una zona
+    if (shot_sel && code == K_ESC) { shot_sel = 0; damage_all(); return; }
     if (ctrl && alt && !launcher) {                                // escritorios y ventanas
         struct win *fw = focus >= 0 && wins[focus].open ? &wins[focus] : 0;
         if (code == K_LEFT || code == K_RIGHT) {
@@ -1326,7 +1349,8 @@ int main(void) {
                 else if (ev[i].code == 1) my = ev[i].value * screen_h / 32768;
             } else if (ev[i].type == 1 && ev[i].code == 0x110) {
                 if (ev[i].value) on_click(mx, my);
-                else { if (drag >= 0 && snap_hint) { win_snap(&wins[drag], snap_hint); snap_hint = 0; damage_all(); } drag = -1; }
+                else { if (drag >= 0 && snap_hint) { win_snap(&wins[drag], snap_hint); snap_hint = 0; damage_all(); } drag = -1;
+                       if (shot_sel == 2) { int x, y, w, h; shot_rect(mx, my, &x, &y, &w, &h); shot_sel = 0; damage_all(); present(); save_png(x, y, w, h); } }
                 buttons = ev[i].value;
             } else if (ev[i].type == 1 && ev[i].code < 0x100) on_key(ev[i].code, ev[i].value);
             else if (ev[i].type == 0x20) on_tick();
@@ -1335,6 +1359,7 @@ int main(void) {
         if (my < 0) my = 0;
         if (mx >= screen_w) mx = screen_w - 1;
         if (my >= screen_h) my = screen_h - 1;
+        if (shot_sel == 2 && (mx != omx || my != omy)) damage_all();
         if ((mx != omx || my != omy) && state == ST_DESKTOP) {   // efectos al pasar el ratón
             int h = hit_isla(mx, my);
             if (h < 0) h = -9;
