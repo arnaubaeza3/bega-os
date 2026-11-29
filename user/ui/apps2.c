@@ -10,10 +10,19 @@ static void button(Surf *s, int x, int y, int w, int h, const char *t, int on) {
 }
 
 // =================== Archivos ===================
-struct files { int dir, sel, scroll, kids[160], nk; };
+struct files { int dir, sel, scroll, kids[160], nk; int pv_node, pv_size, pv_w, pv_h; unsigned *pv; };
+int  bimg_decode(const unsigned char *d, int n, int *w, int *h, int *alpha, unsigned **px);
+void bimg_free(void *p);
+static int is_image(const struct fnode *n) {
+    if (!n || n->dir || n->size < 8 || !n->data) return 0;
+    const u8 *d = (const u8 *)n->data;
+    return (d[0] == 0x89 && d[1] == 'P') || (d[0] == 0xFF && d[1] == 0xD8) || (d[0] == 'G' && d[1] == 'I' && d[2] == 'F') || (d[0] == 'B' && d[1] == 'M');
+}
 void files_open(struct win *w) {
+    int fresh = !w->state;
     struct files *f = w->state ? w->state : (w->state = ui_alloc(sizeof(struct files)));
     fs_init(info.user);
+    if (fresh) { f->dir = fs_home(); f->pv_node = -1; }
     if (!fs_node(f->dir) || !fs_node(f->dir)->dir) f->dir = fs_home();
     f->sel = -1; f->scroll = 0;
 }
@@ -63,6 +72,23 @@ void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     }
     text(s, &B16, px, ly + 8, sn->name, C_TXT);
     if (sn->dir) { text(s, &F16, px, ly + 36, "Carpeta.", C_TXT3); return; }
+    if (is_image(sn)) {                                              // Fotos: la imagen, encajada
+        if (f->pv_node != f->sel || f->pv_size != sn->size) {
+            if (f->pv) bimg_free(f->pv); f->pv = 0; int a; f->pv_node = f->sel; f->pv_size = sn->size;
+            if (bimg_decode((const unsigned char *)sn->data, sn->size, &f->pv_w, &f->pv_h, &a, &f->pv)) f->pv = 0;
+        }
+        if (!f->pv) { text(s, &F16, px, ly + 40, "No se puede abrir esta imagen.", C_TXT3); return; }
+        int aw = pw, ah = y + hh - 16 - (ly + 40); if (aw < 20 || ah < 20) return;
+        int tw = aw, th = (int)((long)f->pv_h * aw / f->pv_w); if (th > ah) { th = ah; tw = (int)((long)f->pv_w * ah / f->pv_h); }
+        int ox = px + (aw - tw) / 2, oy = ly + 40;
+        for (int yy = oy > s->cy0 ? oy : s->cy0; yy < oy + th && yy < s->cy1; yy++) {
+            const unsigned *src = f->pv + (long)((yy - oy) * f->pv_h / th) * f->pv_w; u32 *dst = s->px + (long)yy * s->stride;
+            for (int xx = ox > s->cx0 ? ox : s->cx0; xx < ox + tw && xx < s->cx1; xx++) { u32 c = src[(long)(xx - ox) * f->pv_w / tw]; dst[xx] = c & 0xFFFFFF; }
+        }
+        char b[48], z[16]; ustrcpy(b, itoa_u(z, (u64)f->pv_w), 48); ustrcat(b, " × ", 48); ustrcat(b, itoa_u(z, (u64)f->pv_h), 48);
+        text(s, &F16, px + pw - text_w(&F16, b), ly + 8, b, C_TXT3);
+        return;
+    }
     int yy = ly + 40, maxy = y + hh - 22, cw = 0, k = 0; char line[160];
     const char *d = sn->data ? sn->data : "";
     for (int i = 0; ; i++) {

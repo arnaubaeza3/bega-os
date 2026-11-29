@@ -370,6 +370,21 @@ static void win_snap(struct win *w, int how) {               // 1 mitad izquierd
     w->snap = how;
     damage_win(w);
 }
+// ---- Capturas de pantalla: Impr Pant o Ctrl+Mayús+S -> Imágenes/Captura ... .png ----
+long png_encode(const u32 *px, int w, int h, int stride, u8 **out);
+void free(void *p);
+static void screenshot(void) {
+    u8 *png = 0; long n = png_encode(back.px, screen_w, screen_h, back.stride, &png);
+    if (n <= 0 || !png) { notify("Captura", "No hay memoria para guardarla."); return; }
+    int h = fs_home(), e; int d = fs_lookup(h, "Imágenes"); if (d < 0) d = fs_create(h, "Imágenes", 1, &e);
+    char nm[64] = "Captura "; char t[16]; clock_str(t, 1);
+    for (int i = 0; t[i]; i++) if (t[i] == ':') t[i] = '.';
+    ustrcat(nm, t, 64); ustrcat(nm, ".png", 64);
+    int f = d >= 0 ? fs_create(d, nm, 0, &e) : -1;
+    if (f >= 0 && fs_write(f, (const char *)png, (int)n, 0) >= 0) { fs_mark_dirty(); char b[96]; ustrcpy(b, nm, 96); ustrcat(b, " · en Imágenes", 96); notify("Captura guardada", b); }
+    else notify("Captura", "No se pudo guardar.");
+    free(png);
+}
 static void refocus(void);
 void ui_close_all(void) { for (int a = 0; a < APP_COUNT; a++) wins[a].open = 0; nz = 0; focus = -1; }
 static void desk_switch(int d) {
@@ -998,6 +1013,7 @@ static void on_key(int code, int val) {
         damage(screen_w / 2 - 240, screen_h / 2 - 140, 480, 340);
         return;
     }
+    if (code == 99 || (ctrl && shift && code == 31)) { if (state == ST_DESKTOP) screenshot(); return; }   // captura
     if (ctrl && alt && !launcher) {                                // escritorios y ventanas
         struct win *fw = focus >= 0 && wins[focus].open ? &wins[focus] : 0;
         if (code == K_LEFT || code == K_RIGHT) {
