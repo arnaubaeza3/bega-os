@@ -1219,12 +1219,12 @@ static void rm_submit(int node, int submitter) {
 
 // ---------------- Vídeo (MP4 H.264) ----------------
 #define VMAX (96 << 20)
-static struct { int node, state, w, h, n, dur, tpause, aud, afr, arate; struct fetch f; u64 t0; const u32 *frame; const short *pcm; char msg[110]; } V = { .node = -1 };
+static struct { int node, state, w, h, n, dur, tpause, aud, afr, arate, va; struct fetch f; u64 t0; const u32 *frame; const short *pcm; char msg[110]; } V = { .node = -1 };
 void snd_stop(void); void snd_play(const short *pcm, int frames, int rate, int from); int snd_pos(void); int snd_done(void);
 void snd_pause(void); void snd_resume(void); int snd_present(void);
 enum { V_NONE, V_LOAD, V_PLAY, V_PAUSE, V_ERR, V_END };
 void web_audio_stop(void) { if (V.aud) { snd_stop(); bm_close(); V.pcm = 0; V.aud = 0; V.node = -1; V.state = V_NONE; } }
-static void vid_stop(void) { fetch_reset(&V.f); bv_close(); if (V.aud) { snd_stop(); bm_close(); V.pcm = 0; } V.aud = 0; V.node = -1; V.state = V_NONE; V.frame = 0; }
+static void vid_stop(void) { fetch_reset(&V.f); if (V.va) snd_stop(); V.va = 0; bv_close(); if (V.aud) { snd_stop(); bm_close(); V.pcm = 0; } V.aud = 0; V.node = -1; V.state = V_NONE; V.frame = 0; }
 static int vid_src(int node, char *out) {
     const char *s = rh_attr(node, "src");
     if (!s || !s[0]) for (int c = R.n[node].first; c >= 0; c = R.n[c].next) if (R.n[c].type == N_ELEM && R.n[c].tag == T_SOURCE) {
@@ -1235,6 +1235,13 @@ static int vid_src(int node, char *out) {
     if (!s || !s[0] || pfx(s, "blob:")) return 0;
     resolve_href(s, out); return 1;
 }
+static int vclock(u64 now) { return V.va ? snd_pos() : (int)(now - V.t0); }   // con sonido, manda la tarjeta
+static void vid_begin(u64 now) {                                       // empezar a reproducir (con sonido si lo hay)
+    const short *pcm; int fr, rate;
+    V.va = snd_present() && bv_audio(&pcm, &fr, &rate);
+    if (V.va) { web_audio_stop(); snd_stop(); snd_play(pcm, fr, rate, 0); }
+    V.state = V_PLAY; V.t0 = now;
+}
 static void vid_click(int node) {
     u64 now = bega_time() / 1000000;
     if (V.node == node) {
@@ -1244,10 +1251,11 @@ static void vid_click(int node) {
             else if (V.state == V_END && V.pcm) { snd_play(V.pcm, V.afr, V.arate, 0); V.state = V_PLAY; }
             return;
         }
-        if (V.state == V_PLAY) { V.tpause = (int)(now - V.t0); V.state = V_PAUSE; return; }
-        if (V.state == V_PAUSE) { V.t0 = now - (u64)V.tpause; V.state = V_PLAY; return; }
+        if (V.state == V_PLAY) { V.tpause = vclock(now); if (V.va) snd_pause(); V.state = V_PAUSE; return; }
+        if (V.state == V_PAUSE) { V.t0 = now - (u64)V.tpause; if (V.va) snd_resume(); V.state = V_PLAY; return; }
         if (V.state == V_END && V.f.body) {                  // otra vez desde el principio
-            if (!bv_open(V.f.body, V.f.blen, &V.w, &V.h, &V.n, &V.dur)) { V.state = V_PLAY; V.t0 = now; }
+            if (V.va) snd_stop();
+            if (!bv_open(V.f.body, V.f.blen, &V.w, &V.h, &V.n, &V.dur)) vid_begin(now);
             return;
         }
         if (V.state == V_LOAD) return;
@@ -1269,7 +1277,7 @@ static int vid_poll(void) {
                 V.dur = (int)((long)V.afr * 1000 / V.arate); snd_play(V.pcm, V.afr, V.arate, 0); V.state = V_PLAY;
             } else { V.state = V_ERR; ustrcpy(V.msg, bm_error(), 110); }
         } else if (fetch_ok(&V.f) && V.f.blen > 0) {
-            if (!bv_open(V.f.body, V.f.blen, &V.w, &V.h, &V.n, &V.dur)) { V.state = V_PLAY; V.t0 = bega_time() / 1000000; }
+            if (!bv_open(V.f.body, V.f.blen, &V.w, &V.h, &V.n, &V.dur)) vid_begin(bega_time() / 1000000);
             else { V.state = V_ERR; ustrcpy(V.msg, bv_error(), 110); }
         } else { V.state = V_ERR; ustrcpy(V.msg, V.f.len >= V.f.cap ? "El vídeo es demasiado grande (más de 96 MB)." : "No se pudo descargar el vídeo.", 110); }
         wdamage(); return 1;
@@ -1284,8 +1292,8 @@ static int vid_poll(void) {
         static u64 last; u64 now = bega_time() / 1000000;
         if (now - last < 15) return 1;
         last = now;
-        int done; V.frame = bv_at((int)(now - V.t0), &done);
-        if (done && (int)(now - V.t0) >= V.dur) V.state = V_END;
+        int t = vclock(now), done; V.frame = bv_at(t, &done);
+        if (done && (V.va ? snd_done() : t >= V.dur)) V.state = V_END;
         if (W && W->w) damage(W->w->x, W->w->y + 38 + TOOL_H, W->w->w, W->w->h - 38 - TOOL_H);
         return 1;
     }
@@ -1297,7 +1305,7 @@ const u32 *web_video(int node, int *w, int *h, int *state, int *pos, int *dur, c
     *w = V.w; *h = V.h; *msg = V.msg; *dur = V.dur; *kb = V.f.len / 1024;
     u64 now = bega_time() / 1000000;
     if (V.aud) { *pos = V.state == V_END ? V.dur : (V.state == V_PLAY || V.state == V_PAUSE) ? snd_pos() : 0; return 0; }
-    *pos = V.state == V_PLAY ? (int)(now - V.t0) : V.state == V_PAUSE ? V.tpause : V.state == V_END ? V.dur : 0;
+    *pos = V.state == V_PLAY ? vclock(now) : V.state == V_PAUSE ? V.tpause : V.state == V_END ? V.dur : 0;
     return V.node == node && V.state >= V_PLAY && V.state != V_ERR ? V.frame : 0;
 }
 
