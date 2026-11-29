@@ -624,6 +624,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Selección en el Editor**: Mayús + flechas (también Inicio/Fin y Re Pág/Av Pág) y Ctrl+A para todo. Escribir o borrar sustituye lo seleccionado.
 - Un aviso corto confirma «Copiado» o «Cortado» con el principio del texto.
 
+### Versión 0.52 — El lanzador busca en todo ✅
+- **Tus archivos en el lanzador** (Ctrl+Espacio o la tecla Bega): al escribir dos letras o más salen también los archivos y carpetas de tu carpeta cuyo nombre coincide (hasta 4), con la carpeta en la que están.
+- **Al elegir uno**: si es texto o código se abre en el Editor; si es una imagen, una canción u otra cosa, se abre Archivos con él seleccionado y su vista previa.
+- **Cuentas al momento**: escribe «12*7» o «(3+4)/2» y el resultado aparece directamente, sin pulsar Intro.
+
 ### Resumen de 0.30 a 0.50
 Vídeo y sonido de verdad (HD Audio), pestañas, formularios completos y JavaScript con cookies, descargas, fuentes web, ventanas que se encajan y 4 escritorios, centro de control, varios usuarios, archivos, editor, música, agenda, Mei 2, Tienda con juegos, Terminal con pestañas, rendimiento, el guardián que relanza la interfaz y la identidad de las webs.
 
