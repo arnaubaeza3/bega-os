@@ -211,6 +211,10 @@ static void run(struct win *w, struct term *t, const char *c) {
         tputs(t, "           historial  limpiar  abrir <app>  mei <pregunta>  js <código JavaScript>");
         tputs(t, "Energía:   reiniciar  apagar        Trucos: ↑↓ historial, Tab completa nombres");
     } else if (starts(c, "limpiar") || starts(c, "clear")) t->n = 0;
+    else if (!ustrcmp_(c, "simular-fallo")) {               // para probar el guardián: la interfaz se cae a propósito
+        logmsg("bega-ui: fallo simulado desde la Terminal\n");
+        *(volatile int *)8 = 1;
+    }
     else if (starts(c, "eco ") || starts(c, "echo ")) tputs(t, c + (c[1] == 'c' ? 4 : 5));
     else if (starts(c, "quien")) { ustrcpy(b, "Eres ", 128); ustrcat(b, info.user, 128); ustrcat(b, ". Sesion abierta con el llavero de Bega.", 128); tputs(t, b); }
     else if (starts(c, "mei ")) { mei_answer(c + 6, b, 128); tputs(t, b); }

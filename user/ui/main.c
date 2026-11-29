@@ -123,7 +123,7 @@ static void glass_panel(Surf *s, int x, int y, int w, int h, int r, int veil) {
 
 // ================= LOGIN =================
 static char pw[64]; static int pwlen;
-static char login_msg[64]; static u32 login_msg_color;
+static char login_msg[96]; static u32 login_msg_color;
 static int shake, login_focus = 1;           // el campo empieza listo para escribir
 
 // ---- Usuarios: el de fábrica + los que se crean en Ajustes ----
@@ -1163,6 +1163,8 @@ int main(void) {
     isla_layout();
     mx = screen_w / 2; my = screen_h / 2;
     users_boot();                                            // usuarios guardados -> llavero
+    { u8 q[8] = { 1, 'R' }; if (bega_call(H_KEYRING, q, 2) >= 0 && q[0] == 'R' && q[1]) {   // ¿nos ha relanzado el guardián?
+        ustrcpy(login_msg, "Bega se ha recuperado de un fallo. Tus archivos están a salvo.", 96); login_msg_color = C_TXT2; } }
     damage_all(); present();
     logmsg("bega-ui: lista\n");
 
