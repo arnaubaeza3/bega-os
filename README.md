@@ -738,6 +738,12 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - Los paréntesis, corchetes, llaves y comillas **se cierran solos**; si escribes el de cierre, salta el que ya está.
 - Terminal: `editar <archivo>` (o `nano`) lo abre en el Editor, y lo crea si no existe.
 
+### Versión 0.72 — Monitor: núcleos y apps abiertas ✅
+
+- **Gráfica por núcleo**: cada núcleo muestra ahora su uso de los últimos 60 segundos, no solo el valor de ahora.
+- **Apps abiertas**: una columna nueva con las ventanas abiertas (de delante hacia atrás) y un botón **Cerrar** en cada una. Sirve de administrador de tareas.
+- El Monitor es más ancho (960×600). Su permiso dice ahora lo que hace de verdad: leer el estado y cerrar ventanas que tú elijas.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
