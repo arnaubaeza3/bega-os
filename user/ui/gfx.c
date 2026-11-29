@@ -366,6 +366,10 @@ void icon_ex(Surf *s, int kind, int x, int y, int n, int active) {
         int b = n / 7; for (int i = 0; i < 3; i++) rrect(s, x + m - b * 3 / 2 + i * (b + 1) - b / 2, y + m - b, b, b, b / 4, w, 255);
         rrect(s, x + m - b / 2, y + m + 1, b, b, b / 4, w, 255);
         rrect(s, x + m - b / 2 + b + 1, y + m + b + 2, b, b, b / 4, 0x4FC3F7, 255); } break;
+    case 19: {                                            // notas: una hoja con renglones y la esquina doblada
+        int L = n * 26 / 100; rrect_line(s, x + m - L, y + m - L - u, 2 * L, 2 * L + 2 * u, u * 2, w, 255);
+        for (int i = 0; i < 3; i++) fill(s, x + m - L / 2 - u, y + m - L / 2 + i * L / 2, L + 2 * u - (i == 2 ? L / 2 : 0), u + 1, w);
+        fill(s, x + m + L - L / 2, y + m + L - L / 2 + u, L / 2, L / 2, 0xFFD54F); } break;
     case 18: {                                            // bienvenida: una estrella de cuatro puntas
         int R = n * 30 / 100; for (int i = 0; i <= R; i++) { int t = (R - i) / 3 + 1; fill(s, x + m - t / 2, y + m - i, t, 1, w); fill(s, x + m - t / 2, y + m + i, t, 1, w); fill(s, x + m - i, y + m - t / 2, 1, t, w); fill(s, x + m + i, y + m - t / 2, 1, t, w); } } break;
     case 12: {                                            // agenda: hoja de calendario

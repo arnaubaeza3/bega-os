@@ -288,6 +288,7 @@ static int app_in(const char *q) {
     if (has(q, "2048") && app_installed(APP_2048)) return APP_2048;
     if (has(q, "buscaminas") && app_installed(APP_MINES)) return APP_MINES;
     if (has(q, "bloques") && app_installed(APP_BLOCKS)) return APP_BLOCKS;
+    if (has(q, "app de notas") || has(q, "abre notas") || has(q, "abre las notas")) return APP_NOTES;
     if (has(q, "acerca") || has(q, "informacion")) return APP_ABOUT;
     if (has(q, "mei")) return APP_MEI;
     return -1;

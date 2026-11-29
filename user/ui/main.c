@@ -1062,6 +1062,7 @@ static void clip_key(int code) {
     else if (focus == APP_TERMINAL) n = term_copy(tmp, sizeof tmp);
     else if (focus == APP_WEB) n = web_copy(tmp, sizeof tmp);
     else if (focus == APP_MEI) n = mei_copy(tmp, sizeof tmp);
+    else if (focus == APP_NOTES) { extern int notes_copy(void *, char *, int); n = notes_copy(wins[APP_NOTES].state, tmp, sizeof tmp); }
     else if (focus == APP_CALC) { extern int calc_copy(void *, char *, int); n = calc_copy(wins[APP_CALC].state, tmp, sizeof tmp); }
     if (n <= 0) return;
     ui_clip_set(tmp, n);

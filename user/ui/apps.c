@@ -29,6 +29,7 @@ const struct app apps[APP_COUNT] = {
     [APP_MINES]    = { "Buscaminas", "Nada: es un juego", 420, 530, mines_open, mines_draw, mines_key, 0, mines_click, 0 },
     [APP_BLOCKS]   = { "Bloques", "Nada: es un juego", 560, 600, blocks_open, blocks_draw, blocks_key, 0 },
     [APP_WELCOME]  = { "Bienvenida", "Nada: solo enseña cómo va Bega", 720, 470, welcome_open, welcome_draw, welcome_key, 0, welcome_click, 0 },
+    [APP_NOTES]    = { "Notas", "Archivos: tu carpeta Notas", 900, 560, notes_open, notes_draw, notes_key, 0, notes_click, notes_scroll },
     [APP_CLOCK]    = { "Reloj", "Leer la hora\nPoner avisos con Mei", 860, 560, clock_open, clock_draw, clock_key, clock_tick, clock_click, 0 },
 };
 
@@ -241,7 +242,7 @@ static void run(struct win *w, struct term *t, const char *c) {
     }
     else if (starts(c, "abrir ")) {
         const char *a = c + 6;
-        int id = starts(a, "arch") || starts(a, "fich") ? APP_FILES : starts(a, "aju") || starts(a, "conf") ? APP_SETTINGS : starts(a, "calc") ? APP_CALC : starts(a, "rel") || starts(a, "alar") ? APP_CLOCK : starts(a, "mon") ? APP_MONITOR : starts(a, "mei") ? APP_MEI : starts(a, "ace") ? APP_ABOUT : starts(a, "ter") ? APP_TERMINAL : starts(a, "web") || starts(a, "nav") ? APP_WEB : -1;
+        int id = starts(a, "arch") || starts(a, "fich") ? APP_FILES : starts(a, "aju") || starts(a, "conf") ? APP_SETTINGS : starts(a, "calc") ? APP_CALC : starts(a, "rel") || starts(a, "alar") ? APP_CLOCK : starts(a, "mon") ? APP_MONITOR : starts(a, "mei") ? APP_MEI : starts(a, "ace") ? APP_ABOUT : starts(a, "ter") ? APP_TERMINAL : starts(a, "web") || starts(a, "nav") ? APP_WEB : starts(a, "not") ? APP_NOTES : -1;
         if (id < 0) tputs(t, "No conozco esa app. Prueba: archivos, ajustes, calculadora, reloj, monitor, mei, web, terminal");
         else win_open(id);
     } else if (starts(c, "permisos")) {
