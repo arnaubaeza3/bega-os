@@ -663,6 +663,11 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Ctrl+F busca** sin distinguir mayúsculas: escribe lo que buscas, Intro salta a la siguiente coincidencia (y vuelve al principio al llegar al final) y la deja seleccionada. Si tenías algo seleccionado, se busca eso. Esc cierra la búsqueda.
 - La barra de abajo recuerda los atajos: Ctrl+S, Ctrl+Z y Ctrl+F.
 
+### Versión 0.59 — El tiempo de tu ciudad ✅
+- **Elige tu ciudad**: dile a Mei «mi ciudad es Bilbao» (o «vivo en…», «el tiempo en…») y el widget del tiempo pasa a mostrar esa ciudad. Se guarda en tu carpeta (`.ciudad`). Antes el servicio adivinaba la ciudad por la red y a veces se equivocaba de país.
+- **Mei sabe el tiempo**: «¿qué tiempo hace?» te dice temperatura, cielo, sensación térmica y humedad; «¿llueve?» o «¿cojo paraguas?» además te dice si hace falta.
+- Admite nombres con espacios y acentos (se envían bien codificados).
+
 ### Resumen de 0.30 a 0.50
 Vídeo y sonido de verdad (HD Audio), pestañas, formularios completos y JavaScript con cookies, descargas, fuentes web, ventanas que se encajan y 4 escritorios, centro de control, varios usuarios, archivos, editor, música, agenda, Mei 2, Tienda con juegos, Terminal con pestañas, rendimiento, el guardián que relanza la interfaz y la identidad de las webs.
 
