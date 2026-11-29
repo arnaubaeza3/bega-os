@@ -352,6 +352,10 @@ void icon_ex(Surf *s, int kind, int x, int y, int n, int active) {
         for (int k = 0; k <= u / 2; k++) rrect_line(s, x + m - R + k, y + m - R + k, 2 * (R - k), 2 * (R - k), R - k, w, 255);
         fill(s, x + m - u / 2, y + m - R * 6 / 10, u + 1, R * 6 / 10 + 1, w);
         fill(s, x + m, y + m - u / 2, R / 2, u + 1, w); } break;
+    case 12: {                                            // agenda: hoja de calendario
+        int L = n * 30 / 100; rrect_line(s, x + m - L, y + m - L + u, 2 * L, 2 * L - u, u * 2, w, 255);
+        fill(s, x + m - L, y + m - L + u, 2 * L, n / 10, w);
+        for (int i = 0; i < 3; i++) for (int j = 0; j < 2; j++) fill(s, x + m - L + L / 3 + i * L / 2, y + m + j * L / 2, u + 1, u + 1, w); } break;
     case 11: {                                            // música: una corchea
         int R = n / 9; rrect(s, x + m - n / 6 - R, y + m + n / 8 - R, 2 * R + 2, 2 * R, R, w, 255);
         fill(s, x + m - n / 6 + R - u, y + m - n / 4, u + 1, n / 4 + n / 8, w);

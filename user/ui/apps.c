@@ -22,6 +22,7 @@ const struct app apps[APP_COUNT] = {
     [APP_CALC]     = { "Calculadora", "Nada: solo hace cuentas", 340, 520, calc_open, calc_draw, calc_key, 0, calc_click, 0 },
     [APP_EDITOR]   = { "Editor", "Leer y escribir tus archivos de texto\nSin red", 900, 620, editor_open, editor_draw, editor_key, 0, editor_click, editor_scroll },
     [APP_MUSIC]    = { "Música", "Leer tus archivos MP3\nUsar el sonido\nSin red", 640, 560, music_open, music_draw, 0, music_tick, music_click, music_scroll },
+    [APP_CALENDAR] = { "Agenda", "Leer y escribir tu agenda\nAvisarte a la hora de cada cita\nSin red", 820, 460, cal_open, cal_draw, cal_key, 0, cal_click, 0 },
     [APP_CLOCK]    = { "Reloj", "Leer la hora\nPoner avisos con Mei", 520, 470, clock_open, clock_draw, 0, clock_tick, clock_click, 0 },
 };
 

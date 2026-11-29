@@ -1084,7 +1084,7 @@ static void on_tick(void) {
     mei_tick();
     damage(WG_X - 20, WG_Y - 20, WG_W + 40, WG_H + 40);     // el widget: reloj y cuenta atrás
     widgets_tick();
-    if (state == ST_DESKTOP) fs_tick();                   // guardar en el disco si algo cambió
+    if (state == ST_DESKTOP) { fs_tick(); cal_tick(); }                   // guardar en el disco si algo cambió
     ui_fps = frames; ui_ms = worst; frames = 0; worst = 0;
     ui_draw_us = w_draw; ui_copy_us = w_copy; w_draw = w_copy = 0;
     if (toast_ttl > 0 && --toast_ttl == 0) anim_start(&tan, -1, 220);

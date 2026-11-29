@@ -162,6 +162,7 @@ static int timers_and_notes(const char *q, char *out, int max) {
     if ((has(q, "borra") || has(q, "olvida")) && (has(q, "notas") || has(q, "nota"))) {
         nnotes = 0; ustrcpy(out, "Notas borradas.", max); return 1;
     }
+    if (has(q, "que tengo hoy") || has(q, "mi agenda") || has(q, "tengo algo hoy") || has(q, "citas de hoy")) { cal_today(out, max); return 1; }
     if (has(q, "mis notas") || has(q, "que te pedi") || has(q, "que tengo apuntado") || has(q, "lee las notas") || has(q, "que recuerdas")) {
         if (!nnotes) { ustrcpy(out, "No tengo ninguna nota. Dime «apunta comprar pan».", max); return 1; }
         ustrcpy(out, "Tus notas: ", max);
