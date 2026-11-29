@@ -429,6 +429,97 @@ static int actions(const char *q, char *out, int max) {
     return 0;
 }
 
+
+// ---- Conversiones de unidades y porcentajes («¿cuántas libras son 3 kilos?», «20% de 80») ----
+struct unit { const char *w; int kind; double f; const char *name; };
+static const struct unit UN[] = {
+    { "km", 1, 1000, "kilómetros" }, { "kilometro", 1, 1000, "kilómetros" }, { "kilometros", 1, 1000, "kilómetros" },
+    { "m", 1, 1, "metros" }, { "metro", 1, 1, "metros" }, { "metros", 1, 1, "metros" },
+    { "cm", 1, 0.01, "centímetros" }, { "centimetro", 1, 0.01, "centímetros" }, { "centimetros", 1, 0.01, "centímetros" },
+    { "mm", 1, 0.001, "milímetros" }, { "milimetro", 1, 0.001, "milímetros" }, { "milimetros", 1, 0.001, "milímetros" },
+    { "milla", 1, 1609.344, "millas" }, { "millas", 1, 1609.344, "millas" },
+    { "pie", 1, 0.3048, "pies" }, { "pies", 1, 0.3048, "pies" },
+    { "pulgada", 1, 0.0254, "pulgadas" }, { "pulgadas", 1, 0.0254, "pulgadas" },
+    { "yarda", 1, 0.9144, "yardas" }, { "yardas", 1, 0.9144, "yardas" },
+    { "kg", 2, 1, "kilos" }, { "kilo", 2, 1, "kilos" }, { "kilos", 2, 1, "kilos" }, { "kilogramo", 2, 1, "kilos" }, { "kilogramos", 2, 1, "kilos" },
+    { "g", 2, 0.001, "gramos" }, { "gramo", 2, 0.001, "gramos" }, { "gramos", 2, 0.001, "gramos" },
+    { "libra", 2, 0.45359237, "libras" }, { "libras", 2, 0.45359237, "libras" },
+    { "onza", 2, 0.028349523, "onzas" }, { "onzas", 2, 0.028349523, "onzas" },
+    { "tonelada", 2, 1000, "toneladas" }, { "toneladas", 2, 1000, "toneladas" },
+    { "litro", 3, 1, "litros" }, { "litros", 3, 1, "litros" }, { "l", 3, 1, "litros" },
+    { "ml", 3, 0.001, "mililitros" }, { "mililitro", 3, 0.001, "mililitros" }, { "mililitros", 3, 0.001, "mililitros" },
+    { "galon", 3, 3.785411784, "galones" }, { "galones", 3, 3.785411784, "galones" }, { "taza", 3, 0.24, "tazas" }, { "tazas", 3, 0.24, "tazas" },
+    { "segundo", 4, 1, "segundos" }, { "segundos", 4, 1, "segundos" }, { "minuto", 4, 60, "minutos" }, { "minutos", 4, 60, "minutos" },
+    { "hora", 4, 3600, "horas" }, { "horas", 4, 3600, "horas" }, { "dia", 4, 86400, "días" }, { "dias", 4, 86400, "días" },
+    { "semana", 4, 604800, "semanas" }, { "semanas", 4, 604800, "semanas" },
+    { "byte", 5, 1, "bytes" }, { "bytes", 5, 1, "bytes" }, { "kb", 5, 1024, "KB" }, { "mb", 5, 1048576, "MB" }, { "gb", 5, 1073741824.0, "GB" }, { "tb", 5, 1099511627776.0, "TB" },
+    { "celsius", 6, 0, "grados Celsius" }, { "centigrados", 6, 0, "grados Celsius" }, { "fahrenheit", 6, 1, "grados Fahrenheit" }, { "kelvin", 6, 2, "kelvin" },
+};
+#define NUN (int)(sizeof UN / sizeof UN[0])
+static int unit_at(const char *q, int i, int *len) {             // ¿empieza una unidad (palabra entera) en q[i]?
+    if (i > 0 && q[i - 1] != ' ' && !(q[i - 1] >= '0' && q[i - 1] <= '9')) return -1;
+    for (int u = 0; u < NUN; u++) { int k = 0; while (UN[u].w[k] && q[i + k] == UN[u].w[k]) k++;
+        if (!UN[u].w[k] && (q[i + k] == ' ' || !q[i + k])) { *len = k; return u; } }
+    return -1;
+}
+static int raw_number(const char *s, double *v) {                // el primer número del texto original (admite 1,5 y 1.5)
+    for (int i = 0; s[i]; i++) if (s[i] >= '0' && s[i] <= '9') {
+        double x = 0, dv = 0; int dec = 0, neg = i > 0 && s[i - 1] == '-';
+        for (; s[i]; i++) {
+            if (s[i] >= '0' && s[i] <= '9') { if (dec) { dv /= 10; x += (s[i] - '0') * dv; } else x = x * 10 + (s[i] - '0'); }
+            else if ((s[i] == ',' || s[i] == '.') && !dec && s[i + 1] >= '0' && s[i + 1] <= '9') { dec = 1; dv = 1; }
+            else break;
+        }
+        *v = neg ? -x : x; return 1;
+    }
+    return 0;
+}
+static void fmt_num(double v, char *out, int max) {              // 1234.5 -> «1.234,5» (hasta 3 decimales)
+    char t[40]; int k = 0; if (v < 0) { t[k++] = '-'; v = -v; }
+    u64 ip = (u64)v; double fr = v - (double)ip; int dd = (int)(fr * 1000 + 0.5); if (dd >= 1000) { ip++; dd -= 1000; }
+    if (ip >= 100000 || v >= 1000) dd = (int)(fr * 100 + 0.5) * 10 >= 1000 ? 0 : (int)(fr * 100 + 0.5) * 10;
+    char ib[24]; int n = 0; do { ib[n++] = (char)('0' + ip % 10); ip /= 10; } while (ip);
+    for (int i = n - 1; i >= 0; i--) { t[k++] = ib[i]; if (i && i % 3 == 0) t[k++] = '.'; }
+    if (dd) { t[k++] = ','; t[k++] = (char)('0' + dd / 100); if (dd % 100) { t[k++] = (char)('0' + dd / 10 % 10); if (dd % 10) t[k++] = (char)('0' + dd % 10); } }
+    t[k] = 0; ustrcpy(out, t, max);
+}
+static int convert(const char *q, const char *raw, char *out, int max) {
+    // porcentajes: «20% de 80», «el 15 por ciento de 200»
+    for (int i = 0; raw[i]; i++) {
+        int pc = raw[i] == '%' ? 1 : 0;
+        if (!pc) continue;
+        double a, b; if (!raw_number(raw, &a)) return 0;
+        const char *r = raw + i + 1; while (*r == ' ') r++;
+        if (!(r[0] == 'd' && r[1] == 'e' && r[2] == ' ')) return 0;
+        if (!raw_number(r, &b)) return 0;
+        char x[40], y[40], z[40]; fmt_num(a, x, 40); fmt_num(b, y, 40); fmt_num(a * b / 100, z, 40);
+        ustrcpy(out, "El ", max); ustrcat(out, x, max); ustrcat(out, " % de ", max); ustrcat(out, y, max); ustrcat(out, " es ", max); ustrcat(out, z, max); ustrcat(out, ".", max);
+        return 1;
+    }
+    if (has(q, "por ciento de")) {
+        double a, b; const char *d = raw; while (*d && !(d[0] == 'c' && d[1] == 'i' && d[2] == 'e' && d[3] == 'n')) d++;
+        if (!raw_number(raw, &a) || !*d || !raw_number(d, &b)) return 0;
+        char x[40], y[40], z[40]; fmt_num(a, x, 40); fmt_num(b, y, 40); fmt_num(a * b / 100, z, 40);
+        ustrcpy(out, "El ", max); ustrcat(out, x, max); ustrcat(out, " % de ", max); ustrcat(out, y, max); ustrcat(out, " es ", max); ustrcat(out, z, max); ustrcat(out, ".", max);
+        return 1;
+    }
+    // unidades: un número, una unidad y otra unidad del mismo tipo
+    int u1 = -1, u2 = -1, l;
+    for (int i = 0; q[i]; i++) { int u = unit_at(q, i, &l); if (u < 0) continue; if (u1 < 0) u1 = u; else if (UN[u].kind == UN[u1].kind && UN[u].f != UN[u1].f) { u2 = u; break; } i += l - 1; }
+    if (u1 < 0 || u2 < 0) return 0;
+    double v; if (!raw_number(raw, &v)) return 0;
+    // «¿cuántas libras son 3 kilos?»: la unidad pedida va antes que el número
+    int numfirst = 0; { int iu = -1, in = -1; for (int i = 0; q[i]; i++) { if (in < 0 && q[i] >= '0' && q[i] <= '9') in = i; if (iu < 0 && unit_at(q, i, &l) == u1) iu = i; } numfirst = in >= 0 && in < iu; }
+    int from = numfirst ? u1 : u2, to = numfirst ? u2 : u1;
+    double r;
+    if (UN[from].kind == 6) {                                    // temperatura
+        double c = UN[from].f == 0 ? v : UN[from].f == 1 ? (v - 32) * 5 / 9 : v - 273.15;
+        r = UN[to].f == 0 ? c : UN[to].f == 1 ? c * 9 / 5 + 32 : c + 273.15;
+    } else r = v * UN[from].f / UN[to].f;
+    char a[40], b[40]; fmt_num(v, a, 40); fmt_num(r, b, 40);
+    ustrcpy(out, a, max); ustrcat(out, " ", max); ustrcat(out, UN[from].name, max); ustrcat(out, " son ", max); ustrcat(out, b, max); ustrcat(out, " ", max); ustrcat(out, UN[to].name, max); ustrcat(out, ".", max);
+    return 1;
+}
 static void answer(const char *question, char *out, int max) {
     char q[200], n[24];
     norm(question, q, 200);
@@ -449,6 +540,7 @@ static void answer(const char *question, char *out, int max) {
     notes_load();
     if (timers_and_notes(q, out, max)) return;
     if (actions(q, out, max)) return;
+    if (convert(q, question, out, max)) return;
     if (calc(q, out, max)) return;
     if (has(q, "hola") || has(q, "buenas") || has(q, "hey") || has(q, "buenos")) {
         char t[16]; clock_str(t, 0);
