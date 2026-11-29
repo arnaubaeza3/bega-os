@@ -856,6 +856,12 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Porcentajes**: «el 20 por ciento de 80» o «20% de 80». Antes el % se tomaba como resto de una división.
 - Acepta decimales con coma o punto y responde con el formato español (1.234,5).
 
+### Versión 0.84 — Papelera: restaurar ✅
+
+- **Restaurar desde la Papelera**: al tirar algo, Bega apunta de qué carpeta venía (en `~/.papelera`). Dentro de la Papelera, el botón «Renombrar» pasa a ser **«Restaurar»** y devuelve lo elegido a su sitio.
+- Si la carpeta de origen ya no existe, va a tu carpeta personal; si ya hay algo con ese nombre, se restaura como «nombre (restaurado)».
+- Se quita sola la marca «(1234)» que se pone para no repetir nombres dentro de la Papelera.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
