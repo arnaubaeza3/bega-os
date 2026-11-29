@@ -652,6 +652,12 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - **Mei**: «activa la luz nocturna», «luz nocturna automática», «quita la luz nocturna».
 - Cómo va por dentro: el filtro se aplica al pintar cada zona que cambia, así que no cuesta nada cuando la pantalla está quieta.
 
+### Versión 0.57 — Archivos más completo ✅
+- **Nueva carpeta**, **Renombrar** (o F2) y **Eliminar** (o Supr) con botones en la barra de Archivos. Eliminar pide confirmación («¿Seguro?») y lo lleva a la **Papelera**; lo que borras dentro de la Papelera se va del todo.
+- **Las carpetas se eligen con un clic y se abren con el segundo**, así también se pueden renombrar o eliminar. Al elegir una carpeta se ve cuántos elementos tiene.
+- **Tamaños legibles**: 93 B, 120 KB, 3,4 MB. Retroceso sube a la carpeta de arriba.
+- La ventana es algo más ancha y la ruta se recorta si no cabe.
+
 ### Resumen de 0.30 a 0.50
 Vídeo y sonido de verdad (HD Audio), pestañas, formularios completos y JavaScript con cookies, descargas, fuentes web, ventanas que se encajan y 4 escritorios, centro de control, varios usuarios, archivos, editor, música, agenda, Mei 2, Tienda con juegos, Terminal con pestañas, rendimiento, el guardián que relanza la interfaz y la identidad de las webs.
 
