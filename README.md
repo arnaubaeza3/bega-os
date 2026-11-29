@@ -544,6 +544,10 @@ Probado por Arnau en **VMware Fusion** (Mac M4): arrancaba bien en 4 núcleos, p
 - Atajos: Ctrl+Alt+↑ pantalla completa, Ctrl+Alt+↓ restaurar, Ctrl+Alt+A / D mitad izquierda / derecha.
 - **Pendiente:** varias ventanas de la misma app (cada app sigue teniendo una).
 
+### Versión 0.38 — Centro de control y notificaciones ✅
+- **Centro de control** al pulsar el reloj del dock: **No molestar**, sonido activado/silenciado, **volumen** con barra deslizante (lo aplica el controlador HD Audio), cambiar de escritorio y mostrar u ocultar los widgets. Los ajustes se guardan.
+- **Centro de notificaciones**: las últimas 24 (Mei, temporizadores, descargas completadas, bienvenida...) con "hace 3 min"; punto en el reloj cuando hay alguna sin ver; "Borrar todo". Con No molestar, se guardan pero no saltan avisos (luna junto al reloj).
+
 ### Hoja de ruta
 | Etapa | Qué | Técnicas clave |
 |---|---|---|
