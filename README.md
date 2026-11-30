@@ -1494,6 +1494,15 @@ Resumen de la 1.1 a la 2.0: navegador con WebAssembly, WebSocket, canvas 2D y CS
 - **Las peticiones largas por `http://` llegan enteras.** El núcleo acepta 2 KB por envío, y Bega enviaba solo el primer trozo; el resto se perdía y la página se quedaba «Descargando…». Pasaba en el navegador y en `fetch()`.
 - Probado en Bega: un `form.submit()` con 4 KB de campos ocultos a una dirección de 921 caracteres llega como POST, completo y sin cortes.
 
+### Versión 2.0.7 — Inicio de sesión de Microsoft y teclado en páginas con JavaScript ✅
+
+- **El inicio de sesión de Microsoft (UAB) ya se ve y se puede usar.** La tarjeta salía en blanco: la página esperaba el aviso de «animación terminada», y Bega, que no hace animaciones CSS, decía que sí las soportaba. Ahora lo dice claro y la página se muestra al momento (pasa en muchas páginas de Microsoft).
+- **Escribir en campos de páginas con JavaScript funciona de verdad.** Hasta ahora el texto se quedaba solo en Bega: la página no recibía las teclas ni el valor, y al cambiar cualquier cosa de la página el campo perdía el foco. Ahora cada tecla llega como en Chrome (`keydown`, `keypress`, `input`, `keyup`), la página puede cancelarla, y el foco se mantiene aunque la página se redibuje.
+- **Intro en un campo envía el formulario como en Chrome**: pulsa el botón de enviar del formulario, y así la página puede validar antes.
+- **Hacer clic dentro de un formulario ya no lo envía.** Un clic en un campo (o en cualquier cosa del formulario que no fuera un botón) lo mandaba vacío, y salía «AADSTS90100: login parameter is empty».
+- Aunque la página cancele el clic, el campo recibe el foco, como en Chrome.
+- Probado en Bega con la página real de inicio de sesión de la UAB: se ve el formulario, se escribe el correo y «Siguiente» consulta la cuenta a Microsoft.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
