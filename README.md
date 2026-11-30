@@ -1348,6 +1348,21 @@ Spring physics across the desktop: things arrive quickly, overshoot slightly and
 - Animated windows are drawn once into an image of their own and scaled, with rounded corners and a shadow that follows them.
 - «Menos movimiento» in Settings still turns every animation off.
 
+### Versión 1.18 — Login y escritorio ✅
+
+## Bega OS 1.18 — Login y escritorio
+
+**New sign-in and lock screen**
+- Background: your wallpaper, blurred and darkened with a soft vignette (like frosted glass).
+- A large, crisp clock drawn with the vector fonts (124 px), with the date underneath.
+- A glass card with a gradient avatar, your name, a pill-shaped password field and a blinking text cursor.
+- When the session is locked, it says «Bloqueado · Intro para entrar»; the factory-password hint only appears before the first sign-in.
+
+**Transitions**
+- At startup the sign-in screen fades in.
+- When you sign in, the screen zooms towards you and fades while the desktop appears underneath.
+- When you lock (Ctrl+L or the system menu), the desktop shrinks back and fades, revealing the lock screen.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
