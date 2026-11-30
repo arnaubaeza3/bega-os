@@ -59,6 +59,13 @@ static JSValue n_notify(JSContext *c, JSValueConst t, int argc, JSValueConst *v)
     (void)t; size_t l; const char *s = argc ? JS_ToCStringLen(c, &l, v[0]) : 0;
     if (s) { q_push(&q_notify, 0, s, (int)l); JS_FreeCString(c, s); } return JS_UNDEFINED;
 }
+// navegar con un formulario POST (form.submit() desde JavaScript): "\x01" url "\x02" cuerpo
+static JSValue n_navpost(JSContext *c, JSValueConst t, int argc, JSValueConst *v) {
+    (void)t; if (argc < 2) return JS_UNDEFINED;
+    size_t ul, bl; const char *u = JS_ToCStringLen(c, &ul, v[0]), *b = JS_ToCStringLen(c, &bl, v[1]);
+    if (u && b) { char *m = malloc(ul + bl + 3); if (m) { m[0] = 1; memcpy(m + 1, u, ul); m[1 + ul] = 2; memcpy(m + 2 + ul, b, bl); q_push(&q_nav, 0, m, (int)(ul + bl + 2)); free(m); } }
+    if (u) JS_FreeCString(c, u); if (b) JS_FreeCString(c, b); return JS_UNDEFINED;
+}
 static JSValue n_nav(JSContext *c, JSValueConst t, int argc, JSValueConst *v) {
     (void)t; size_t l; const char *s = argc ? JS_ToCStringLen(c, &l, v[0]) : 0;
     if (s) { q_push(&q_nav, 0, s, (int)l); JS_FreeCString(c, s); } return JS_UNDEFINED;
@@ -235,6 +242,7 @@ static void add_native(JSContext *ctx, const char *url) {
     JS_SetPropertyStr(ctx, b, "now", JS_NewCFunction(ctx, n_now, "now", 0));
     JS_SetPropertyStr(ctx, b, "notify", JS_NewCFunction(ctx, n_notify, "notify", 1));
     JS_SetPropertyStr(ctx, b, "nav", JS_NewCFunction(ctx, n_nav, "nav", 1));
+    JS_SetPropertyStr(ctx, b, "navpost", JS_NewCFunction(ctx, n_navpost, "navpost", 2));
     JS_SetPropertyStr(ctx, b, "fetch", JS_NewCFunction(ctx, n_fetch, "fetch", 6));
     JS_SetPropertyStr(ctx, b, "cookies", JS_NewCFunction(ctx, n_cookies, "cookies", 0));
     JS_SetPropertyStr(ctx, b, "setcookie", JS_NewCFunction(ctx, n_setcookie, "setcookie", 1));
