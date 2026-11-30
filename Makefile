@@ -62,7 +62,7 @@ USER_aarch64 := --target=aarch64-unknown-none
 UPROGS  := hola mudo intruso bench fpu privilegiado eco cliente teclas ui
 UI_SRC  := $(wildcard user/ui/*.c)
 # QuickJS (motor de JavaScript completo, MIT) + biblioteca C mínima de Bega + matemáticas de musl (MIT)
-QJS_SRC := user/qjs/bega_js.c user/qjs/wasm.c user/qjs/wasm_js.c user/qjs/quickjs.c user/qjs/libregexp.c user/qjs/libunicode.c user/qjs/cutils.c user/qjs/dtoa.c \
+QJS_SRC := user/qjs/bega_js.c user/qjs/wasm.c user/qjs/wasm_js.c user/qjs/canvas.c user/qjs/quickjs.c user/qjs/libregexp.c user/qjs/libunicode.c user/qjs/cutils.c user/qjs/dtoa.c \
            user/ext/ext.c user/ext/video.c user/ext/mp3.c user/ext/webp.c user/ext/webp_lossless.c user/ext/aac.c user/ext/avc.c user/ext/avc_mb.c user/ext/avc_rec.c user/libc/libc.c $(wildcard user/libc/math/*.c)
 QJS_CFLAGS := -O2 -ffreestanding -fno-builtin -nostdlib -fno-stack-protector -fno-pic -isystem user/libc/include \
               -Iuser/libc/math -Iuser/ext -D__BEGA__ -D_GNU_SOURCE -DCONFIG_VERSION=\"2026-06-04\" -w
@@ -85,7 +85,7 @@ build/$(1)/arch-%.S.o: arch/$(1)/%.S
 	$$(CC) $$(CFLAGS_$(1)) -c $$< -o $$@
 build/$(1)/qjs.o: $$(QJS_SRC) user/libc/include/*.h user/qjs/*.h user/qjs/dom_js.h user/ext/*.h user/ext/*.c
 	@rm -rf $$(@D)/qjs; mkdir -p $$(@D)/qjs
-	for f in $$(QJS_SRC); do o=-O2; case $$$$f in user/qjs/*) o=-Os;; esac; $$(CC) $$(QJS_CFLAGS) $$$$o $$(USER_$(1)) -c $$$$f -o $$(@D)/qjs/$$$$(basename $$$$f).o || exit 1; done   # QuickJS en -Os: la imagen cabe mejor
+	for f in $$(QJS_SRC); do o=-O2; case $$$$f in user/qjs/canvas.c) ;; user/qjs/*) o=-Os;; esac; $$(CC) $$(QJS_CFLAGS) $$$$o $$(USER_$(1)) -c $$$$f -o $$(@D)/qjs/$$$$(basename $$$$f).o || exit 1; done   # QuickJS en -Os: la imagen cabe mejor
 	$$(LD) -r $$(@D)/qjs/*.o -o $$@
 build/$(1)/user/ui.elf: $$(UI_SRC) user/ui/*.h user/bega.h user/user.ld build/$(1)/qjs.o
 	@rm -rf $$(@D)/ui; mkdir -p $$(@D)/ui
