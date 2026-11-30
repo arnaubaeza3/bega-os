@@ -1379,6 +1379,22 @@ Spring physics across the desktop: things arrive quickly, overshoot slightly and
 - If you ask something Mei doesn't know (a question with ¿?, or one starting with qué / quién / cómo / cuándo / dónde…), she searches the web and opens the results in Bega Web.
 - Shorter, cleaner answers («¿qué sabes hacer?», «gracias»…).
 
+### Versión 1.20 — Estabilidad ✅
+
+## Bega OS 1.20 — Estabilidad
+
+This version is about not breaking. The web renderer and the JavaScript engine were compiled for the PC with AddressSanitizer and UBSan and run against every saved site (26 sites at 3 widths) and against live sites (X, Wikipedia, Notion, UAB, MDN, BBC, YouTube, Instagram, Reddit, Discord, Apple, Wuolah, Spotify, Pinterest…). Fixes:
+
+- **Double free in `Array.prototype.find`** (QuickJS): if a page's script time limit ran out in the middle of a `find`, two values were freed twice and memory got corrupted. It happened on Notion about one run in three; now 0 out of 5.
+- **WebAssembly with deep recursion could bring down the browser**: each WASM call used ~1 KB of native stack, and the engine thread had 2 MB. Now:
+  - the engine thread has 8 MB;
+  - the interpreter measures the stack it uses and, past 4 MB, stops with «Maximum call stack size exceeded» (as Chrome does) instead of crashing;
+  - the frame of each call shrank from ~1 KB to ~160 bytes (the parts for host calls and compilation moved into their own functions), so 20,000 nested calls fit.
+- **Keys typed while a page was busy could come out of order** («https://» turned into «https/ww/…»): what's waiting in the queue is now always processed first, and the queue grows from 64 to 256 events.
+- Undefined behaviour in the WASM LEB128 decoder (signed shifts) and a `memcpy` with a null pointer.
+- New: **F6** puts you in the browser's address bar (as in Chrome).
+- Soak test: 24 navigations in a row with canvas, images and animations, RAM stable at 13%, no faults.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
