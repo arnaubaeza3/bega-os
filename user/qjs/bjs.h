@@ -24,6 +24,7 @@ void  bjs_set_viewport(int w, int h);           // tamaño de la ventana para in
 int   bjs_active(void);
 void  bjs_set_boxes(const float *f, int n, int scroll);          // cajas reales para getBoundingClientRect y compañía
 int   bjs_pointer(const char *kind, int nid, int x, int y, int cid);   // ratón: "click", "move", "leave"
+int   bjs_key(int nid, const char *key, const char *val);              // tecla en un campo de la página (keydown, value, input, keyup)
 void  bjs_exit_fs(void);
 void  bjs_page_end(void);                     // libera el JavaScript de la página
 // Lo que pide la página: navegar, avisos, peticiones de red, mensajes de la consola

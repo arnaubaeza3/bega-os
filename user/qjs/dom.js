@@ -204,6 +204,8 @@ class TokenList_ {
 }
 function camel(p) { return p.replace(/-([a-z])/g, (m, c) => c.toUpperCase()); }
 function kebab(p) { return p.replace(/[A-Z]/g, c => '-' + c.toLowerCase()); }
+// Bega no anima con CSS: style.animation* es undefined, así las páginas no esperan un «animationend» que nunca llega
+const NOANIM = /^(webkit|Webkit|Moz|moz|O|ms)?[Aa]nimation/;
 function makeStyle(el) {
   const parse = () => { const o = {}; (el.getAttribute('style') || '').split(';').forEach(d => { const i = d.indexOf(':'); if (i > 0) o[d.slice(0, i).trim().toLowerCase()] = d.slice(i + 1).trim(); }); return o; };
   const write = o => { const s = Object.keys(o).filter(k => o[k] !== '' && o[k] != null).map(k => k + ': ' + o[k]).join('; '); if (s) el.setAttribute('style', s); else el.removeAttribute('style'); };
@@ -215,7 +217,7 @@ function makeStyle(el) {
     get length() { return Object.keys(parse()).length; }, item(i) { return Object.keys(parse())[i] || ''; },
   };
   return new Proxy(api, {
-    get(t, k) { if (k in t) return t[k]; if (typeof k !== 'string') return undefined; return parse()[kebab(k)] || ''; },
+    get(t, k) { if (k in t) return t[k]; if (typeof k !== 'string') return undefined; const v = parse()[kebab(k)]; if (!v && NOANIM.test(k)) return undefined; return v || ''; },
     set(t, k, v) { if (k === 'cssText') { t.cssText = v; return true; } const o = parse(); o[kebab(String(k))] = v == null ? '' : String(v); write(o); return true; },
   });
 }
@@ -1880,10 +1882,13 @@ function formSubmit(f, withEvent, sb) {
 function defaultAction(el) {
   for (let n = el; n && n.nodeType === 1; n = n.parentNode) {
     if (n.localName === 'a' && n.getAttribute('href')) { const h = n.getAttribute('href'); if (!h.startsWith('javascript:') && h !== '#') B.nav(absURL(h)); return; }
-    if ((n.localName === 'button' && (n.getAttribute('type') || 'submit') === 'submit') || n.localName === 'form') {
-      const f = n.localName === 'form' ? n : n.closest('form'); if (!f) return;
-      formSubmit(f, true, n.localName === 'button' ? n : null); return;
+    // solo los botones de enviar envían el formulario: un clic en un campo o en cualquier otra cosa de dentro, no
+    const ty = String(n.getAttribute('type') || (n.localName === 'button' ? 'submit' : '')).toLowerCase();
+    if ((n.localName === 'button' && ty === 'submit') || (n.localName === 'input' && (ty === 'submit' || ty === 'image'))) {
+      const fid = n.getAttribute('form'), f = (fid && document.getElementById(fid)) || n.closest('form'); if (!f) return;
+      formSubmit(f, true, n); return;
     }
+    if (n.localName === 'form' || n.localName === 'button' || n.localName === 'input' || n.localName === 'label') return;
   }
 }
 
@@ -1997,6 +2002,30 @@ function exitFs() {
   return Promise.resolve();
 }
 G.__bega_exit_fs = function () { exitFs(); };
+// Teclado en un campo: keydown, el texto nuevo (value + input) y keyup, como en Chrome. Intro: envío implícito del formulario
+const KCODE = { Enter: 13, Backspace: 8, Escape: 27, Tab: 9 };
+G.__bega_key = function (nid, key, val) {
+  const el = nidMap.get(nid); if (!el) return 0;
+  if (document.activeElement !== el) setFocus(el);
+  const kc = KCODE[key] || (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0);
+  const kev = t => new KeyboardEvent_(t, { key, code: key.length === 1 ? (/[a-z]/i.test(key) ? 'Key' + key.toUpperCase() : /\d/.test(key) ? 'Digit' + key : '') : key, keyCode: kc, bubbles: true, cancelable: true });
+  const kd = kev('keydown'); kd.which = kc; kd.charCode = 0;
+  if (!el.dispatchEvent(kd)) { el.dispatchEvent(kev('keyup')); return 1; }
+  if (key.length === 1) { const kp = kev('keypress'); kp.which = kp.charCode = kc; if (!el.dispatchEvent(kp)) { el.dispatchEvent(kev('keyup')); return 1; } }
+  if (val !== null && val !== undefined && String(val) !== el.value) {
+    el.value = val;
+    const ie = new Event_('input', { bubbles: true }); ie.inputType = key === 'Backspace' ? 'deleteContentBackward' : 'insertText'; ie.data = key.length === 1 ? key : null; el.dispatchEvent(ie);
+  }
+  el.dispatchEvent(kev('keyup'));
+  if (key === 'Enter' && el.localName === 'input') {
+    el.dispatchEvent(new Event_('change', { bubbles: true }));
+    const f = el.form || el.closest('form'); if (!f) return 2;
+    const sb = f.querySelector('button:not([type]),button[type=submit],input[type=submit],input[type=image]');
+    if (sb) { if (!sb.hasAttribute('disabled')) sb.click(); } else formSubmit(f, true, null);
+    return 2;
+  }
+  return 0;
+};
 G.__bega_click = function (id) {
   const el = clickMap.get(+id); if (!el) return;
   const ev = new MouseEvent_('click', { bubbles: true, cancelable: true });

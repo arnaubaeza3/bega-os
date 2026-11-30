@@ -463,6 +463,14 @@ int bjs_pointer(const char *kind, int nid, int x, int y, int cid) {   // 0 nada,
     run_jobs(prt); deadline = 0;
     return v;
 }
+int bjs_key(int nid, const char *key, const char *val) {   // tecla en un campo: 0 hecho, 1 la página la ha cancelado, 2 Intro ya enviado por la página
+    if (!pctx) return 0;
+    JSValue a[3] = { JS_NewInt32(pctx, nid), JS_NewString(pctx, key), val ? JS_NewString(pctx, val) : JS_NULL };
+    deadline = ui_mono_ns() + 2000000000ull;
+    JSValue r = call_global(pctx, "__bega_key", 3, a); int32_t v = 0; JS_ToInt32(pctx, &v, r); JS_FreeValue(pctx, r); JS_FreeValue(pctx, a[1]); JS_FreeValue(pctx, a[2]);
+    run_jobs(prt); deadline = 0;
+    return v;
+}
 void bjs_exit_fs(void) { if (!pctx) return; deadline = ui_mono_ns() + 2000000000ull; JSValue r = call_global(pctx, "__bega_exit_fs", 0, 0); JS_FreeValue(pctx, r); run_jobs(prt); deadline = 0; }
 void bjs_set_url(const char *url) {
     if (!pctx) return;
