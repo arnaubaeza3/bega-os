@@ -141,8 +141,17 @@ static u32 sky_glow(int *minute_out) {
     return C[0];
 }
 static int sky_last = -100;
+static u32 *ftmp;
+// Fondo de la pantalla de entrada: el del escritorio, desenfocado y más oscuro (como un cristal)
+static void login_bg_make(void) {
+    blit(&login_bg, 0, 0, &wall, 0, 0, screen_w, screen_h);
+    if (ftmp) blur(&login_bg, 22, 2, ftmp);
+    for (int y = 0; y < screen_h; y++) { u32 *r = login_bg.px + (long)y * login_bg.stride;
+        long dy = y - screen_h / 2;
+        for (int x = 0; x < screen_w; x++) { long dx = x - screen_w / 2; long d = (dx * dx + dy * dy * 3) / ((long)screen_w * screen_w / 64 + 1); int k = 70 + (int)(d > 60 ? 60 : d); r[x] = mix(r[x], 0x000000, k); } }   // viñeta suave
+}
 static void make_wallpaper(void) {
-    if (ui_wallpaper == 5) { if (photo_wallpaper()) { blit(&login_bg, 0, 0, &wall, 0, 0, screen_w, screen_h); return; } ui_wallpaper = 0; }
+    if (ui_wallpaper == 5) { if (photo_wallpaper()) { login_bg_make(); return; } ui_wallpaper = 0; }
     int W = screen_w, H = screen_h, cx = W / 2, cy = -H / 3, R = W;
     u32 glow = wall_glow[ui_wallpaper % 5]; int strength = ui_wallpaper ? 1 : 3;   // los de color, bien visibles
     if (ui_wallpaper == 6) { glow = sky_glow(&sky_last); strength = 1; }
@@ -154,7 +163,7 @@ static void make_wallpaper(void) {
             row[x] = mix(C_BG, glow, t * 255 / 28 / strength);
         }
     }
-    blit(&login_bg, 0, 0, &wall, 0, 0, W, H);
+    login_bg_make();
 }
 
 // Panel: superficie lisa con filo de 1 px y una sombra suave (sin cristal)
@@ -301,22 +310,36 @@ static int lock_click(int x, int y) {
     return 0;
 }
 
-static void draw_login(Surf *s) {
+// Letras grandes y nítidas (las vectoriales del navegador) para el reloj de la pantalla de bloqueo
+void rp_text(Surf *s, int face, int px, float x, int y, const char *t, int n, u32 col, float lsp);
+float rl_text_w(int face, int px, const char *t, int n, float lsp);
+int bf_face(int family, int bold, int italic);
+static void big_text_c(Surf *s, int px, int bold, int cx, int base, const char *t, u32 col, float lsp) {
+    int f = bf_face(0, bold, 0), n = ustrlen(t); float w = rl_text_w(f, px, t, n, lsp);
+    rp_text(s, f, px, (float)cx - w / 2, base, t, n, 0xFF000000u | col, lsp);
+}
+static int anim_vis(struct anim *a); static int anim_running(struct anim *a); static int anim_p(struct anim *a); static int ease(int p); static void anim_start(struct anim *a, int dir, int dur);
+static int fade_begin(Surf *s, int x, int y, int w, int h); static void fade_end(Surf *s, int a);
+static struct anim lgan, lxan, lkan;                         // aparecer el login · login → escritorio · escritorio → bloqueo
+static u32 *lsnap;                                           // foto de la pantalla para las transiciones
+static void draw_login_raw(Surf *s) {
     blit(s, 0, 0, &login_bg, 0, 0, screen_w, screen_h);
     char t[16], d[64];
     clock_str(t, 0); date_str(d);
-    int top = screen_h / 2 - 230;
-    text_c(s, &L64, screen_w / 2, top, t, C_TXT);
-    text_c(s, &F16, screen_w / 2, top + 88, d, C_TXT2);
+    int top = screen_h / 2 - 340;
+    big_text_c(s, 124, 0, screen_w / 2, top + 110, t, C_TXT, -2);       // reloj grande, fino y nítido
+    big_text_c(s, 20, 0, screen_w / 2, top + 150, d, C_TXT2, 0);
     int x, y, w, h;
     login_layout(&x, &y, &w, &h);
     int cx = x + w / 2, ay = y + 20;
-    rrect(s, cx - 34, ay, 68, 68, 34, C_PANEL2, 255);                    // avatar
-    rrect_line(s, cx - 34, ay, 68, 68, 34, 0xFFFFFF, 22);
+    glass_panel(s, cx - 170, ay - 26, 340, 252, 22, 0);                  // tarjeta de cristal
+    rrect_line(s, cx - 170, ay - 26, 340, 252, 22, 0xFFFFFF, 18);
+    hgrad_rr(s, cx - 34, ay, 68, 68, 34, 0x6B6B76, 0x2A2A30);   // avatar con degradado
+    rrect_line(s, cx - 34, ay, 68, 68, 34, 0xFFFFFF, 40);
     const char *who = nusr ? unames[usel] : (info.user[0] ? info.user : "Arnau");
     char ini[2] = { who[0] >= 'a' && who[0] <= 'z' ? (char)(who[0] - 32) : who[0], 0 };
-    text_c(s, &B32, cx, ay + 17, ini, C_TXT);
-    text_c(s, &B16, cx, ay + 82, who, C_TXT);
+    big_text_c(s, 30, 1, cx, ay + 45, ini, 0xFFFFFF, 0);
+    big_text_c(s, 18, 1, cx, ay + 96, who, C_TXT, 0);
     if (nusr > 1) {                                             // elegir usuario: ↑ ↓ o clic
         int tw = 0; for (int i = 0; i < nusr; i++) tw += text_w(&F16, unames[i]) + 28 + 8;
         int ux = cx - tw / 2, uy = y + h + 30;
@@ -324,24 +347,43 @@ static void draw_login(Surf *s) {
             rrect(s, ux, uy, w2, 30, 15, i == usel ? C_TXT : C_PANEL2, 255); text(s, &F16, ux + 14, uy + 6, unames[i], i == usel ? C_BG : C_TXT2); ux += w2 + 8; }
     }
     int fx = cx - 130, fy = ay + 116, fw = 260, fh = 40;
-    rrect(s, fx, fy, fw, fh, 12, C_PANEL, 255);                          // campo de contraseña
-    rrect_line(s, fx, fy, fw, fh, 12, 0xFFFFFF, pwlen ? 40 : 20);
+    rrect(s, fx, fy, fw, fh, 20, C_BG, 255);                             // campo de contraseña (píldora)
+    rrect_line(s, fx, fy, fw, fh, 20, 0xFFFFFF, login_focus ? (pwlen ? 70 : 44) : 20);
     if (pwlen) {
-        for (int i = 0; i < pwlen && i < 18; i++) rrect(s, fx + 16 + i * 11, fy + 17, 6, 6, 3, C_TXT, 255);
-    } else text(s, &F16, fx + 16, fy + 11, "Contraseña", C_TXT3);
-    if (login_focus) fill(s, fx + 15 + (pwlen ? (pwlen < 18 ? pwlen : 18) * 11 : 0), fy + 11, 1, 18, C_TXT);   // cursor de texto
-#ifdef BEGA_PW_HINT
-    if (usel == 0) text_c(s, &F16, cx, fy + 80, "Contraseña de fábrica: bega", C_TXT3);
-#endif
+        for (int i = 0; i < pwlen && i < 18; i++) rrect(s, fx + 18 + i * 11, fy + 17, 6, 6, 3, C_TXT, 255);
+    } else text(s, &F16, fx + 18, fy + 11, "Contraseña", C_TXT3);
+    if (login_focus && ((now_ms() / 530) & 1) == 0) fill(s, fx + 17 + (pwlen ? (pwlen < 18 ? pwlen : 18) * 11 : 0), fy + 11, 1, 18, C_TXT);   // cursor que parpadea
     rrect(s, fx + fw - 34, fy + 6, 28, 28, 14, pwlen ? C_TXT : C_PANEL2, 255);   // entrar
     u32 ac = pwlen ? C_BG : C_TXT3;
     for (int i = 0; i < 5; i++) { fill(s, fx + fw - 22 + i, fy + 15 + i, 2, 1, ac); fill(s, fx + fw - 22 + i, fy + 24 - i, 2, 1, ac); }
     fill(s, fx + fw - 26, fy + 19, 9, 2, ac);
-    text_c(s, &F16, cx, fy + 56, login_msg[0] ? login_msg : "Pulsa Intro para entrar", login_msg[0] ? login_msg_color : C_TXT3);
+    text_c(s, &F16, cx, fy + 56, login_msg[0] ? login_msg : (session_user[0] ? "Bloqueado · Intro para entrar" : "Pulsa Intro para entrar"), login_msg[0] ? login_msg_color : C_TXT3);
+#ifdef BEGA_PW_HINT
+    if (usel == 0 && !session_user[0]) text_c(s, &F16, cx, fy + 78, "Contraseña de fábrica: bega", C_TXT3);
+#endif
     lock_extras(s);
     char foot[80] = "Bega ";
     ustrcat(foot, info.version, 80); ustrcat(foot, "  ·  ", 80); ustrcat(foot, info.arch, 80);
     text_c(s, &F16, screen_w / 2, screen_h - 40, foot, C_TXT3);
+}
+// la foto de la pantalla, más grande o más pequeña (sc en 1/256) y medio transparente (al 0..255)
+static void draw_snap_xf(Surf *s, const u32 *src, int sc, int al) {
+    if (!src || al <= 0) return;
+    int cx = screen_w / 2, cy = screen_h / 2;
+    for (int y = s->cy0; y < s->cy1; y++) {
+        int sy = cy + (int)((long)(y - cy) * 256 / sc); if (sy < 0 || sy >= screen_h) continue;
+        const u32 *r = src + (long)sy * screen_w; u32 *d = s->px + (long)y * s->stride;
+        for (int x = s->cx0; x < s->cx1; x++) { int sx = cx + (int)((long)(x - cx) * 256 / sc); if (sx < 0 || sx >= screen_w) continue;
+            d[x] = al >= 255 ? r[sx] : mix(d[x], r[sx], al); }
+    }
+}
+static void draw_login(Surf *s) {
+    int v = anim_vis(&lgan);
+    if (v < 256 && anim_running(&lgan)) { if (fade_begin(s, 0, 0, screen_w, screen_h)) { draw_login_raw(s); fade_end(s, v * 255 / 256); } }
+    else draw_login_raw(s);
+    if (anim_running(&lkan)) {                                  // bloquear: el escritorio se aleja y se desvanece
+        int p = ease(anim_p(&lkan)); draw_snap_xf(s, lsnap, 256 - 20 * p / 256, 255 - p * 255 / 256);
+    }
 }
 
 static void desktop_enter(void);
@@ -364,6 +406,7 @@ static void try_login(void) {
         h_sysinfo = ((r >> 16) & 0xFF) - 1;                  // ¡las llaves de la sesión!
         h_power = ((r >> 24) & 0xFF) - 1;
         login_msg[0] = 0;
+        if (lsnap) { s_noclip(&back); draw_login_raw(&back); for (long i = 0; i < (long)screen_w * screen_h; i++) lsnap[i] = back.px[(i / screen_w) * back.stride + i % screen_w]; anim_start(&lxan, 1, 520); }   // la pantalla de entrada se va hacia ti
         if (session_user[0] && ustrcmp_(session_user, who)) {   // otro usuario: sus ventanas no se ven
             extern void ui_close_all(void); ui_close_all();
         }
@@ -414,7 +457,7 @@ static struct anim lan = { 0, 0, -1 }, tan = { 0, 0, -1 }, san = { 0, 0, -1 }, i
 
 // Fundido: se guarda lo que hay debajo, se dibuja el elemento encima y se
 // mezclan ambos con la opacidad del momento. Solo dentro de la zona a redibujar.
-static u32 *ftmp; static int fr0x, fr0y, fr1x, fr1y;
+static int fr0x, fr0y, fr1x, fr1y;
 static int fade_begin(Surf *s, int x, int y, int w, int h) {
     fr0x = x > s->cx0 ? x : s->cx0; fr0y = y > s->cy0 ? y : s->cy0;
     fr1x = x + w < s->cx1 ? x + w : s->cx1; fr1y = y + h < s->cy1 ? y + h : s->cy1;
@@ -939,7 +982,9 @@ void ui_system(int a) { sys_action(a); }
 static void sys_action(int i) {                      // 0 bloquear, 1 reposo, 2 reiniciar, 3 apagar
     smenu_toggle(0); launcher_toggle(0);
     if (state == ST_DESKTOP && i <= 1) lock_at = now_ms();
-    if (i == 0) { state = ST_LOGIN; damage_all(); }
+    if (i == 0) {
+        if (lsnap && state == ST_DESKTOP) { for (long k = 0; k < (long)screen_w * screen_h; k++) lsnap[k] = back.px[(k / screen_w) * back.stride + k % screen_w]; anim_start(&lkan, 1, 420); }   // el escritorio se aleja
+        state = ST_LOGIN; login_focus = 1; damage_all(); }
     else if (i == 1) { state = ST_SLEEP; damage_all(); }
     else power_now(i == 2);
 }
@@ -1153,6 +1198,7 @@ static void draw_desktop(Surf *s) {
     draw_switcher(s);
     draw_launcher_anim(s);
     draw_ctx(s);
+    if (anim_running(&lxan)) { int p = ease(anim_p(&lxan)); draw_snap_xf(s, lsnap, 256 + 28 * p / 256, 255 - p * 255 / 256); }   // la entrada se acerca y se desvanece
     if (shot_sel) {                                              // captura de una zona: oscurecer todo menos lo elegido
         int x, y, w, h;
         if (shot_sel == 2) shot_rect(mx, my, &x, &y, &w, &h); else { x = y = w = h = 0; }
@@ -1574,6 +1620,9 @@ static int anims_step(void) {
     else if (tan.dur) { damage(screen_w - 560, 0, 560, 120); tan.dur = 0; }
     if (anim_running(&san)) { smenu_damage(); any = 1; }
     else if (san.dur) { smenu_damage(); san.dur = 0; }
+    if (anim_running(&lxan) || anim_running(&lkan) || anim_running(&lgan)) { damage_all(); any = 1; }
+    else if (lxan.dur || lkan.dur || lgan.dur) { damage_all(); lxan.dur = lkan.dur = lgan.dur = 0; }
+    if (state == ST_LOGIN && login_focus) { static u64 cb; u64 t = now_ms() / 530; if (t != cb) { cb = t; int x, y, w, h; login_layout(&x, &y, &w, &h); damage(x + w / 2 - 130, y + 136, 260, 40); } }   // cursor que parpadea
     if (desk_prev >= 0) { if (anim_running(&dan)) { damage(0, 0, screen_w, isla_y); any = 1; } else { desk_prev = -1; damage_all(); } }
     if (anim_running(&ian)) { damage(0, 0, 420, 170); damage(isla_x - 30, isla_y - 30, isla_w + 60, ISLA_H + 120); any = 1; }
     else if (ian.dur) { damage_all(); ian.dur = 0; }
@@ -1591,9 +1640,11 @@ int main(void) {
     s_init(&wall, ui_alloc(px), screen_w, screen_h, screen_w);
     s_init(&glass, ui_alloc(px), screen_w, screen_h, screen_w);
     s_init(&login_bg, ui_alloc(px), screen_w, screen_h, screen_w);
+    lsnap = ui_alloc(px);
     ftmp = ui_alloc(px);
     if (!back.px || !wall.px || !glass.px || !login_bg.px || !ftmp) { logmsg("bega-ui: sin memoria\n"); return 1; }
     make_wallpaper();
+    anim_start(&lgan, 1, 700);                          // la pantalla de entrada aparece suave
     isla_layout();
     mx = screen_w / 2; my = screen_h / 2;
     users_boot();                                            // usuarios guardados -> llavero
