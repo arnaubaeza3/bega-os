@@ -13,6 +13,10 @@
 #include <sys/time.h>
 
 void *ui_alloc(unsigned long long size);           // memoria de la interfaz (cuota del proceso)
+void ui_yield(void);
+static volatile int mlk;                            // malloc/free desde varios hilos
+static void mlock(void) { int n = 0; while (__atomic_exchange_n(&mlk, 1, __ATOMIC_ACQUIRE)) { if (++n > 50) { ui_yield(); n = 0; } } }
+static void munlock(void) { __atomic_store_n(&mlk, 0, __ATOMIC_RELEASE); }
 unsigned long long ui_wall_secs(void);             // hora real (segundos UTC desde 1970)
 long long ui_tz_secs(void);                        // diferencia con UTC de la hora local
 unsigned long long ui_mono_ns(void);               // reloj desde el encendido
@@ -55,7 +59,9 @@ static void *sys_more(size_t n) {
 }
 static int cls_of(size_t n) { for (int i = 0; i < NCLS; i++) if (n <= cls_size[i]) return i; return -1; }
 
-void *malloc(size_t n) {
+static void *malloc_(size_t n);
+void *malloc(size_t n) { mlock(); void *r = malloc_(n); munlock(); return r; }
+static void *malloc_(size_t n) {
     if (!n) n = 1;
     n = (n + 15) & ~(size_t)15;
     int c = cls_of(n);
@@ -79,7 +85,9 @@ void *malloc(size_t n) {
     h = sys_more(sizeof *h + n); if (!h) return 0;
     h->size = n; h->cls = 255; return h + 1;
 }
-void free(void *p) {
+static void free_(void *p);
+void free(void *p) { if (!p) return; mlock(); free_(p); munlock(); }
+static void free_(void *p) {
     if (!p) return;
     struct hdr *h = (struct hdr *)p - 1;
     if (h->cls < NCLS) { struct fblk *f = p; f->next = freel[h->cls]; freel[h->cls] = f; return; }
