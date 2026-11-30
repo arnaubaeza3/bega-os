@@ -76,7 +76,10 @@ void date_str(char *out) {
 
 // ---------- Daño (zonas a redibujar) ----------
 static long area(int x0, int y0, int x1, int y1) { return (long)(x1 - x0) * (y1 - y0); }
-void damage(int x, int y, int w, int h) {
+static bega_lock_t DL;                                  // el hilo del navegador también marca zonas
+static void damage_(int x, int y, int w, int h);
+void damage(int x, int y, int w, int h) { bega_lock(&DL); damage_(x, y, w, h); bega_unlock(&DL); }
+static void damage_(int x, int y, int w, int h) {
     int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y, x1 = x + w > screen_w ? screen_w : x + w, y1 = y + h > screen_h ? screen_h : y + h;
     if (x0 >= x1 || y0 >= y1) return;
     // unir con un rectángulo existente si la unión no desperdicia mucho
@@ -1127,8 +1130,10 @@ static void draw_off(Surf *s, int reboot_msg) {
 // ================= Presentar en pantalla =================
 static int cur_x = -100, cur_y = -100;
 void present(void) {
-    for (int r = 0; r < ndr; r++) {
-        int x0 = dr[r].x0, y0 = dr[r].y0, x1 = dr[r].x1, y1 = dr[r].y1;
+    struct { int x0, y0, x1, y1; } L[NDMG + 1]; int nl;
+    bega_lock(&DL); nl = ndr; for (int r = 0; r < nl; r++) { L[r].x0 = dr[r].x0; L[r].y0 = dr[r].y0; L[r].x1 = dr[r].x1; L[r].y1 = dr[r].y1; } ndr = 0; bega_unlock(&DL);
+    for (int r = 0; r < nl; r++) {
+        int x0 = L[r].x0, y0 = L[r].y0, x1 = L[r].x1, y1 = L[r].y1;
         if (x0 < x1 && y0 < y1) {
             u64 t0 = bega_time();
             s_clip(&back, x0, y0, x1, y1);
@@ -1147,7 +1152,6 @@ void present(void) {
             if (cur_x < x1 && cur_x + CURSOR_W > x0 && cur_y < y1 && cur_y + CURSOR_H > y0) cursor_draw(&fb, cur_x, cur_y);
         }
     }
-    ndr = 0;
     if (cur_x != mx || cur_y != my) {                // mover el cursor: 2 rectángulos pequeños
         blit(&fb, cur_x, cur_y, &back, cur_x < 0 ? 0 : cur_x, cur_y < 0 ? 0 : cur_y, CURSOR_W, CURSOR_H);
         cur_x = mx; cur_y = my;

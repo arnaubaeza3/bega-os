@@ -5,6 +5,8 @@
 // interfaz: es rápido y no necesita disco, pero se borra al apagar. Cuando Bega tenga
 // controlador de disco, este mismo árbol se guardará en él.
 #include "fs.h"
+// Los archivos se tocan desde la interfaz y desde el hilo del navegador: escribir, crear y guardar van con cerrojo
+static bega_lock_t FSL;
 
 static struct fnode N[FS_MAXN];
 static int root = -1, home = -1;
@@ -117,7 +119,9 @@ static int read_only(int node) {                                  // /sistema y 
     for (int i = node; i >= 0; i = N[i].parent) if (N[i].parent == root && eqs(N[i].name, "sistema")) return 1;
     return 0;
 }
-int fs_create(int cwd, const char *path, int dir, int *err) {
+static int fs_create_(int cwd, const char *path, int dir, int *err);
+int fs_create(int cwd, const char *path, int dir, int *err) { bega_lock(&FSL); int r = fs_create_(cwd, path, dir, err); bega_unlock(&FSL); return r; }
+static int fs_create_(int cwd, const char *path, int dir, int *err) {
     int par; char leaf[FS_NAME]; *err = 0;
     if (!fs_split(cwd, path, &par, leaf)) { *err = 1; return -1; }
     int c = child(par, leaf);
@@ -127,7 +131,9 @@ int fs_create(int cwd, const char *path, int dir, int *err) {
     if (c < 0) *err = 4;
     return c;
 }
-int fs_write(int node, const char *data, int n, int append) {
+static int fs_write_(int node, const char *data, int n, int append);
+int fs_write(int node, const char *data, int n, int append) { bega_lock(&FSL); int r = fs_write_(node, data, n, append); bega_unlock(&FSL); return r; }
+static int fs_write_(int node, const char *data, int n, int append) {
     struct fnode *f = fs_node(node); if (!f || f->dir) return -1;
     int need = (append ? f->size : 0) + n;
     if (need + 1 > f->cap) {
@@ -262,7 +268,9 @@ static int fs_load(void) {
     gen = best; slot = bs ^ 1; dirty = 0;
     return 1;
 }
-int fs_save(void) {
+static int fs_save_(void);
+int fs_save(void) { bega_lock(&FSL); int r = fs_save_(); bega_unlock(&FSL); return r; }
+static int fs_save_(void) {
     if (!disk_ready() || !di.writable || root < 0) return -1;
     u8 *b = dbuf + 0; u32 p = 0;                                 // contenido (la cabecera va aparte)
     mcpy(b, "SET1", 4); for (int i = 0; i < 8; i++) w32(b + 4 + 4 * i, (u32)fs_set[i]); p = 36;

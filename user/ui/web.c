@@ -926,7 +926,7 @@ static int js_node_at(int x, int y) {
     }
     return -1;
 }
-static int js_fs;                                     // la página está en pantalla completa
+static int js_fs; static volatile int js_fs_req = -1;   // la página está en pantalla completa (y lo que hay que pedirle a la ventana)
 int web_node_rect(int node, int *x, int *y, int *w, int *h) {     // caja de un nodo en la ventana (para redibujar solo eso)
     if (node < 0 || node >= R.nn) return 0;
     float ax = 0, ay = 0;
@@ -1010,7 +1010,7 @@ static int js_poll(void) {
     char msg[160];
     if (bjs_take_notify(msg, sizeof msg)) {
         if (msg[0] == 1 && msg[1] == 'f' && msg[2] == 's') {            // pantalla completa: la ventana entera para el vídeo
-            extern void win_fullscreen(int app, int on); js_fs = msg[4] == '1'; win_fullscreen(APP_WEB, js_fs); J.relayout = 1; J.last_layout = 0;
+            js_fs = msg[4] == '1'; js_fs_req = js_fs; J.relayout = 1; J.last_layout = 0;
         } else { ustrcpy(W->notice, "La página dice: ", 160); ustrcat(W->notice, msg, 160); J.relayout = 1; }
     }
     // 5) si el DOM cambió, volver a dibujar (como mucho 4 veces por segundo)
@@ -1810,7 +1810,7 @@ void web_draw_tabs(Surf *s, int x, int y, int maxw, int act) {
     int px = x + ntabs * (tw + 4) + 6;                                    // nueva pestaña
     if (ntabs < NTABS) { fill(s, px + 4, y + 18, 13, 2, C_TXT2); fill(s, px + 9, y + 13, 2, 12, C_TXT2); }
 }
-int web_tabs_click(int rx, int maxw) {          // rx relativo al comienzo de la barra; 1 si era una pestaña
+static int webi_tabs_click(int rx, int maxw) {          // rx relativo al comienzo de la barra; 1 si era una pestaña
     if (!W || !tabs || rx < 0) return 0;
     int tw; tabs_geom(maxw, &tw);
     int i = rx / (tw + 4);
@@ -1820,7 +1820,7 @@ int web_tabs_click(int rx, int maxw) {          // rx relativo al comienzo de la
     if (rx >= px && rx < px + 24 && ntabs < NTABS) { tab_new(); return 1; }
     return 0;
 }
-int web_shortcut(int code) {                    // atajos con Ctrl en el navegador
+static int webi_shortcut(int code) {                    // atajos con Ctrl en el navegador
     if (!W || !tabs) return 0;
     if (code == 20) { tab_new(); return 1; }                                   // Ctrl+T
     if (code == 17) { tab_close(ctab); return 1; }                             // Ctrl+W
@@ -2543,7 +2543,7 @@ static void dl_draw(Surf *s, int x, int y, int ww, int hh) {       // aviso abaj
     fill(s, bx + 17, by + 12, 2, 13, ic); for (int k = 0; k < 6; k++) fill(s, bx + 13 + k, by + 20 + k, 10 - 2 * k, 1, ic); fill(s, bx + 12, by + 29, 12, 2, ic);
     text(s, &F16, bx + 36, by + 12, t, C_TXT);
 }
-int web_poll(void) {
+static int webi_poll(void) {
     if (W && pend_scroll >= 0 && W->lstate == L_IDLE && !rm_hold && W->page_h > 0) { W->scroll = pend_scroll; pend_scroll = -1; clamp_scroll(); wdamage(); }
     if (!W) return 0;
     int an = scroll_anim();
@@ -2821,7 +2821,7 @@ static void tb_button(Surf *s, int x, int y, int kind, int enabled) {
            fill(s, x + 18, y + 7, 7, 6, C_PANEL); fill(s, x + 19, y + 8, 6, 2, c); fill(s, x + 23, y + 8, 2, 6, c); }
 }
 
-void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
+static void webi_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     (void)w;
     if (!W) return;
     W->width = ww; W->vh = hh;
@@ -3041,7 +3041,7 @@ static void clamp_scroll(void) {
     if (W->scroll > maxs) W->scroll = maxs;
     if (W->scroll < 0) W->scroll = 0;
 }
-void web_scroll(struct win *w, int d) {
+static void webi_scroll(struct win *w, int d) {
     if (!W || W->home) return;
     (void)w; if (dd_node >= 0) { dd_node = -1; wdamage(); }
     if (box_scroll(-d * 80)) return;
@@ -3118,7 +3118,7 @@ static void find_go(int dir) {
     if (rp_find(findq, dir, &c, &yy)) { W->scroll = (int)yy - W->vh / 3; clamp_scroll(); }
     findn = c; wdamage();
 }
-void web_key(struct win *w, int cp, int code) {
+static void webi_key(struct win *w, int cp, int code) {
     if (!W) return;
     if (finding) {                                              // escribiendo lo que se busca en la página
         extern int ui_shift;
@@ -3172,7 +3172,7 @@ static int hit_item(int x, int y) {
     }
     return -1;
 }
-void web_click(struct win *w, int x, int y) {
+static void webi_click(struct win *w, int x, int y) {
     if (!W) return;
     if (con_panel && !(y < TOOL_H && x >= st_x0 && x < st_x1)) { con_panel = 0; wdamage(); if (y >= TOOL_H) return; }
     if (cert_panel && !(y < TOOL_H && x >= 126 && x < 158)) { cert_panel = 0; wdamage(); if (y >= TOOL_H) return; }
@@ -3369,7 +3369,7 @@ static int dd_click(int px, int py) {                          // 1 si el clic e
     if (px >= x && px < x + w && py >= y && py < y + h) { int i = (py - y - 4) / 28; if (i >= 0 && i < dd_n) { set_select(dd_node, dd_opts[i]); if (rc_has_hover) rm_relayout(1); else rp_build(); } }
     dd_node = -1; wdamage(); return 1;
 }
-void web_hover(struct win *w, int x, int y) {
+static void webi_hover(struct win *w, int x, int y) {
     if (!W) return;
     mouse_x = x; mouse_y = y;
     if (dd_node >= 0) { int dx, dy, dw, dh; dd_geom(&dx, &dy, &dw, &dh); int hl = x >= dx && x < dx + dw && y >= dy + 4 ? (y - dy - 4) / 28 : -1; if (hl >= dd_n) hl = -1; if (hl != dd_hl) { dd_hl = hl; wdamage(); } return; }
@@ -3392,7 +3392,8 @@ void web_hover(struct win *w, int x, int y) {
     }
 }
 // Para Mei: abrir una dirección o una búsqueda en Bega Web
-void web_goto(const char *u) { extern void win_open(int a); win_open(APP_WEB); if (W) { go(u, 1); W->editing = 0; } }
+static bega_lock_t WL;
+void web_goto(const char *u) { extern void win_open(int a); win_open(APP_WEB); bega_lock(&WL); if (W) { go(u, 1); W->editing = 0; } bega_unlock(&WL); }
 void civil_date(i64 days, char *out, int max) {           // días desde 1970 -> "12/03/2027"
     i64 z = days + 719468, era = (z >= 0 ? z : z - 146096) / 146097, doe = z - era * 146097;
     i64 yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365, doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
@@ -3401,3 +3402,70 @@ void civil_date(i64 days, char *out, int max) {           // días desde 1970 ->
     ustrcat(out, itoa_u(n, (u64)m), max); ustrcat(out, "/", max); ustrcat(out, itoa_u(n, (u64)y), max);
 }
 int web_copy(char *out, int max) { if (!W || W->home || !W->url[0]) return 0; ustrcpy(out, W->url, max); return ustrlen(out); }   // Ctrl+C: la dirección
+
+
+// ================= El motor del navegador, en su propio hilo =================
+// Todo lo del navegador (cargar, JavaScript, maquetar, imágenes, vídeo) lo hace este hilo con el
+// cerrojo WL. La interfaz solo lo toma un momento para dibujar o pasarle el ratón y el teclado;
+// si el motor está ocupado (un script largo, una maquetación grande), la interfaz enseña la última
+// imagen de la página y guarda los clics y las teclas para dárselos en cuanto termine. Así el ratón,
+// las ventanas y las animaciones van fluidos aunque la web sea pesada.
+static volatile int eng_started, eng_busy, eng_pending_fs = -1;
+static struct { int kind, a, b, c; } EQ[64]; static volatile int eq_h, eq_t;   // clics, teclas y rueda pendientes
+static void eq_push(int k, int a, int b, int c) { int n = (eq_t + 1) % 64; if (n == eq_h) return; EQ[eq_t].kind = k; EQ[eq_t].a = a; EQ[eq_t].b = b; EQ[eq_t].c = c; eq_t = n; }
+static void eq_run(void) {
+    while (eq_h != eq_t) {
+        int k = EQ[eq_h].kind, a = EQ[eq_h].a, b = EQ[eq_h].b, c = EQ[eq_h].c; eq_h = (eq_h + 1) % 64;
+        if (!W || !W->w) continue;
+        if (k == 1) webi_click(W->w, a, b); else if (k == 2) webi_key(W->w, a, b); else if (k == 3) webi_scroll(W->w, a);
+        (void)c;
+    }
+}
+static void eng_main(void) {
+    for (;;) {
+        bega_lock(&WL);
+        eq_run();
+        int b = W ? webi_poll() : 0;
+        bega_unlock(&WL);
+        eng_busy = b;
+        if (b) bega_sleep(1); else bega_sleep(5);
+    }
+}
+static void eng_start(void) {
+    if (eng_started) return;
+    char *st = ui_alloc(2 << 20);                       // QuickJS usa bastante pila
+    if (st && bega_thread(eng_main, st + (2 << 20)) == 0) eng_started = 1;
+}
+void win_fullscreen(int app, int on);
+int web_poll(void) {
+    if (!eng_started) { if (!W) return 0; eng_start(); if (!eng_started) { int r = 0; bega_lock(&WL); r = webi_poll(); bega_unlock(&WL); return r; } }
+    if (js_fs_req >= 0) { int v = js_fs_req; js_fs_req = -1; win_fullscreen(APP_WEB, v); }   // pantalla completa (lo pide el motor)
+    return eng_busy;
+}
+// Última imagen de la página, para cuando el motor está ocupado
+static u32 *pc_px; static int pc_w, pc_h, pc_ok;
+void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
+    int cx0 = s->cx0 > x ? s->cx0 : x, cy0 = s->cy0 > y ? s->cy0 : y, cx1 = s->cx1 < x + ww ? s->cx1 : x + ww, cy1 = s->cy1 < y + hh ? s->cy1 : y + hh;
+    if (bega_trylock(&WL)) {
+        webi_draw(w, s, x, y, ww, hh);
+        bega_unlock(&WL);
+        if (!pc_px) pc_px = ui_alloc((u64)s->w * s->h * 4);
+        if (pc_px) {
+            if (pc_w != ww || pc_h != hh) { pc_w = ww; pc_h = hh; pc_ok = 0; }
+            for (int yy = cy0; yy < cy1; yy++) { u32 *src = s->px + (long)yy * s->stride, *dst = pc_px + (long)(yy - y) * ww; for (int xx = cx0; xx < cx1; xx++) dst[xx - x] = src[xx]; }
+            if (cx0 <= x && cy0 <= y && cx1 >= x + ww && cy1 >= y + hh) pc_ok = 1;   // tenemos la ventana entera
+        }
+        return;
+    }
+    // el motor está trabajando: la última imagen (y vuelta a intentarlo en el siguiente fotograma)
+    if (pc_px && pc_w == ww && pc_h == hh) {
+        for (int yy = cy0; yy < cy1; yy++) { u32 *dst = s->px + (long)yy * s->stride, *src = pc_px + (long)(yy - y) * ww; for (int xx = cx0; xx < cx1; xx++) dst[xx] = src[xx - x]; }
+    } else fill(s, x, y, ww, hh, 0x1A1A1D);
+    if (w) damage(cx0, cy0, cx1 - cx0, cy1 - cy0);
+}
+void web_click(struct win *w, int x, int y) { if (bega_trylock(&WL)) { webi_click(w, x, y); bega_unlock(&WL); } else eq_push(1, x, y, 0); }
+void web_key(struct win *w, int cp, int code) { if (bega_trylock(&WL)) { webi_key(w, cp, code); bega_unlock(&WL); } else eq_push(2, cp, code, 0); }
+void web_scroll(struct win *w, int d) { if (bega_trylock(&WL)) { webi_scroll(w, d); bega_unlock(&WL); } else eq_push(3, d, 0, 0); }
+void web_hover(struct win *w, int x, int y) { if (bega_trylock(&WL)) { webi_hover(w, x, y); bega_unlock(&WL); } }
+int web_tabs_click(int rx, int maxw) { bega_lock(&WL); int r = webi_tabs_click(rx, maxw); bega_unlock(&WL); return r; }
+int web_shortcut(int code) { bega_lock(&WL); int r = webi_shortcut(code); bega_unlock(&WL); return r; }
