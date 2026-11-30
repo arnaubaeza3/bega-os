@@ -849,77 +849,100 @@ static void core(Surf *s, int cx, int cy, double t, int busy) {
     glow(s, cx, cy, 18, 0xE8FBFF, 200);
     dot(s, cx, cy, 7, 0xFFFFFF, 255);
 }
+// ---- Mei, estilo Siri: una esfera de luz que respira, la respuesta grande y limpia ----
+void rp_text(Surf *s, int face, int px, float x, int y, const char *t, int n, u32 col, float lsp);
+float rl_text_w(int face, int px, const char *t, int n, float lsp);
+int bf_face(int family, int bold, int italic);
+static void orb(Surf *s, int cx, int cy, double R, double t, int busy) {
+    static const u32 OC[4] = { 0xFF2D95, 0x8E5CFF, 0x2D8CFF, 0x3DF5FF };   // rosa, violeta, azul, cian
+    double sp = busy ? 2.2 : 0.7, bx[4], by[4];
+    for (int k = 0; k < 4; k++) { double a = t * sp * (0.9 + 0.23 * k) + k * 1.57; bx[k] = cx + R * 0.34 * cos(a); by[k] = cy + R * 0.34 * sin(a * 1.31 + k); }
+    int r0 = (int)(R * 1.6);
+    for (int yy = cy - r0; yy <= cy + r0; yy++) {
+        if (yy < s->cy0 || yy >= s->cy1) continue;
+        u32 *row = s->px + (long)yy * s->stride;
+        for (int xx = cx - r0; xx <= cx + r0; xx++) {
+            if (xx < s->cx0 || xx >= s->cx1) continue;
+            double dx = xx + 0.5 - cx, dy = yy + 0.5 - cy, d = sqrt(dx * dx + dy * dy);
+            double halo = d > R ? (R * 1.6 - d) / (R * 0.6) : 1; if (halo <= 0) continue;
+            double rr = 0, gg = 0, bb = 0;
+            for (int k = 0; k < 4; k++) {
+                double ex = xx + 0.5 - bx[k], ey = yy + 0.5 - by[k], q = (ex * ex + ey * ey) / (R * R * 0.55);
+                double w = q < 3 ? 1 / (1 + q * q * 2.2) : 0; if (w <= 0) continue;
+                rr += (OC[k] >> 16 & 255) * w; gg += (OC[k] >> 8 & 255) * w; bb += (OC[k] & 255) * w;
+            }
+            double in = d < R ? 1 : 0, edge = d < R - 1.2 ? 1 : d < R ? R - d : 0;
+            double core = d < R ? 1 - d / R : 0; core = core * core * core;          // brillo blanco en el centro
+            double k = in ? edge : halo * halo * 0.35;
+            rr = rr * 0.95 + 255 * core * 0.5; gg = gg * 0.95 + 255 * core * 0.5; bb = bb * 0.95 + 255 * core * 0.5;
+            if (rr > 255) rr = 255; if (gg > 255) gg = 255; if (bb > 255) bb = 255;
+            u32 c = (u32)rr << 16 | (u32)gg << 8 | (u32)bb, o = row[xx];
+            int al = (int)(k * 255); if (al <= 0) continue;
+            if (!in) {                                                                // el halo suma luz
+                u32 r2 = (o >> 16 & 255) + ((u32)rr * al >> 9), g2 = (o >> 8 & 255) + ((u32)gg * al >> 9), b2 = (o & 255) + ((u32)bb * al >> 9);
+                row[xx] = (r2 > 255 ? 255 : r2) << 16 | (g2 > 255 ? 255 : g2) << 8 | (b2 > 255 ? 255 : b2);
+            } else row[xx] = mix(o, c, al > 255 ? 255 : al);
+        }
+    }
+}
+// texto con las letras vectoriales, partido en líneas de como mucho «maxw» píxeles; devuelve el alto
+static int vwrap(Surf *s, int face, int px, int x, int y, int maxw, const char *t, u32 col, int center, int draw, int lh) {
+    int n = ustrlen(t), st = 0, lines = 0;
+    while (st < n) {
+        while (st < n && t[st] == ' ') st++;
+        int best = st, i = st;
+        while (i <= n) {
+            int e = i; while (e < n && t[e] != ' ') e++;
+            if (rl_text_w(face, px, t + st, e - st, 0) > maxw && best > st) break;
+            best = e; i = e + 1; if (e >= n) break;
+        }
+        if (best == st) { best = st + 1; while (best < n && rl_text_w(face, px, t + st, best - st, 0) < maxw) best++; }
+        if (draw) { float w = rl_text_w(face, px, t + st, best - st, 0); rp_text(s, face, px, center ? x + (maxw - w) / 2 : (float)x, y + lines * lh + px, t + st, best - st, 0xFF000000u | col, 0); }
+        lines++; st = best;
+    }
+    return lines * lh;
+}
 void mei_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     struct mei *b = w->state;
     u64 now = bega_time() / 1000000;
     double t = now / 1000.0;
-    int busy = now - mei_t_answer < 1400;
-    vgrad(s, x, y, ww, hh, 0x04080F, 0x0A1524);
-    for (int gx = x + (int)(t * 6) % 32; gx < x + ww; gx += 32) blend(s, gx, y, 1, hh, JC, 7);   // rejilla
-    for (int gy = y; gy < y + hh; gy += 32) blend(s, x, gy, ww, 1, JC, 7);
-    // núcleo y datos
-    int cx = x + ww / 2, cy = y + 128;
-    core(s, cx, cy, t, busy);
-    const char *st = busy ? "PROCESANDO" : "EN LÍNEA";
-    spaced(s, cx - spaced_w("M E I", 3) / 2, cy + 116, "M E I", 0xE8FBFF, 3);
-    text_c(s, &F16, cx, cy + 140, st, JC);
-    char b1[48], n[24];
-    int lx = x + 24, rx = x + ww - 24;
-    spaced(s, lx, y + 34, "SISTEMA", JC, 2);
-    int cpu = 0; for (u32 i = 0; i < info.ncpu && i < 16; i++) cpu += cpu_pct[i]; if (info.ncpu) cpu /= (int)info.ncpu;
-    ustrcpy(b1, "CPU  ", 48); ustrcat(b1, itoa_u(n, (u64)cpu), 48); ustrcat(b1, " %", 48); text(s, &F16, lx, y + 58, b1, 0xC9DAEA);
-    fill(s, lx, y + 82, 110, 2, 0x16324A); fill(s, lx, y + 82, 110 * (cpu > 100 ? 100 : cpu) / 100, 2, JC);
-    u64 used = info.mem_total > info.mem_free ? info.mem_total - info.mem_free : 0;
-    ustrcpy(b1, "RAM  ", 48); ustrcat(b1, itoa_u(n, used >> 20), 48); ustrcat(b1, " MiB", 48); text(s, &F16, lx, y + 92, b1, 0xC9DAEA);
-    int mp = info.mem_total ? (int)(used * 100 / info.mem_total) : 0;
-    fill(s, lx, y + 116, 110, 2, 0x16324A); fill(s, lx, y + 116, 110 * mp / 100, 2, JC);
-    ustrcpy(b1, itoa_u(n, info.ncpu), 48); ustrcat(b1, " núcleos · ", 48); ustrcat(b1, info.arch, 48); text(s, &F16, lx, y + 126, b1, 0x6F8AA3);
-    spaced(s, rx - spaced_w("HORA", 2), y + 34, "HORA", JC, 2);
-    char clk[16]; clock_str(clk, 1); text(s, &B24, rx - text_w(&B24, clk), y + 56, clk, 0xE8FBFF);
-    ustrcpy(b1, "activo ", 48); ustrcat(b1, itoa_u(n, info.uptime_ns / 60000000000ull), 48); ustrcat(b1, " min", 48);
-    text(s, &F16, rx - text_w(&F16, b1), y + 92, b1, 0x6F8AA3);
-    // líneas de enlace del núcleo a los datos
-    blend(s, lx + 120, y + 84, cx - 104 - (lx + 120), 1, JC, 50); blend(s, cx + 104, y + 84, rx - 120 - cx - 104, 1, JC, 50);
-    // conversación
-    int top = cy + 172, bottom = y + hh - 70;
-    fill(s, x + 24, top - 8, ww - 48, 1, 0x16324A);
-    int cols = (ww - 110) / 7, by = bottom;
-    s_clip(s, x, top, x + ww, bottom + 4);
-    for (int i = b->n - 1; i >= 0 && by > top; i--) {
-        const char *m = b->msg[i]; char tmp[200];
-        if (i == b->n - 1 && !b->who[i] && busy) {                     // la última respuesta se va escribiendo
-            int show = (int)((now - mei_t_answer) * 90 / 1000) + 1, k = 0, j = 0;
+    int busy = now - mei_t_answer < 1400, typing = now - mei_t_key < 700;
+    vgrad(s, x, y, ww, hh, 0x050507, 0x0E0E14);
+    int cx = x + ww / 2, cy = y + 150;
+    double R = 58 + (busy ? 10 + 6 * sin(t * 7) : typing ? 6 : 3 * sin(t * 1.6));   // respira; al pensar se agranda y late
+    orb(s, cx, cy, R, t, busy || typing);
+    int fr = bf_face(0, 0, 0), fb = bf_face(0, 1, 0);
+    const char *st = busy ? "Pensando…" : typing ? "Escuchando…" : (b->n ? "" : "¿En qué te ayudo?");
+    if (st[0]) { float tw = rl_text_w(fr, 17, st, ustrlen(st), 0); rp_text(s, fr, 17, cx - tw / 2, cy + 118, st, ustrlen(st), 0xFF000000u | 0x9A9AA6, 0); }
+    // la última pregunta (pequeña) y la respuesta (grande); lo anterior, arriba y apagado
+    int top = cy + 140, bottom = y + hh - 78, mw = ww - 120;
+    s_clip(s, x, top, x + ww, bottom);
+    int last_a = -1, last_q = -1;
+    for (int i = b->n - 1; i >= 0; i--) { if (!b->who[i] && last_a < 0) last_a = i; else if (b->who[i] && last_q < 0 && (last_a < 0 || i < last_a)) { last_q = i; break; } }
+    int yy = top + 8;
+    if (last_q >= 0) { yy += vwrap(s, fr, 17, x + 60, yy, mw, b->msg[last_q], 0x8E8E99, 1, 1, 24) + 10; }
+    if (last_a >= 0) {
+        const char *m = b->msg[last_a]; char tmp[320];
+        if (last_a == b->n - 1 && busy) {                                // se va escribiendo
+            int show = (int)((now - mei_t_answer) * 70 / 1000) + 1, k = 0, j = 0;
             while (m[j] && k < show) { j++; while (((u8)m[j] & 0xC0) == 0x80) j++; k++; }
-            ustrcpy(tmp, m, j + 1 < 200 ? j + 1 : 200); m = tmp;
+            ustrcpy(tmp, m, j + 1 < 320 ? j + 1 : 320); m = tmp;
         }
-        int lines = wrap(s, 0, 0, cols, b->msg[i], 0, 0);
-        int bh = lines * 18 + 26;
-        by -= bh + 8;
-        if (b->who[i]) {
-            int tw = lines == 1 ? text_w(&F16, b->msg[i]) : cols * 7;
-            int bx = x + ww - 28 - tw;
-            spaced(s, x + ww - 28 - spaced_w("TÚ", 2), by, "TÚ", 0x6F8AA3, 2);
-            wrap(s, bx, by + 20, cols, m, 0x9FB8CF, 1);
-        } else {
-            fill(s, x + 26, by + 2, 2, bh - 6, JC);
-            blend(s, x + 28, by + 2, 18, bh - 6, JC, 14);
-            spaced(s, x + 38, by, "MEI", JC, 2);
-            wrap(s, x + 38, by + 20, cols, m, 0xE3F2FF, 1);
-        }
+        int px = ustrlen(b->msg[last_a]) > 140 ? 20 : 26;
+        vwrap(s, fb, px, x + 60, yy, mw, m, 0xF4F4F7, 1, 1, px + 9);
     }
     s_noclip(s); s_clip(s, x, y, x + ww, y + hh);
-    // entrada
-    int iy = y + hh - 56;
-    rrect(s, x + 20, iy, ww - 40, 40, 20, 0x0B1A2B, 255);
-    rrect_line(s, x + 20, iy, ww - 40, 40, 20, JC, b->inlen ? 150 : 70);
-    text(s, &B16, x + 38, iy + 10, ">", JC);
-    if (b->inlen) text(s, &F16, x + 58, iy + 11, b->in, 0xE8FBFF);
-    else text(s, &F16, x + 58, iy + 11, "Habla con Mei...", 0x58718A);
-    if ((now / 530) & 1) fill(s, x + 58 + text_w(&F16, b->in), iy + 11, 1, 18, JC);
-    int typing = now - mei_t_key < 700;                                   // ecualizador mientras escribes
-    for (int k = 0; k < 7; k++) {
-        double v = typing || busy ? 0.35 + 0.65 * (0.5 + 0.5 * sin(t * 11 + k * 1.3)) : 0.18;
-        int hb = (int)(18 * v); fill(s, x + ww - 64 + k * 5, iy + 20 - hb / 2, 2, hb, JC);
+    // entrada: una píldora, con ondas de colores mientras escribes
+    int iy = y + hh - 62, ix = x + 40, iw = ww - 80;
+    rrect(s, ix, iy, iw, 44, 22, 0x18181F, 255);
+    rrect_line(s, ix, iy, iw, 44, 22, 0xFFFFFF, b->inlen ? 46 : 22);
+    if (b->inlen) text(s, &F16, ix + 22, iy + 13, b->in, 0xF0F0F4);
+    else text(s, &F16, ix + 22, iy + 13, "Pregunta a Mei", 0x6E6E7A);
+    if ((now / 530) & 1) fill(s, ix + 22 + text_w(&F16, b->in), iy + 13, 1, 18, 0xF0F0F4);
+    static const u32 WC[5] = { 0xFF2D95, 0xB04CFF, 0x8E5CFF, 0x2D8CFF, 0x3DF5FF };
+    for (int k = 0; k < 5; k++) {
+        double v = typing || busy ? 0.3 + 0.7 * (0.5 + 0.5 * sin(t * 12 + k * 1.1)) : 0.22;
+        int hb = (int)(22 * v); if (hb < 4) hb = 4; rrect(s, ix + iw - 58 + k * 8, iy + 22 - hb / 2, 4, hb, 2, WC[k], 255);
     }
 }
 void mei_key(struct win *w, int cp, int code) {

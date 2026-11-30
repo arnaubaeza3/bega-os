@@ -608,9 +608,35 @@ static int memories(const char *q, const char *raw, char *out, int max) {
     }
     return 0;
 }
+// Palabras que no cambian lo que se pide («oye Mei, ¿puedes …, por favor?») y números escritos con letra
+static void tidy(char *q) {
+    static const char *fill[] = { "oye mei ", "mei ", "por favor", "porfa", "podrias ", "puedes ", "me puedes ", "quiero que ", "necesito que ", "oye ", "venga " };
+    static const struct { const char *w; const char *d; } nums[] = {
+        { "un cuarto de hora", "15 minutos" }, { "tres cuartos de hora", "45 minutos" }, { "hora y media", "90 minutos" },
+        { "una ", "1 " }, { "uno ", "1 " }, { "dos ", "2 " }, { "tres ", "3 " }, { "cuatro ", "4 " }, { "cinco ", "5 " }, { "seis ", "6 " }, { "siete ", "7 " },
+        { "ocho ", "8 " }, { "nueve ", "9 " }, { "diez ", "10 " }, { "once ", "11 " }, { "doce ", "12 " }, { "quince ", "15 " }, { "veinte ", "20 " },
+        { "veinticinco ", "25 " }, { "treinta ", "30 " }, { "cuarenta ", "40 " }, { "cuarenta y cinco ", "45 " }, { "cincuenta ", "50 " }, { "sesenta ", "60 " } };
+    char t[220];
+    for (unsigned f = 0; f < sizeof fill / sizeof fill[0]; f++) {
+        int lw = ustrlen(fill[f]);
+        int any = !memcmp_s(fill[f], "por");                                   // «por favor» va en cualquier sitio; el resto, al principio
+        for (int i = 0; q[i]; i++) if ((i == 0 || (any && q[i - 1] == ' ')) && !memcmp_s(q + i, fill[f])) { int j = i; while (q[j + lw]) { q[j] = q[j + lw]; j++; } q[j] = 0; i--; }
+    }
+    for (unsigned f = 0; f < sizeof nums / sizeof nums[0]; f++) {
+        int lw = ustrlen(nums[f].w), ld = ustrlen(nums[f].d);
+        for (int i = 0; q[i]; i++) if ((i == 0 || q[i - 1] == ' ') && !memcmp_s(q + i, nums[f].w)) {
+            int k = 0; for (int j = 0; j < i && k < 200; j++) t[k++] = q[j];
+            for (int j = 0; j < ld && k < 200; j++) t[k++] = nums[f].d[j];
+            for (int j = i + lw; q[j] && k < 200; j++) t[k++] = q[j];
+            t[k] = 0; ustrcpy(q, t, 200); i += ld - 1;
+        }
+    }
+    int l = ustrlen(q); while (l && q[l - 1] == ' ') q[--l] = 0; while (q[0] == ' ') { int j = 0; while (q[j]) { q[j] = q[j + 1]; j++; } }
+}
 static void answer(const char *question, char *out, int max) {
     char q[200], n[24];
     norm(question, q, 200);
+    { int l = ustrlen(q); if (l < 198) { q[l] = ' '; q[l + 1] = 0; } tidy(q); }   // «una hora» → «1 hora»; fuera muletillas
     info_refresh();
     out[0] = 0;
     if (pending_power >= 0) {
@@ -637,7 +663,7 @@ static void answer(const char *question, char *out, int max) {
         ustrcpy(out, t[0] == '-' ? "Hola, " : h < 13 ? "Buenos días, " : h < 20 ? "Buenas tardes, " : "Buenas noches, ", max);
         ustrcat(out, nick[0] ? nick : info.user, max); ustrcat(out, ". ¿En qué te ayudo?", max); return;
     }
-    if (has(q, "gracias")) { ustrcpy(out, "De nada. Aquí estoy para lo que necesites.", max); return; }
+    if (has(q, "gracias")) { ustrcpy(out, "De nada.", max); return; }
     if (has(q, "apaga") || has(q, "apagar") || has(q, "reinicia") || has(q, "reiniciar")) {
         pending_power = (has(q, "reinicia") || has(q, "reiniciar")) ? 1 : 0;
         ustrcpy(out, pending_power ? "¿Seguro que quieres reiniciar? Responde «sí»." : "¿Seguro que quieres apagar? Responde «sí».", max);
@@ -679,7 +705,7 @@ static void answer(const char *question, char *out, int max) {
         ustrcpy(out, "Bega, y yo con él, lo creó Arnau: escrito desde cero, del arranque al escritorio.", max); return;
     }
     if (has(q, "quien eres") || has(q, "que eres") || has(q, "como te llamas") || has(q, "tu nombre")) {
-        ustrcpy(out, "Soy Mei, el asistente de Bega. Funciono en tu equipo, sin internet: lo que me preguntas no sale de aquí.", max); return;
+        ustrcpy(out, "Soy Mei, el asistente de Bega. Funciono en tu equipo: lo que me dices no sale de aquí.", max); return;
     }
     if (has(q, "permisos") || has(q, "seguridad") || has(q, "seguro") || has(q, "capabilities")) {
         ustrcpy(out, "En Bega cada programa solo puede usar los objetos de los que tiene un permiso (handle). Pulsa «permisos» en una ventana para verlos.", max); return;
@@ -697,9 +723,17 @@ static void answer(const char *question, char *out, int max) {
         ustrcpy(out, j[k++ % 3], max); return;
     }
     if (has(q, "ayuda") || has(q, "que puedes") || has(q, "que sabes")) {
-        ustrcpy(out, "Puedo darte el resumen del día, avisarte a una hora («recuérdame a las 18 30 llamar»), abrir apps, buscar en internet («busca...»), poner música («pon música», «siguiente»), subir o bajar el volumen, cambiar a modo claro u oscuro, hacer capturas, apuntar citas («añade a la agenda mañana a las 10 dentista»), avisarte, apuntar notas, recordar cosas de ti («recuerda que…», «¿qué sabes de mí?»), hacer cuentas y decirte la hora, la memoria o la CPU.", max); return;
+        ustrcpy(out, "Avisos, agenda, notas, música, volumen, apps, búsquedas, cuentas y conversiones. Prueba «avísame en 10 minutos» o «¿cómo viene el día?».", max); return;
     }
-    ustrcpy(out, "Aún no sé responder a eso. Prueba: «¿cuánta memoria queda?», «avísame en 5 minutos», «apunta comprar pan» o «¿qué sabes hacer?».", max);
+    // lo que no sé: si es una pregunta, la busco en la web (como Siri)
+    { static const char *qw[] = { "que ", "quien ", "quienes ", "como ", "cuando ", "donde ", "cual ", "cuales ", "cuanto ", "cuantos ", "cuanta ", "por que ", "porque ", "es ", "son ", "hay " };
+      int ask = 0; for (int i = 0; question[i]; i++) if (question[i] == '?') ask = 1;
+      for (unsigned k = 0; k < sizeof qw / sizeof qw[0]; k++) if (!memcmp_s(q, qw[k])) ask = 1;
+      if (ask && ustrlen(q) > 6) {
+          char u[300] = "https://lite.duckduckgo.com/lite/?q="; int k = ustrlen(u);
+          for (int i = 0; q[i] && k < 290; i++) u[k++] = q[i] == ' ' ? '+' : q[i]; u[k] = 0;
+          web_goto(u); ustrcpy(out, "No lo sé, pero lo busco en la web.", max); return; } }
+    ustrcpy(out, "No te he entendido. Prueba «¿qué sabes hacer?».", max);
 }
 
 void mei_answer(const char *question, char *out, int max) {
