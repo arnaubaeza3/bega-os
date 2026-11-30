@@ -1257,6 +1257,12 @@ static void draw_ctx(Surf *s) {
 static int ctx_hit(int x, int y) { if (!ctx_on || x < ctx_x || x >= ctx_x + CTX_W || y < ctx_y + 6) return -1; int i = (y - ctx_y - 6) / CTX_IH; return i < ctx_n() ? i : -1; }
 static void ctx_close(void) { if (ctx_on) { ctx_damage(); ctx_on = 0; ctx_hover = -1; } }
 static void win_snap(struct win *w, int how);
+void win_fullscreen(int app, int on) {                  // pantalla completa de una web: la ventana, maximizada
+    static int prev = -1; struct win *w = &wins[app]; if (!w->open) return;
+    if (on) { if (prev < 0) prev = w->snap; if (w->snap != 3) win_snap(w, 3); }
+    else { if (prev >= 0 && prev != 3 && w->snap == 3) win_snap(w, prev); prev = -1; }
+    damage_all();
+}
 static void ctx_run(int i) {
     int wi = ctx_win; ctx_close();
     extern void notes_new_ext(struct win *w);

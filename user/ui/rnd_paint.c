@@ -858,6 +858,21 @@ void rp_draw(Surf *s, int ox, int oy, int scroll, int vh, int hover, int focus, 
         s->cx0 = sx0; s->cy0 = sy0; s->cx1 = sx1; s->cy1 = sy1;
     }
 }
+// El elemento más profundo que se ve bajo el puntero (para los eventos de ratón del JavaScript)
+int rp_node_at(int x, int y, int scroll) {
+    for (int i = R.nd - 1; i >= 0; i--) {
+        struct ditem *d = &R.d[i];
+        if (d->node < 0 || d->kind == DI_CLIP || d->kind == DI_UNCLIP || d->kind == DI_SHADOW) continue;
+        int dy = d->fixed ? 0 : scroll;
+        float ix = d->x, iy = d->y - dy, iw = d->w, ih = d->h;
+        if (d->kind == DI_TEXT) iy = d->y - d->r - dy;
+        if (x < ix || x >= ix + iw || y < iy || y >= iy + ih) continue;
+        if (d->a >= 0 && d->kind != DI_TEXT) { struct clipr *c = &CL[d->a]; int cdy = c->fixed ? 0 : scroll; if (x < c->x0 || x >= c->x1 || y < c->y0 - cdy || y >= c->y1 - cdy) continue; }
+        int n = d->node; while (n >= 0 && R.n[n].type != N_ELEM) n = R.n[n].parent;
+        if (n >= 0) return n;
+    }
+    return -1;
+}
 int rp_hit(int x, int y, int scroll, int *node) {
     *node = -1;
     for (int i = R.nd - 1; i >= 0; i--) {

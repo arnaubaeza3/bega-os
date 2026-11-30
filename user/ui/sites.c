@@ -210,7 +210,15 @@ static const char *YT_CSS =
     ".note{position:absolute;left:0;right:0;bottom:16px;text-align:center;color:#fff;font-size:14px}"
     ".vt{font-size:20px;font-weight:bold;margin:12px 0 8px;line-height:28px}"
     ".desc{background:#f2f2f2;border-radius:12px;padding:12px;font-size:14px;line-height:20px;margin-top:12px}"
-    ".foot{color:#909090;font-size:12px;padding:8px 24px 24px}";
+    ".foot{color:#909090;font-size:12px;padding:8px 24px 24px}"
+    ".wp{display:flex;gap:24px;padding:24px 24px 0;max-width:1720px;margin:0 auto;align-items:flex-start}.main{flex:1;min-width:0}.rel{width:400px;flex:none}"
+    "@media (max-width:1016px){.wp{display:block}.rel{width:auto;margin-top:24px}}"
+    "#bega-frame{position:relative;width:100%;aspect-ratio:16/9;border-radius:12px;overflow:hidden;background:#000}"
+    "#bega-frame>#player,#bega-frame .html5-video-player{position:absolute!important;left:0!important;top:0!important;width:100%!important;height:100%!important}"
+    "html{overflow:visible!important;background:#fff!important}body{background:#fff!important;color:#0f0f0f!important;position:static!important;width:auto!important;height:auto!important;overflow:visible!important;font-family:Roboto,Arial,sans-serif!important;font-size:14px!important}"
+    ".rh{font-size:16px;font-weight:bold;margin:0 0 12px}.ri{display:flex;gap:8px;margin-bottom:10px}.ri .th{width:168px;flex:none;border-radius:8px}"
+    ".ri .tt{font-size:14px;line-height:20px;max-height:40px}.ri .ch{font-size:12px;line-height:18px}.ri .dur{right:4px;bottom:4px}"
+    ".sec{font-size:20px;font-weight:bold;padding:8px 24px 0}";
 static void yt_header(struct sb *b, const char *q) {
     put(b, "<div class=\"top\"><a class=\"logo\" href=\"https://www.youtube.com/\"><svg class=\"play\" viewBox=\"0 0 29 20\"><rect width=\"29\" height=\"20\" rx=\"6\" fill=\"#ff0033\"/><polygon points=\"12,6 19,10 12,14\" fill=\"#fff\"/></svg>YouTube</a>");
     put(b, "<div class=\"sr\"><form action=\"https://www.youtube.com/results\"><input type=\"text\" name=\"search_query\" placeholder=\"Buscar\" value=\""); put_esc(b, q);
@@ -265,6 +273,72 @@ static int yt_results(const char *path, const char *h, int n, struct sb *b) {
     put(b, "<p class=\"foot\">Vista de YouTube de Bega: sin anuncios ni rastreadores.</p></body></html>");
     return b->n;
 }
+// Vídeos relacionados (columna de la derecha): formato nuevo (lockupViewModel) y antiguo (compactVideoRenderer)
+#define NREL 20
+static char last_watch[16], last_rel[20][16]; static int last_watch_n;
+static struct { char id[16], title[200], ch[80], meta[80]; } wl[12]; static int nwl;     // vistos recientemente
+static void mcpy_(void *d, const void *s, int n) { char *a = d; const char *c = s; while (n-- > 0) *a++ = *c++; }
+static void wl_add(const char *id, const char *t, const char *c, const char *m) {
+    int j = 0; for (int i = 0; i < nwl; i++) if (!(has(wl[i].id, id) && slen_(wl[i].id) == slen_(id))) { if (j != i) mcpy_(&wl[j], &wl[i], sizeof wl[0]); j++; }
+    nwl = j; if (nwl == 12) nwl--;
+    for (int i = nwl; i > 0; i--) mcpy_(&wl[i], &wl[i - 1], sizeof wl[0]);
+    struct sb a = { wl[0].id, 0, 16 }; put(&a, id); struct sb bt = { wl[0].title, 0, 200 }; put(&bt, t); struct sb c2 = { wl[0].ch, 0, 80 }; put(&c2, c); struct sb d = { wl[0].meta, 0, 80 }; put(&d, m); nwl++;
+}
+static struct { char id[16], title[200], ch[80], meta[80], len[16]; } rel[NREL]; static int nrel;
+static void rel_add(const char *id, const char *t, const char *c, const char *m, const char *l) {
+    if (nrel >= NREL || !id[0] || !t[0]) return;
+    for (int i = 0; i < nrel; i++) if (has(rel[i].id, id) && slen_(rel[i].id) == slen_(id)) return;
+    struct sb a = { rel[nrel].id, 0, 16 }; put(&a, id); struct sb bt = { rel[nrel].title, 0, 200 }; put(&bt, t);
+    struct sb c2 = { rel[nrel].ch, 0, 80 }; put(&c2, c); struct sb d = { rel[nrel].meta, 0, 80 }; put(&d, m); struct sb e = { rel[nrel].len, 0, 16 }; put(&e, l);
+    nrel++;
+}
+static void yt_related(const char *h, int n) {
+    nrel = 0;
+    int i = 0;
+    while (nrel < NREL && (i = find(h, n, i, "\"lockupViewModel\":{")) >= 0) {
+        int end = find(h, n, i + 18, "\"lockupViewModel\":{"); if (end < 0) end = i + 30000 < n ? i + 30000 : n;
+        int st = i; i += 18;
+        if (find(h, end, st, "LOCKUP_CONTENT_TYPE_VIDEO") < 0) continue;
+        char id[16] = "", t[200] = "", c[80] = "", m[80] = "", l[16] = "", tmp[80]; int k;
+        if ((k = find(h, end, st, "\"contentId\":\"")) >= 0) json_str(h, n, k + 13, id, sizeof id);
+        if ((k = find(h, end, st, "\"lockupMetadataViewModel\":{\"title\":{\"content\":\"")) >= 0) json_str(h, n, k + 47, t, sizeof t);
+        if ((k = find(h, end, st, "\"thumbnailBadgeViewModel\":{")) >= 0 && (k = find(h, end, k, "\"text\":\"")) >= 0) json_str(h, n, k + 8, l, sizeof l);
+        int r = find(h, end, st, "\"metadataRows\":[");
+        if (r >= 0) {
+            int parts = 0, q = r;
+            while (parts < 3 && (q = find(h, end, q, "\"text\":{\"content\":\"")) >= 0) {
+                json_str(h, n, q + 19, tmp, sizeof tmp); q += 19;
+                if (parts == 0) { struct sb x = { c, 0, 80 }; put(&x, tmp); }
+                else { struct sb x = { m, slen_(m), 80 }; if (m[0]) put(&x, " · "); put(&x, tmp); }
+                parts++;
+            }
+        }
+        rel_add(id, t, c, m, l);
+    }
+    i = 0;
+    while (nrel < NREL && (i = find(h, n, i, "\"compactVideoRenderer\":{\"videoId\":\"")) >= 0) {
+        char id[16] = "", t[200] = "", c[80] = "", v[60] = "", w[40] = "", l[16] = "", m[80] = "";
+        int p = json_str(h, n, i + 36, id, sizeof id);
+        int end = find(h, n, p, "\"compactVideoRenderer\":{"); if (end < 0) end = n;
+        json_text_after(h, n, p, end, "\"title\":{", t, sizeof t);
+        json_text_after(h, n, p, end, "\"longBylineText\":{", c, sizeof c);
+        json_text_after(h, n, p, end, "\"shortViewCountText\":{", v, sizeof v);
+        json_text_after(h, n, p, end, "\"publishedTimeText\":{", w, sizeof w);
+        json_text_after(h, n, p, end, "\"lengthText\":{", l, sizeof l);
+        { struct sb x = { m, 0, 80 }; put(&x, v); if (w[0]) { if (v[0]) put(&x, " · "); put(&x, w); } }
+        rel_add(id, t, c, m, l); i = p;
+    }
+}
+static void yt_card(struct sb *b, const char *id, const char *title, const char *ch, const char *meta, const char *len, int small) {
+    put(b, small ? "<div class=\"ri\">" : "<div>");
+    put(b, "<a class=\"th\" href=\"https://www.youtube.com/watch?v="); put(b, id); put(b, "\"><img src=\"https://i.ytimg.com/vi/"); put(b, id);
+    put(b, small ? "/mqdefault.jpg\" width=\"168\" height=\"94\" alt=\"\">" : "/mqdefault.jpg\" width=\"320\" height=\"180\" alt=\"\">");
+    if (len && len[0]) { put(b, "<span class=\"dur\">"); put_esc(b, len); put(b, "</span>"); }
+    put(b, "</a><div class=\"info\""); put(b, small ? " style=\"margin-top:0\">" : ">");
+    if (!small) { put(b, "<div class=\"av\">"); yt_initial(b, ch); put(b, "</div>"); }
+    put(b, "<div><a class=\"tt\" href=\"https://www.youtube.com/watch?v="); put(b, id); put(b, "\">"); put_esc(b, title);
+    put(b, "</a><div class=\"ch\">"); put_esc(b, ch); put(b, "</div><div class=\"ch\">"); put_esc(b, meta); put(b, "</div></div></div></div>");
+}
 static int yt_watch(const char *path, const char *h, int n, struct sb *b) {
     char id[24]; qparam(path, "v", id, sizeof id);
     char title[300] = "", author[120] = "", desc[3000] = "", views[24] = "", secs[16] = "";
@@ -289,13 +363,15 @@ static int yt_watch(const char *path, const char *h, int n, struct sb *b) {
         if (a >= 0 && e > a) strip_tags(h + a + 7, e - a - 7, title, sizeof title);
         if (!title[0]) { struct sb tb = { title, 0, 300 }; put(&tb, "Vídeo de YouTube"); }
     }
-    head(b, title, YT_CSS); yt_header(b, ""); put(b, "<div class=\"w\">");
-    // Al pulsar, se abre el reproductor oficial de YouTube (la página /embed), que Bega ejecuta como un navegador
-    if (id[0]) { put(b, "<a class=\"big\" href=\"https://www.youtube.com/embed/"); put(b, id); put(b, "?autoplay=1\">"); }
+    yt_related(h, n);
+    head(b, title, YT_CSS); yt_header(b, ""); put(b, "<div class=\"wp\"><div class=\"main\">");
+    // El reproductor oficial de YouTube (la página /embed) va en un marco: Bega lo une con esta página y
+    // ejecuta su JavaScript. Mientras llega (o si no se puede), se ve la miniatura y se puede abrir aparte.
+    if (id[0]) { put(b, "<div id=\"bega-frame\" data-bega-frame=\"https://www.youtube.com/embed/"); put(b, id); put(b, "?autoplay=1\"><!--bega-frame--><a class=\"big\" href=\"https://www.youtube.com/embed/"); put(b, id); put(b, "?autoplay=1\">"); }
     else put(b, "<div class=\"big\">");
     if (id[0]) { put(b, "<img src=\"https://i.ytimg.com/vi/"); put(b, id); put(b, "/hqdefault.jpg\" alt=\"\">"); }
     put(b, "<svg class=\"pbtn\" viewBox=\"0 0 68 48\"><rect width=\"68\" height=\"48\" rx=\"14\" fill=\"#ff0033\"/><polygon points=\"27,14 45,24 27,34\" fill=\"#fff\"/></svg><div class=\"note\">Pulsa para verlo con el reproductor de YouTube</div>");
-    put(b, id[0] ? "</a>" : "</div>");
+    put(b, id[0] ? "</a><!--/bega-frame--></div>" : "</div>");
     put(b, "<div class=\"vt\">"); put_esc(b, title); put(b, "</div><div class=\"info\" style=\"margin-top:0\"><div class=\"av\">"); yt_initial(b, author);
     put(b, "</div><div><b style=\"font-size:16px\">"); put_esc(b, author); put(b, "</b><div class=\"ch\">");
     int any = 0;
@@ -321,13 +397,36 @@ static int yt_watch(const char *path, const char *h, int n, struct sb *b) {
         }
         put(b, "</div>");
     }
-    put(b, "</div></body></html>");
+    put(b, "</div><div class=\"rel\">");
+    if (nrel) put(b, "<div class=\"rh\">Relacionados</div>");
+    for (int i = 0; i < nrel; i++) { yt_card(b, rel[i].id, rel[i].title, rel[i].ch, rel[i].meta, rel[i].len, 1); yt_remember(rel[i].id, rel[i].title, rel[i].ch, rel[i].meta); }
+    put(b, "</div></div><p class=\"foot\">Vista de YouTube de Bega: sin anuncios ni rastreadores.</p></body></html>");
+    if (id[0] && title[0]) wl_add(id, title, author, "");
+    if (id[0]) { last_watch_n = 0; for (int i = 0; i < nrel && i < NREL; i++) { struct sb x = { last_rel[i], 0, 16 }; put(&x, rel[i].id); last_watch_n++; } struct sb y = { last_watch, 0, 16 }; put(&y, id); }
     return b->n;
 }
-static int yt_home(struct sb *b) {
+static int yt_home(const char *h, int n, struct sb *b) {
     head(b, "YouTube", YT_CSS); yt_header(b, ""); yt_chips(b, "");
-    put(b, "<div class=\"empty\"><div class=\"hello\">Busca algo para empezar</div>Escribe arriba o toca un tema. Sin anuncios ni rastreadores.</div>");
-    put(b, "</body></html>");
+    int any = 0;
+    // 1) lo que trae la portada de YouTube (si trae algo: sin sesión suele venir vacía)
+    static char saved[sizeof rel]; int savedn = nrel; mcpy_(saved, rel, sizeof rel);
+    yt_related(h, n);
+    if (nrel) { put(b, "<div class=\"grid\">"); for (int i = 0; i < nrel; i++) yt_card(b, rel[i].id, rel[i].title, rel[i].ch, rel[i].meta, rel[i].len, 0); put(b, "</div>"); any = 1; }
+    mcpy_(rel, saved, sizeof rel); nrel = savedn;
+    // 2) seguir viendo y recomendados a partir de lo último que has visto
+    if (nwl) {
+        put(b, "<div class=\"sec\">Vistos recientemente</div><div class=\"grid\">");
+        for (int i = 0; i < nwl && i < 8; i++) yt_card(b, wl[i].id, wl[i].title, wl[i].ch, wl[i].meta, "", 0);
+        put(b, "</div>"); any = 1;
+    }
+    if (nrel && !any) {}
+    if (nrel) {
+        put(b, "<div class=\"sec\">Recomendados</div><div class=\"grid\">");
+        for (int i = 0; i < nrel; i++) yt_card(b, rel[i].id, rel[i].title, rel[i].ch, rel[i].meta, rel[i].len, 0);
+        put(b, "</div>"); any = 1;
+    }
+    if (!any) put(b, "<div class=\"empty\"><div class=\"hello\">Busca algo para empezar</div>Escribe arriba o toca un tema. Cuando veas vídeos, aquí aparecerán los recomendados.</div>");
+    put(b, "<p class=\"foot\">Vista de YouTube de Bega: sin anuncios ni rastreadores.</p></body></html>");
     return b->n;
 }
 
@@ -371,7 +470,7 @@ int site_transform(const char *host, const char *path, const char *body, int bl,
     if (yt) {
         if (pfx_(path, "/results")) return yt_results(path, body, bl, &b);
         if (pfx_(path, "/watch")) return yt_watch(path, body, bl, &b);
-        if (path[0] == 0 || !slen_(path) || (path[0] == '/' && (path[1] == 0 || path[1] == '?'))) return yt_home(&b);
+        if (path[0] == 0 || !slen_(path) || (path[0] == '/' && (path[1] == 0 || path[1] == '?'))) return yt_home(body, bl, &b);
     }
     return -1;
 }

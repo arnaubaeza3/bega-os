@@ -778,6 +778,7 @@ static struct {
     struct jrq { struct fetch rf; int id, busy; char url[4096]; char body[64 * 1024]; } rq[NRQ];
     char *html; int hlen;
     u64 last_layout, t_start;
+    int frame; char frame_url[600]; char *outer; int outer_len;   // página de Bega con un marco (el reproductor de YouTube)
 } J;
 #define BEGA_APP_REFERER "https://io.github.arnaubaeza3.bega/"
 static int yt_embed(const char *host, const char *path);
@@ -796,7 +797,7 @@ static void js_stop(void) {
     if (J.active || bjs_active()) bjs_page_end();
     fetch_reset(&J.f); for (int i = 0; i < NRQ; i++) { fetch_reset(&J.rq[i].rf); J.rq[i].busy = 0; }
     if (J.html) { bjs_free(J.html); J.html = 0; }
-    J.active = 0; J.n = J.next = J.ready = J.fetching = J.relayout = J.ran = J.failed = 0;
+    J.active = 0; J.n = J.next = J.ready = J.fetching = J.relayout = J.ran = J.failed = 0; J.frame = 0; J.f.xhdr[0] = 0;
 }
 static char status_base[80];
 static void js_status(void) {
@@ -815,6 +816,63 @@ static void js_begin(const char *body, int bl) {
     J.active = 1; J.n = n; J.t_start = bega_time() / 1000000;
     js_status();
 }
+// ---- Un marco dentro de una vista de Bega (p. ej. el reproductor de YouTube dentro de la página del vídeo) ----
+// Bega descarga la página del marco y la une con la de fuera en un solo documento: su <head> va
+// primero (y luego el nuestro, que manda) y su <body> se coloca donde estaba el marco. El JavaScript
+// de la página del marco funciona como si estuviera sola (su dirección es la del marco).
+static int frame_part(const char *h, int n, const char *tag, int *a, int *b) {   // contenido de <tag ...> ... </tag>
+    char o[16] = "<", c[16] = "</"; ustrcat(o, tag, 16); ustrcat(c, tag, 16);
+    int i = find_ci(h, n, 0, o); if (i < 0) return 0;
+    while (i < n && h[i] != '>') i++; if (i >= n) return 0;
+    int e = find_ci(h, n, i, c); if (e < 0) e = n;
+    *a = i + 1; *b = e; return 1;
+}
+static void js_frame_start(const char *outer, int ol, const char *src) {
+    js_stop();
+    if (!J.outer) J.outer = ui_alloc(800 * 1024); if (!J.outer || ol >= 800 * 1024) return;
+    mcpy(J.outer, outer, ol); J.outer[ol] = 0; J.outer_len = ol;
+    ustrcpy(J.frame_url, src, sizeof J.frame_url);
+    ustrcpy(J.f.xhdr, yt_embed(W->host, "/embed/") ? "Referer: " BEGA_APP_REFERER "\r\n" : "", sizeof J.f.xhdr);
+    if (fetch_start(&J.f, src) != 0) { J.f.xhdr[0] = 0; return; }
+    J.frame = 1; J.active = 1; J.n = 0;
+}
+static int js_frame_poll(void) {                         // 1 mientras se descarga el marco
+    if (fetch_poll(&J.f)) return 1;
+    J.frame = 0; J.f.xhdr[0] = 0;
+    if (!fetch_ok(&J.f) || J.f.blen <= 0) { logmsg("marco: no se pudo descargar\n"); fetch_reset(&J.f); J.active = 0; return 0; }
+    const char *I = (const char *)J.f.body; int il = J.f.blen; const char *O = J.outer; int ol = J.outer_len;
+    int ih0, ih1, ib0, ib1, oh0, oh1, ob0, ob1;
+    if (!frame_part(I, il, "head", &ih0, &ih1)) ih0 = ih1 = 0;
+    if (!frame_part(I, il, "body", &ib0, &ib1)) { ib0 = ih1; ib1 = il; }
+    if (!frame_part(O, ol, "head", &oh0, &oh1)) oh0 = oh1 = 0;
+    if (!frame_part(O, ol, "body", &ob0, &ob1)) { fetch_reset(&J.f); J.active = 0; return 0; }
+    int m0 = find_ci(O, ol, 0, "<!--bega-frame-->"), m1 = m0 >= 0 ? find_ci(O, ol, m0, "<!--/bega-frame-->") : -1;
+    if (m0 < 0 || m1 < 0) { fetch_reset(&J.f); J.active = 0; return 0; }
+    int bt0 = find_ci(O, ol, 0, "<body");                 // la etiqueta <body ...> de fuera, con sus atributos
+    int cap = ol + il + 256; static char *M; static int mcap;      // (el búfer se reutiliza)
+    if (!M || mcap < cap) { int nc = cap < (2 << 20) ? (2 << 20) : cap; M = ui_alloc((u64)nc + 16); mcap = M ? nc : 0; }
+    if (!M) { fetch_reset(&J.f); J.active = 0; return 0; }
+    int k = 0;
+#define PUT(p, l) do { int l_ = (l); if (l_ > 0 && k + l_ < cap) { mcpy(M + k, p, l_); k += l_; } } while (0)
+    PUT("<!DOCTYPE html><html><head>", 27);
+    PUT(I + ih0, ih1 - ih0); PUT(O + oh0, oh1 - oh0);
+    PUT("</head>", 7);
+    PUT(O + bt0, ob0 - bt0);                               // <body ...>
+    PUT(O + ob0, m0 - ob0);                                // lo de fuera, hasta el marco
+    PUT(I + ib0, ib1 - ib0);                               // el marco
+    PUT(O + m1, ob1 - m1);                                 // el resto
+    PUT("</body></html>", 14);
+#undef PUT
+    M[k] = 0;
+    fetch_reset(&J.f);
+    bjs_set_referrer(BEGA_APP_REFERER);
+    if (W->w) bjs_set_viewport(W->w->w - 2, W->w->h - 38 - TOOL_H);
+    int n = bjs_page_begin(M, k, J.frame_url);
+    if (n <= 0) { if (n == 0) bjs_page_end(); J.active = 0; return 0; }
+    J.active = 1; J.n = n; J.next = 0; J.t_start = bega_time() / 1000000; J.relayout = 1; J.last_layout = 0;
+    js_status();
+    return 0;
+}
 static void go(const char *u0, int push);
 static void relayout_keep(const char *h, int n) {          // volver a maquetar sin perder la posición
     int sc = W->scroll, so = W->show_out, ss = W->show_sum; char t[120]; ustrcpy(t, W->title, 120);
@@ -825,8 +883,53 @@ static void relayout_keep(const char *h, int n) {          // volver a maquetar 
     int maxs = W->page_h - W->vh; if (W->scroll > maxs) W->scroll = maxs > 0 ? maxs : 0;
     relayout_pending = 0; wdamage();
 }
+// ---- La maquetación de Bega, vista desde el JavaScript ----
+// Tras cada maquetación se le pasa a la página dónde ha quedado cada elemento (data-bega-n): así
+// getBoundingClientRect, offsetWidth, ResizeObserver... dan medidas reales, como en Chrome.
+#define JBOX_MAX 80000
+static float *jb_ax, *jb_ay, *jb_buf; static int *jb_nid; static int jb_n, jb_k, jb_scroll;   // por nodo: posición absoluta y nid
+static void js_send_boxes(void) {
+    if (!J.active || !RM) return;
+    if (!jb_ax) { jb_ax = ui_alloc(sizeof(float) * JBOX_MAX); jb_ay = ui_alloc(sizeof(float) * JBOX_MAX); jb_buf = ui_alloc(sizeof(float) * 5 * JBOX_MAX); jb_nid = ui_alloc(sizeof(int) * JBOX_MAX); if (!jb_ax || !jb_ay || !jb_buf || !jb_nid) return; }
+    int nn = R.nn < JBOX_MAX ? R.nn : JBOX_MAX, k = 0; jb_n = nn;
+    for (int i = 0; i < nn; i++) {
+        struct rnode *n = &R.n[i]; int p = n->parent;
+        float px = 0, py = 0; if (p >= 0 && p < i) { px = jb_ax[p]; py = jb_ay[p] - R.n[p].scy; }
+        jb_ax[i] = px + n->x; jb_ay[i] = py + n->y; jb_nid[i] = 0;
+        if (n->type != N_ELEM) continue;
+        const char *a = rh_attr(i, "data-bega-n"); if (!a) continue;
+        int id = 0; for (; *a >= '0' && *a <= '9'; a++) id = id * 10 + *a - '0';
+        jb_nid[i] = id;
+        int hid = (n->flags & NF_HIDDEN) || n->st < 0 || R.cs[n->st].display == D_NONE;
+        float *o = jb_buf + k * 5; o[0] = (float)id; o[1] = jb_ax[i]; o[2] = jb_ay[i]; o[3] = hid ? 0 : n->w; o[4] = hid ? 0 : n->h; k++;
+    }
+    jb_k = k; jb_scroll = W->scroll;
+    bjs_set_boxes(jb_buf, k * 5, W->scroll);
+}
+// El elemento de la página bajo el puntero (el último en orden del documento que lo contiene: el de encima)
+static int js_node_at(int x, int y) {
+    if (!jb_ax) return -1;
+    float dx = (float)x, dy = (float)(y + W->scroll);
+    for (int i = jb_n - 1; i >= 0; i--) {
+        if (!jb_nid[i] || i >= R.nn) continue;
+        struct rnode *n = &R.n[i];
+        if ((n->flags & NF_HIDDEN) || n->w <= 0 || n->h <= 0 || n->st < 0) continue;
+        if (R.cs[n->st].display == D_NONE || R.cs[n->st].vis) continue;
+        float ax = jb_ax[i], ay = jb_ay[i];
+        if (n->flags & NF_FIXED) ay -= 0;                         // (fijas: aproximado)
+        if (dx >= ax && dx < ax + n->w && dy >= ay && dy < ay + n->h) {
+            // dentro de una caja que recorta (overflow:hidden) y fuera de ella: no cuenta
+            int ok = 1; for (int p = n->parent; p >= 0 && ok; p = R.n[p].parent) if ((R.n[p].flags & NF_CLIP) && p < jb_n) { if (dx < jb_ax[p] || dx >= jb_ax[p] + R.n[p].w || dy < jb_ay[p] || dy >= jb_ay[p] + R.n[p].h) ok = 0; }
+            if (ok) return i;
+        }
+    }
+    return -1;
+}
+static int js_fs;                                     // la página está en pantalla completa
 static int js_poll(void) {
     if (!J.active) return 0;
+    if (J.frame) { if (js_frame_poll()) return 1; if (!J.active) return 0; }
+    if (jb_k && J.html && jb_scroll != W->scroll && J.ready) { jb_scroll = W->scroll; bjs_set_boxes(jb_buf, jb_k * 5, W->scroll); }   // se ha desplazado la página
     u64 now = bega_time() / 1000000; int busy = 1;
     // 1) scripts en orden: como mucho ~25 ms de trabajo por fotograma
     while (J.next < J.n && bega_time() / 1000000 - now < 25) {
@@ -881,7 +984,11 @@ static int js_poll(void) {
     char nav[300];
     if (bjs_take_nav(nav, sizeof nav)) { char u[300]; ustrcpy(u, nav, 300); go(u, 1); return 1; }
     char msg[160];
-    if (bjs_take_notify(msg, sizeof msg)) { ustrcpy(W->notice, "La página dice: ", 160); ustrcat(W->notice, msg, 160); J.relayout = 1; }
+    if (bjs_take_notify(msg, sizeof msg)) {
+        if (msg[0] == 1 && msg[1] == 'f' && msg[2] == 's') {            // pantalla completa: la ventana entera para el vídeo
+            extern void win_fullscreen(int app, int on); js_fs = msg[4] == '1'; win_fullscreen(APP_WEB, js_fs); J.relayout = 1; J.last_layout = 0;
+        } else { ustrcpy(W->notice, "La página dice: ", 160); ustrcat(W->notice, msg, 160); J.relayout = 1; }
+    }
     // 5) si el DOM cambió, volver a dibujar (como mucho 4 veces por segundo)
     if (bjs_dirty()) J.relayout = 1;
     // volver a maquetar cuesta: si la página cambia sin parar (relojes, barras de progreso), se espera
@@ -890,7 +997,7 @@ static int js_poll(void) {
     if (J.relayout && now - J.last_layout > (250 > lay_cost * 4 ? 250 : lay_cost * 4)) {
         J.relayout = 0; u64 tl0 = bega_time() / 1000000;
         int n; char *h = bjs_page_html(&n);
-        if (h) { if (J.html) bjs_free(J.html); J.html = h; J.hlen = n; relayout_keep(h, n); }
+        if (h) { if (J.html) bjs_free(J.html); J.html = h; J.hlen = n; relayout_keep(h, n); js_send_boxes(); }
         u64 t1 = bega_time() / 1000000; lay_cost = t1 - tl0; J.last_layout = t1;
     }
     return busy;
@@ -900,6 +1007,7 @@ static int js_poll(void) {
 // Hoja de estilos del navegador (la misma idea que la de Chrome): lo que una página
 // sin CSS espera tener.
 static const char UA_CSS[] =
+    "[data-bega-fs]{position:fixed!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;z-index:2147483647!important;background:#000!important;transform:none!important}"
     "html,address,blockquote,body,center,dialog,div,figure,figcaption,footer,form,header,hr,legend,listing,main,p,plaintext,pre,"
     "search,xmp,article,aside,h1,h2,h3,h4,h5,h6,hgroup,nav,section,dir,dd,dl,dt,menu,ol,ul,details,summary,fieldset,optgroup{display:block}"
     "head,script,style,template,title,meta,link,noscript,base,datalist,param,area,source,track,[hidden],input[type=hidden],dialog:not([open]){display:none}"
@@ -1810,6 +1918,10 @@ no_refresh:
     W->jsinfo[0] = 0;
     js_stop();
     if (html && bl > 0 && !own_view && find_ci(body, bl, 0, "<script") >= 0) js_begin(body, bl);   // JavaScript (QuickJS)
+    else if (html && bl > 0 && own_view) {                   // vista de Bega con un marco: se une con la página del marco
+        int fi = find_ci(body, bl, 0, "data-bega-frame=\"");
+        if (fi >= 0) { char fu[600]; int k = 0; fi += 17; while (fi < bl && body[fi] != '"' && k < 598) fu[k++] = body[fi++]; fu[k] = 0; js_frame_start(body, bl, fu); }
+    }
     W->secure_page = W->https;
     int is_video = (pfx(ctype, "video/mp4") || pfx(ctype, "video/quicktime")) && !attach;
     int is_audio = (pfx(ctype, "audio/mpeg") || pfx(ctype, "audio/mp3")) && !attach;
@@ -2189,6 +2301,7 @@ static int imgs_poll(void) {
     if (RM && rm_hold_poll(busy)) return 1;
     if (relayout_pending && W->raw_body && (now - last_relayout > 350 || !busy)) {    // recolocar con las imágenes nuevas
         if (RM) rm_relayout(restyle_pending ? 1 : 0); else relayout_keep(W->raw_body, W->raw_bl);
+        js_send_boxes();
         last_relayout = now; return 1;
     }
     if (0) {
@@ -2468,6 +2581,87 @@ static void home_layout(int ww, int hh, int *cols, int *tw, int *th, int *gx, in
     *sy = TOOL_H + (hh - TOOL_H - total) / 2 + 70; if (*sy < TOOL_H + 90) *sy = TOOL_H + 90;
     *gy = *sy + 48 + 36;
 }
+// ---- Autocompletar la barra (como Chrome): lo que ya has visitado y tus marcadores ----
+#define NAC 6
+static struct { char url[300]; char title[64]; int mark; } acl[NAC];
+static int acn, acsel = -1, ac_supp, ac_bx, ac_by, ac_bw, ac_home;    // ac_supp: no completar (tras borrar)
+static char ac_comp[300];                                       // lo que se completa detrás del cursor (seleccionado)
+static const char *ac_strip(const char *u) { if (pfx(u, "https://")) u += 8; else if (pfx(u, "http://")) u += 7; if (pfx(u, "www.")) u += 4; return u; }
+static int ac_ipfx(const char *s, const char *p) { for (; *p; s++, p++) if (lower((u8)*s) != lower((u8)*p)) return 0; return 1; }
+static int ac_ihas(const char *s, const char *t) { if (!*t) return 0; for (; *s; s++) if (ac_ipfx(s, t)) return 1; return 0; }
+static void ac_push(const char *url, const char *title, int mark) {
+    if (acn >= NAC) return;
+    for (int i = 0; i < acn; i++) if (!ustrcmp_(acl[i].url, url)) return;
+    ustrcpy(acl[acn].url, url, 300); ustrcpy(acl[acn].title, title, 64); acl[acn].mark = mark; acn++;
+}
+static void ac_update(void) {
+    acn = 0; acsel = -1; ac_comp[0] = 0;
+    if (!W || !W->editing || W->usel || !W->urllen || !his) return;
+    const char *ts = ac_strip(W->url);
+    if (!*ts) return;
+    // 1) la dirección más corta que empieza por lo escrito: es la que se completa en la barra
+    int best = -1, bestm = 0, bl = 1 << 30;
+    for (int i = 0; i < nmarks; i++) { const char *u = ac_strip(marks[i].url); if (ac_ipfx(u, ts) && ustrlen(u) < bl) { best = i; bestm = 1; bl = ustrlen(u); } }
+    for (int i = 0; i < nhis; i++) { const char *u = ac_strip(his[i].url); if (ac_ipfx(u, ts) && ustrlen(u) < bl) { best = i; bestm = 0; bl = ustrlen(u); } }
+    if (best >= 0) {
+        // como Chrome: si lo escrito es el principio del dominio, se completa solo el dominio
+        const char *u = bestm ? marks[best].url : his[best].url, *su = ac_strip(u);
+        int hl = 0; while (su[hl] && su[hl] != '/') hl++;
+        int tl = ustrlen(ts);
+        if (tl < hl && !bestm) {
+            char root[300]; int k = (int)(su - u); mcpy(root, u, k + hl); root[k + hl] = 0; ustrcat(root, "/", 300);
+            int known = 0; for (int i = 0; i < nhis && !known; i++) if (!ustrcmp_(his[i].url, root)) known = 1;
+            if (known) ac_push(root, "", 0); else ac_push(u, his[best].title, 0);
+        } else ac_push(u, bestm ? marks[best].title : his[best].title, bestm);
+    }
+    // 2) el resto: lo que empieza por lo escrito y, después, lo que lo contiene (dirección o título)
+    for (int pass = 0; pass < 2 && acn < NAC; pass++) {
+        for (int i = 0; i < nmarks && acn < NAC; i++) { const char *u = ac_strip(marks[i].url); if (pass ? (ac_ihas(u, ts) || ac_ihas(marks[i].title, ts)) : ac_ipfx(u, ts)) ac_push(marks[i].url, marks[i].title, 1); }
+        for (int i = 0; i < nhis && acn < NAC; i++) { const char *u = ac_strip(his[i].url); if (pass ? (ac_ihas(u, ts) || ac_ihas(his[i].title, ts)) : ac_ipfx(u, ts)) ac_push(his[i].url, his[i].title, 0); }
+    }
+    if (acn && !ac_supp && W->ucaret >= W->urllen) {
+        const char *u = ac_strip(acl[0].url);
+        if (ac_ipfx(u, ts)) ustrcpy(ac_comp, u + ustrlen(ts), 300);
+        { int l = ustrlen(ac_comp); if (l == 1 && ac_comp[0] == '/') ac_comp[0] = 0; else if (l > 1 && ac_comp[l - 1] == '/') { int sl = 0; for (int i = 0; i < l - 1; i++) if (ac_comp[i] == '/') sl = 1; if (!sl) ac_comp[l - 1] = 0; } }
+    }
+}
+static void ac_clear(void) { acn = 0; acsel = -1; ac_comp[0] = 0; ac_supp = 0; }
+// Lo que hay que abrir al pulsar Intro: la sugerencia elegida, lo completado o lo escrito
+static void ac_target(char *u) {
+    if (acsel >= 0 && acsel < acn) { ustrcpy(u, acl[acsel].url, 300); return; }
+    if (ac_comp[0] && acn) { ustrcpy(u, acl[0].url, 300); return; }
+    ustrcpy(u, W->url, 300);
+}
+static void ac_draw(Surf *s, int x, int y) {
+    if (!W || !W->editing || !acn) return;
+    int px = x + ac_bx, py = y + ac_by, pw = ac_bw, rh = 44, ph = acn * rh + 12;
+    rrect(s, px + 3, py + 6, pw, ph, 14, 0x000000, 90); rrect(s, px, py, pw, ph, 14, C_PANEL, 255); rrect_line(s, px, py, pw, ph, 14, 0xFFFFFF, 30);
+    for (int i = 0; i < acn; i++) {
+        int ry = py + 6 + i * rh;
+        if (i == acsel) rrect(s, px + 6, ry, pw - 12, rh, 10, C_HOVER, 255);
+        int ix = px + 22, iy = ry + rh / 2;
+        if (acl[i].mark) {                                         // estrella: marcador
+            for (int k = 0; k < 7; k++) { fill(s, ix - k, iy - 6 + k * 2, 2 * k + 1, 2, C_TXT2); }
+        } else {                                                   // reloj: historial
+            rrect_line(s, ix - 7, iy - 7, 14, 14, 7, C_TXT2, 255); fill(s, ix, iy - 4, 1, 5, C_TXT2); fill(s, ix, iy, 4, 1, C_TXT2);
+        }
+        char t[64]; ustrcpy(t, acl[i].title[0] ? acl[i].title : ac_strip(acl[i].url), 64);
+        char u[300]; ustrcpy(u, ac_strip(acl[i].url), 300);
+        int tw = text_w(&F16, t), avail = pw - 60;
+        if (tw > avail) { int k = ustrlen(t); while (k > 3 && text_w(&F16, t) > avail) { t[--k] = 0; t[k - 1] = t[k - 2] = t[k - 3] = '.'; } tw = text_w(&F16, t); }
+        text(s, &F16, px + 42, ry + 13, t, C_TXT);
+        if (acl[i].title[0] && tw + 40 < avail) {
+            char d[300] = " — "; ustrcat(d, u, 300); int k = ustrlen(d);
+            while (k > 6 && text_w(&F16, d) > avail - tw) { d[--k] = 0; d[k - 1] = d[k - 2] = d[k - 3] = '.'; }
+            text(s, &F16, px + 42 + tw, ry + 13, d, 0x8AB4F8);
+        }
+    }
+}
+static int ac_hit(int x, int y) {
+    if (!W || !W->editing || !acn) return -1;
+    if (x < ac_bx || x >= ac_bx + ac_bw || y < ac_by + 6) return -1;
+    int i = (y - ac_by - 6) / 44; return i < acn ? i : -1;
+}
 static void draw_home(Surf *s, int x, int y, int ww, int hh) {
     int cols, tw, th, gx, gy, sx, sy, sw;
     home_layout(ww, hh, &cols, &tw, &th, &gx, &gy, &sx, &sy, &sw);
@@ -2479,9 +2673,11 @@ static void draw_home(Surf *s, int x, int y, int ww, int hh) {
     { int cx = x + sx + 24, cy = y + sy + 22;                            // lupa
       rrect_line(s, cx - 7, cy - 7, 14, 14, 7, C_TXT2, 255); rrect_line(s, cx - 6, cy - 6, 12, 12, 6, C_TXT2, 255);
       for (int i = 0; i < 6; i++) fill(s, cx + 5 + i, cy + 5 + i, 2, 2, C_TXT2); }
+    ac_bx = sx; ac_by = sy + 52; ac_bw = sw; ac_home = 1;
     if (W->editing && W->urllen) {
         text(s, &F16, x + sx + 48, y + sy + 14, W->url, C_TXT);
-        fill(s, x + sx + 49 + text_w(&F16, W->url), y + sy + 15, 1, 18, C_TXT);
+        if (ac_comp[0]) { int ux = x + sx + 48 + text_w(&F16, W->url); rrect(s, ux, y + sy + 12, text_w(&F16, ac_comp) + 2, 22, 4, 0x3B6FD4, 255); text(s, &F16, ux + 1, y + sy + 14, ac_comp, C_TXT); }
+        else fill(s, x + sx + 49 + text_w(&F16, W->url), y + sy + 15, 1, 18, C_TXT);
     } else {
         text(s, &F16, x + sx + 48, y + sy + 14, "Busca en la web o escribe una dirección", C_TXT3);
         if (W->editing) fill(s, x + sx + 48, y + sy + 15, 1, 18, C_TXT);
@@ -2665,6 +2861,7 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     int bx = x + 118, bw = ww - 118 - 12 - (outw ? outw + 8 : 0) - (rdw ? rdw + 8 : 0) - (smw ? smw + 8 : 0);
     rrect(s, bx, y + 10, bw, 36, 18, W->editing && !W->home ? C_HOVER : C_PANEL2, 255);
     if (W->editing && !W->home) rrect_line(s, bx, y + 10, bw, 36, 18, C_TXT2, 255);
+    if (!W->home) { ac_bx = bx - x; ac_by = 50; ac_bw = bw; ac_home = 0; }
     if (W->lstate != L_IDLE) {                                       // progreso: una luz que recorre la barra
         u64 t = bega_time() / 1000000; int span = bw - 36, seg = span / 4, p = (int)(t * 3 / 4 % (u64)(span + seg)) - seg;
         int a = p < 0 ? 0 : p, b = p + seg > span ? span : p + seg;
@@ -2682,6 +2879,11 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         char vis[300]; int vl = 0; for (const char *q = sh; *q && vl < 298; q++) vis[vl++] = *q; vis[vl] = 0; while (vl > 0 && text_w(&F16, vis) > maxw) vis[--vl] = 0;
         if (!W->urllen) text(s, &F16, tx, y + 19, "Busca o escribe una dirección", C_TXT3);
         else { if (W->usel) rrect(s, tx - 2, y + 17, text_w(&F16, vis) + 4, 22, 4, 0x3B6FD4, 255); text(s, &F16, tx, y + 19, vis, C_TXT); }
+        if (ac_comp[0] && !W->usel && sh == W->url) {               // lo que se completaría, seleccionado
+            int vw0 = text_w(&F16, vis); char cv[300]; ustrcpy(cv, ac_comp, 300); int k = ustrlen(cv);
+            while (k > 0 && vw0 + text_w(&F16, cv) > maxw) cv[--k] = 0;
+            if (k) { rrect(s, tx + vw0, y + 17, text_w(&F16, cv) + 2, 22, 4, 0x3B6FD4, 255); text(s, &F16, tx + vw0 + 1, y + 19, cv, C_TXT); }
+        } else
         if (!W->usel) fill(s, tx + 1 + text_w(&F16, pre), y + 20, 1, 17, C_TXT);
     } else if (W->home) {
         text(s, &F16, tx, y + 19, "Inicio", C_TXT2);
@@ -2724,6 +2926,7 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         else { ustrcpy(r, itoa_u(z, (u64)findn), 48); ustrcat(r, findn == 1 ? " resultado" : " resultados", 48); }
         text(s, &F16, fx + fw - 14 - text_w(&F16, r), fy + 13, r, findl && !findn ? C_ERR : C_TXT3);
     }
+    if (W->editing && acn) { s_clip(s, ox0, oy0, ox1, oy1); ac_draw(s, x, y); }
     if (con_panel) {                                                 // consola de la página
         int pw = 720, rows = con_n < 22 ? (con_n ? con_n : 1) : 22, ph = 56 + rows * 20, px = x + w->w - pw - 20, py = y + TOOL_H + 6;
         s_clip(s, ox0, oy0, ox1, oy1);
@@ -2799,15 +3002,25 @@ static void submit_field(void) {
         ustrcpy(W->post, data, 1024); W->postlen = ustrlen(W->post);
     } else { ustrcat(act, "?", 300); ustrcat(act, data, 300); go(act, 1); }
 }
-static void start_edit(void) { W->editing = 1; W->url[0] = 0; W->urllen = 0; W->field_focus = 0; W->ucaret = 0; W->usel = 0; }
+static void start_edit(void) { W->editing = 1; W->url[0] = 0; W->urllen = 0; W->field_focus = 0; W->ucaret = 0; W->usel = 0; ac_clear(); }
 // Clic en la barra: se puede editar la dirección actual (seleccionada entera, como en Chrome)
 static void start_edit_keep(void) {
     W->editing = 1; W->field_focus = 0;
     if (W->nhist && !W->home) ustrcpy(W->url, W->hist[W->nhist - 1], 300); else W->url[0] = 0;
-    W->urllen = ustrlen(W->url); W->ucaret = W->urllen; W->usel = W->urllen > 0;
+    W->urllen = ustrlen(W->url); W->ucaret = W->urllen; W->usel = W->urllen > 0; ac_clear();
 }
 static void url_key(int cp, int code) {
     char *b = W->url; int n = W->urllen;
+    if (code == K_UP || code == K_DOWN) {                       // elegir una sugerencia
+        if (acn) { acsel = code == K_DOWN ? (acsel + 1 >= acn ? 0 : acsel + 1) : (acsel <= 0 ? acn - 1 : acsel - 1); }
+        return;
+    }
+    if (ac_comp[0] && (code == K_RIGHT || code == 107)) {        // aceptar lo completado
+        ustrcpy(b, W->url, 300); char full[300]; ustrcpy(full, acl[0].url, 300); ustrcpy(b, full, 300);
+        W->urllen = ustrlen(b); W->ucaret = W->urllen; W->usel = 0; ac_supp = 1; ac_update(); return;
+    }
+    if (ac_comp[0] && (code == K_BACKSPACE || code == 111)) { ac_comp[0] = 0; ac_supp = 1; return; }   // como Chrome: borra solo lo sugerido
+    if (code == K_BACKSPACE || code == 111) ac_supp = 1; else if (cp >= 32) ac_supp = 0;
     if (W->usel && (code == K_BACKSPACE || code == 111 || cp >= 32)) { b[0] = 0; n = 0; W->ucaret = 0; W->usel = 0; if (code == K_BACKSPACE || code == 111) { W->urllen = 0; return; } }
     W->usel = 0;
     int c = W->ucaret; if (c > n) c = n;
@@ -2822,6 +3035,7 @@ static void url_key(int cp, int code) {
         if (n + l < 290) { for (int i = n; i >= c; i--) b[i + l] = b[i]; for (int i = 0; i < l; i++) b[c + i] = u[i]; n += l; c += l; }
     }
     b[n] = 0; W->urllen = n; W->ucaret = c;
+    ac_update();
 }
 
 static void find_go(int dir) {
@@ -2849,13 +3063,14 @@ void web_key(struct win *w, int cp, int code) {
             damage_win(w); return;
         }
     }
+    if (js_fs && code == K_ESC && !W->editing) { bjs_exit_fs(); J.relayout = 1; J.last_layout = 0; damage_win(w); return; }   // salir de la pantalla completa
     if (W->editing && code != K_ENTER && code != K_ESC) { url_key(cp, code); damage_win(w); return; }
     if (W->editing || W->field_focus) {
         char *b = W->editing ? W->url : W->field; int *len = W->editing ? &W->urllen : &W->fieldlen;
         int max = W->editing ? 290 : 110;
-        if (code == K_ENTER) { if (W->editing) { char u[300]; ustrcpy(u, W->url, 300); go(u, 1); } else submit_field(); }
+        if (code == K_ENTER) { if (W->editing) { char u[300]; ac_target(u); ac_clear(); go(u, 1); } else submit_field(); }
         else if (code == K_ESC) {
-            W->editing = 0; W->field_focus = 0;
+            W->editing = 0; W->field_focus = 0; ac_clear();
             if (W->nhist) { ustrcpy(W->url, W->hist[W->nhist - 1], 300); W->urllen = ustrlen(W->url); }
         }
         else if (code == K_BACKSPACE) utf8_backspace(b, len);
@@ -2886,6 +3101,7 @@ void web_click(struct win *w, int x, int y) {
     if (!W) return;
     if (con_panel && !(y < TOOL_H && x >= st_x0 && x < st_x1)) { con_panel = 0; wdamage(); if (y >= TOOL_H) return; }
     if (cert_panel && !(y < TOOL_H && x >= 126 && x < 158)) { cert_panel = 0; wdamage(); if (y >= TOOL_H) return; }
+    { int ah = ac_hit(x, y); if (ah >= 0) { char u[300]; ustrcpy(u, acl[ah].url, 300); ac_clear(); go(u, 1); damage_win(w); return; } }
     if (y < TOOL_H) {
         int outw = W->nout >= 3 && !W->home ? 78 : 0, rdw = W->can_read && !W->home ? 86 : 0, smw = W->words >= 120 && !W->home ? 96 : 0;
         int bw = W->width - 118 - 12 - (outw ? outw + 8 : 0) - (rdw ? rdw + 8 : 0) - (smw ? smw + 8 : 0);
@@ -2924,6 +3140,17 @@ void web_click(struct win *w, int x, int y) {
     if (RM) {
         if (dd_click(x, y)) return;
         int node = -1; int l = rp_hit(x, y - TOOL_H, W->scroll, &node);
+        int js_done = 0;
+        if (J.active && J.ready) {                                      // el ratón, para el JavaScript de la página
+            int jn = js_node_at(x, y - TOOL_H);
+            if (jn >= 0) {
+                int cid = 0; if (l >= 0) { const char *hr = W->hrefs + W->link_off[l]; if (pfx(hr, "bega-click:")) for (const char *q = hr + 11; *q >= '0' && *q <= '9'; q++) cid = cid * 10 + *q - '0'; }
+                int r = bjs_pointer("click", jb_nid[jn], x, y - TOOL_H, cid);
+                J.relayout = 1; J.last_layout = 0;
+                if (r == 1 || (r == 2 && l >= 0)) { damage_win(w); return; }
+                if (r) js_done = 1;
+            }
+        }
         if (node >= 0 && R.n[node].tag == T_SELECT && !rh_attr(node, "disabled")) { dd_open(node, x, y); damage_win(w); return; }
         if (node >= 0 && R.n[node].tag == T_INPUT && !rh_attr(node, "disabled")) {
             const char *ty = rh_attr(node, "type");
@@ -2941,6 +3168,7 @@ void web_click(struct win *w, int x, int y) {
         if (node >= 0 && (R.n[node].tag == T_VIDEO || R.n[node].tag == T_AUDIO)) {
             // vídeos que lleva la propia página (streaming, MediaSource): el clic es para su JavaScript
             char vu[300]; int own = !is_mse_node(node) && vid_src(node, vu);
+            if (js_done && !own) { damage_win(w); return; }                // el reproductor de la página ya lo ha recibido
             if (own || l < 0) { if (own || is_mse_node(node)) vid_click(node); damage_win(w); return; }
         }
         rm_focus = field_editable(node) ? node : -1;
@@ -3071,6 +3299,14 @@ void web_hover(struct win *w, int x, int y) {
     mouse_x = x; mouse_y = y;
     if (dd_node >= 0) { int dx, dy, dw, dh; dd_geom(&dx, &dy, &dw, &dh); int hl = x >= dx && x < dx + dw && y >= dy + 4 ? (y - dy - 4) / 28 : -1; if (hl >= dd_n) hl = -1; if (hl != dd_hl) { dd_hl = hl; wdamage(); } return; }
     if (RM && !W->home) hover_update();
+    if (RM && !W->home && J.active && J.ready && y >= TOOL_H) {            // mousemove para la página (como mucho ~12 veces por segundo)
+        static u64 last_mv; static int last_n = -2; u64 t = bega_time() / 1000000;
+        int jn = js_node_at(x, y - TOOL_H);
+        if (jn != last_n || t - last_mv > 80) {
+            if (jn >= 0) bjs_pointer("move", jb_nid[jn], x, y - TOOL_H, 0); else if (last_n >= 0) bjs_pointer("leave", 0, x, y - TOOL_H, 0);
+            last_n = jn; last_mv = t; if (bjs_dirty()) J.relayout = 1;
+        }
+    }
     int l;
     if (W->home) l = y >= TOOL_H ? home_hit(x, y) : -1;
     else if (RM) { int nd; l = y >= TOOL_H && !rm_hold ? rp_hit(x, y - TOOL_H, W->scroll, &nd) : -1; }
