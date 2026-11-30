@@ -1268,6 +1268,23 @@ Tercera versión de **pulido**, a partir de un fallo de las pruebas de la 0.97:
 
 **Pendiente**: SIMD (v128), hilos/atómicos y excepciones de wasm. Discord sigue tardando en pintar la app: es la velocidad del JavaScript (QuickJS), no falta nada.
 
+### Versión 1.14 — Universidad ✅
+
+## Bega OS 1.14 — Universidad
+
+**Lo nuevo**
+- **SVG externos**: los logos e iconos en `<img src="….svg">` y en fondos CSS `url(….svg)` ya se dibujan, con el mismo pintor que los `<svg>` de la página, al tamaño en que se ven (nítidos). Incluye las clases de su `<style>` (`.st0{fill:#008539}`, típico de Illustrator).
+- **SVG anidados** con su propio `viewBox` (el logo del Campus Virtual y del SSO de la UAB) y clases de `<style>` también en los `<svg>` de la página.
+- `background-size` con medidas (`120px 40px`, `calc(…)`), y las `url()` relativas de las hojas de estilo se resuelven con la dirección de la hoja (antes fallaban las imágenes de fondo de muchas webs).
+- **Propiedades lógicas** de CSS: `inline-size`, `block-size`, `min-/max-inline-size`, `inset-inline-start`… (usadas en uab.cat).
+- `grid-template-areas` minificado (`"logo-uab.eina-dreceres"`): la cabecera de uab.cat queda como en Chrome.
+- Elementos flotantes que caben justos ya no saltan de línea por medio píxel.
+- **Next.js** (Wuolah y muchas webs): API de tiempos `performance.mark/measure/clearMarks/getEntriesByName`, `meta.content = …`, `select.selectedIndex = …`.
+- Los errores de las páginas se ven con su mensaje y su pila (antes salía `{}`).
+- Todas las entidades HTML de Latin‑1 y las más comunes (`&agrave;`, `&ccedil;`, `&rarr;`…) en el DOM de JavaScript.
+
+**Probado**: uab.cat, Campus Virtual / SSO de la UAB, Wikipedia y Wuolah, comparados con Chrome.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
