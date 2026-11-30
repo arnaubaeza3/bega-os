@@ -1455,6 +1455,14 @@ Resumen de la 1.1 a la 2.0: navegador con WebAssembly, WebSocket, canvas 2D y CS
   - protección contra que alguien rebaje la conexión de 1.3 a 1.2 a la fuerza.
 - Probado contra servidores que solo hablan TLS 1.2 (con certificado RSA y ECDSA) y contra TLS 1.3, que sigue igual.
 
+### Versión 2.0.2 — Curvas P-256 y P-384 (login de Microsoft) ✅
+
+- **Claves P-256 y P-384 en el saludo cifrado.** El inicio de sesión de Microsoft (el del SSO de la UAB) no usa X25519, la única curva con la que Bega sabía intercambiar claves. Contestaba «pide otro tipo de clave» y Bega se rendía. Ahora:
+  - Bega sabe hacer ECDH en P-256 y P-384, con código propio. Comprobado contra la librería de referencia `cryptography`: mismas claves públicas y mismo secreto.
+  - En TLS 1.3, cuando el servidor pide otra curva (HelloRetryRequest), Bega manda un segundo saludo con una clave de esa curva y la cookie si la hay, como dice el estándar.
+  - En TLS 1.2 también acepta P-256 y P-384.
+- Probado contra servidores TLS 1.3 y 1.2 que solo aceptan P-256 o P-384, con certificados RSA y ECDSA, sin fallos de memoria (AddressSanitizer).
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
