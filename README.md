@@ -1253,6 +1253,21 @@ Tercera versión de **pulido**, a partir de un fallo de las pruebas de la 0.97:
 
 **Pendiente**: Discord y WhatsApp Web necesitan **WebAssembly** (nueva versión en el plan). El contenido principal de Twitch espera a su comprobación anti‑bots, que desde la red de pruebas falla.
 
+### Versión 1.13 — WebAssembly ✅
+
+## Bega OS 1.13 — WebAssembly
+
+**Lo nuevo**
+- **WebAssembly propio**: un intérprete escrito desde cero para Bega (`user/qjs/wasm.c`, unas 700 líneas). Lee el módulo entero y traduce cada función, la primera vez que se usa, a instrucciones ya decodificadas con los saltos resueltos, así que el bucle no tiene que leer LEB128 ni buscar finales de bloque.
+  - Todo el MVP más lo que usan Rust, Emscripten y clang: varios resultados, extensión de signo, conversiones con saturación, memoria en bloque (`memory.copy/fill/init`), tipos de referencia (`funcref`, `externref`, `table.get/set/grow/size/fill`), `return_call`.
+  - Trampas como en Chrome (`unreachable`, `divide by zero`, `memory access out of bounds`…) y corte de bucles infinitos.
+  - Probado contra Node con programas de prueba (SHA‑256, ordenación, recursión profunda, coma flotante, punteros a función): resultados idénticos, también dentro de Bega.
+- **API completa en las páginas**: `WebAssembly.Module`, `Instance`, `Memory` (con `buffer` que se suelta al crecer, como en Chrome), `Table`, `Global`, `validate`, `compile`, `instantiate`, `compileStreaming`, `instantiateStreaming`, `CompileError`, `LinkError`, `RuntimeError`.
+- La librería en Rust de Discord (`libdiscore`) ya arranca dentro de Bega.
+- `window instanceof Window`, `Cache`/`CacheStorage` reales, y `TextEncoder`/`TextDecoder` UTF‑8 completos (`encodeInto`, `fatal`, emojis y pares sustitutos).
+
+**Pendiente**: SIMD (v128), hilos/atómicos y excepciones de wasm. Discord sigue tardando en pintar la app: es la velocidad del JavaScript (QuickJS), no falta nada.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
