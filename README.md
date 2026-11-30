@@ -1191,6 +1191,18 @@ Tercera versión de **pulido**, a partir de un fallo de las pruebas de la 0.97:
 - **Pantalla completa** (`requestFullscreen`): el elemento ocupa toda la ventana y la ventana se maximiza; Esc para salir.
 - **Autocompletar en la barra de direcciones**, como Chrome: completa lo que ya has visitado (seleccionado, → o Intro para aceptarlo, ⌫ para quitarlo) y muestra hasta 6 sugerencias de tu historial y tus marcadores (↑/↓ para elegir).
 
+### Versión 1.8 — Bega OS 1.8 — Fluidez I: hilos, vídeo en otro procesador, 144 Hz y Twitch ✅
+
+- **Hilos**: el núcleo deja que un programa use varios procesadores a la vez (`SYS_THREAD`: misma memoria, distintos núcleos). Si un hilo falla, cae todo el programa y el guardián lo relanza, como antes.
+- **El vídeo se decodifica en otro procesador**: la imagen de YouTube (H.264) ya no se decodifica en el mismo hilo que mueve el ratón y las ventanas. La interfaz solo copia la última imagen y redibuja únicamente el recuadro del vídeo (antes, la página entera 60 veces por segundo).
+- **Calidad máxima 720p a 30 imágenes por segundo**: Bega se lo dice a las webs (`isTypeSupported`, `mediaCapabilities`), así YouTube no manda 1080p o 60 fps, que costaban el doble.
+- **La interfaz a 144 Hz** (antes 60): un fotograma cada 6,9 ms cuando hay movimiento.
+- **Scripts de 6 en 6**: las webs con muchos JavaScript (Twitch tiene 119) los descargan a la vez y se ejecutan en orden, en trozos cortos para no frenar el sistema.
+- **Twitch funciona**: hojas de estilo que el JavaScript rellena con `insertRule` (styled-components, emotion…), `document.styleSheets`, `adoptedStyleSheets`, `Path2D`, y `WebSocket`/`Worker` que avisan de que aún no están (en vez de romper la página).
+- **Arreglos de diseño que ayudan a muchas webs**: alturas en % dentro de un flex en columna (`html, body, #root { display:flex; height:100% }`, muy común), y el truco «light-dark» de lightningcss (`--x: initial`).
+- `<img>` avisa con `load` al JavaScript (logos y miniaturas que esperaban a cargar para verse).
+- YouTube: el reproductor dentro de la página manda siempre la cabecera que pide YouTube (arreglado el «Error 153» cuando YouTube pide un captcha antes).
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
