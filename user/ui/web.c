@@ -2701,7 +2701,7 @@ static int webi_poll(void) {
             if (W->https && W->lstate == L_RECV) W->rawlen += tls_take_app(W->tls, (u8 *)W->raw + W->rawlen, RAWMAX - 1 - W->rawlen);
             if (W->rawlen > 0) break;
             if (W->lstate == L_TLS)
-                return fail_load("Conexión cifrada rechazada", "El servidor ha cerrado la conexión durante el saludo cifrado. Puede que solo admita cifrados que Bega aún no tiene (Bega usa TLS 1.3 con ChaCha20-Poly1305).");
+                return fail_load("Conexión cifrada rechazada", "El servidor ha cerrado la conexión durante el saludo cifrado. Puede que solo admita cifrados que Bega aún no tiene (Bega habla TLS 1.3 y TLS 1.2 con ECDHE X25519, AES-128-GCM y ChaCha20-Poly1305).");
             return fail_load("Conexión cortada", "El servidor ha cerrado la conexión sin responder.");
         }
         if (W->https) {
