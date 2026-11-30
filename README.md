@@ -1463,6 +1463,10 @@ Resumen de la 1.1 a la 2.0: navegador con WebAssembly, WebSocket, canvas 2D y CS
   - En TLS 1.2 también acepta P-256 y P-384.
 - Probado contra servidores TLS 1.3 y 1.2 que solo aceptan P-256 o P-384, con certificados RSA y ECDSA, sin fallos de memoria (AddressSanitizer).
 
+### Versión 2.0.3 — Login de Microsoft: sin falso «JavaScript bloqueado» ✅
+
+- **Arreglado: «No se puede iniciar sesión: JavaScript está bloqueado» en el login de Microsoft.** La página de Microsoft lleva una redirección a `/jsdisabled` dentro de `<noscript>`, pensada solo para navegadores sin JavaScript. Bega sí tiene JavaScript, pero seguía esa redirección igualmente. Ahora Bega ignora las `<meta http-equiv="refresh">` que están dentro de `<noscript>`, `<script>` o `<template>`, igual que Chrome. Las redirecciones normales siguen funcionando.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
