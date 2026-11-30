@@ -13,7 +13,8 @@ const RAWTXT = new Set(['script','style','textarea','title','xmp','noscript']);
 const ENT = { amp:'&', lt:'<', gt:'>', quot:'"', apos:"'", nbsp:' ', copy:'©', reg:'®', hellip:'…', mdash:'—', ndash:'–',
   laquo:'«', raquo:'»', middot:'·', bull:'•', euro:'€', iexcl:'¡', iquest:'¿', aacute:'á', eacute:'é', iacute:'í', oacute:'ó',
   uacute:'ú', ntilde:'ñ', Aacute:'Á', Eacute:'É', Iacute:'Í', Oacute:'Ó', Uacute:'Ú', Ntilde:'Ñ', uuml:'ü', ccedil:'ç', times:'×',
-  rsquo:'’', lsquo:'‘', rdquo:'”', ldquo:'“', trade:'™', deg:'°', shy:'' };
+  rsquo:'’', lsquo:'‘', rdquo:'”', ldquo:'“', trade:'™', deg:'°', shy:'',
+  AElig:'Æ', Acirc:'Â', Agrave:'À', Aring:'Å', Atilde:'Ã', Auml:'Ä', Ccedil:'Ç', Dagger:'‡', ETH:'Ð', Ecirc:'Ê', Egrave:'È', Euml:'Ë', Icirc:'Î', Igrave:'Ì', Iuml:'Ï', OElig:'Œ', Ocirc:'Ô', Ograve:'Ò', Omega:'Ω', Oslash:'Ø', Otilde:'Õ', Ouml:'Ö', Prime:'″', Scaron:'Š', THORN:'Þ', Ucirc:'Û', Ugrave:'Ù', Uuml:'Ü', Yacute:'Ý', Yuml:'Ÿ', acirc:'â', acute:'´', aelig:'æ', agrave:'à', alpha:'α', aring:'å', asymp:'≈', atilde:'ã', auml:'ä', bdquo:'„', beta:'β', brvbar:'¦', cedil:'¸', cent:'¢', circ:'ˆ', clubs:'♣', curren:'¤', dagger:'†', darr:'↓', delta:'δ', diams:'♦', divide:'÷', ecirc:'ê', egrave:'è', emsp:' ', ensp:' ', equiv:'≡', eth:'ð', euml:'ë', fnof:'ƒ', frac12:'½', frac14:'¼', frac34:'¾', frasl:'⁄', gamma:'γ', ge:'≥', harr:'↔', hearts:'♥', icirc:'î', igrave:'ì', infin:'∞', iuml:'ï', lambda:'λ', larr:'←', le:'≤', lrm:'‎', lsaquo:'‹', macr:'¯', micro:'µ', minus:'−', mu:'μ', ne:'≠', not:'¬', ocirc:'ô', oelig:'œ', ograve:'ò', oline:'‾', omega:'ω', ordf:'ª', ordm:'º', oslash:'ø', otilde:'õ', ouml:'ö', para:'¶', permil:'‰', pi:'π', plusmn:'±', pound:'£', prime:'′', rarr:'→', rlm:'‏', rsaquo:'›', sbquo:'‚', scaron:'š', sect:'§', sigma:'σ', spades:'♠', sup1:'¹', sup2:'²', sup3:'³', szlig:'ß', theta:'θ', thinsp:' ', thorn:'þ', tilde:'˜', uarr:'↑', ucirc:'û', ugrave:'ù', uml:'¨', yacute:'ý', yen:'¥', yuml:'ÿ', zwj:'‍', zwnj:'‌' };
 function decode(s) {
   if (s.indexOf('&') < 0) return s;
   return s.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);?/g, (m, e) => {
@@ -272,12 +273,14 @@ class Element_ extends Node_ {
   get selected() { return this.hasAttribute('selected'); } set selected(v) { this.toggleAttribute('selected', !!v); }
   get options() { return this.querySelectorAll('option'); }
   get selectedIndex() { return Math.max(0, this.querySelectorAll('option').findIndex(o => o.selected)); }
+  set selectedIndex(i) { const o = this.querySelectorAll('option'); o.forEach((x, k) => { if (k === (i | 0)) x.setAttribute('selected', ''); else x.removeAttribute('selected'); }); }
   get form() { return this.closest('form'); }
   get elements() { const l = this.querySelectorAll('input,select,textarea,button,fieldset,output,object'); l.namedItem = n => l.find(e => e.getAttribute('id') === n || e.getAttribute('name') === n) || null; for (const e of l) { const k = e.getAttribute('name') || e.getAttribute('id'); if (k && !(k in l)) l[k] = e; } return l; }
   submit() { formSubmit(this, false); } requestSubmit(sb) { formSubmit(this, true, sb); } reset() { this.dispatchEvent(new Event_('reset', { bubbles: true, cancelable: true })); }
   checkValidity() { return true; } reportValidity() { return true; }
   get text() { return this.textContent; } set text(v) { this.textContent = v; }
   get content() { if (this.localName !== 'template') return this.getAttribute('content'); if (!this._content) { const f = document.createDocumentFragment(); for (const c of this.childNodes) f.appendChild(c.cloneNode(true)); this._content = f; } return this._content; }
+  set content(v) { if (this.localName !== 'template') this.setAttribute('content', v); }
   get complete() { return true; } get naturalWidth() { return +this.getAttribute('width') || 0; } get naturalHeight() { return +this.getAttribute('height') || 0; }
   get sheet() { return sheetOf(this); }
   get adoptedStyleSheets() { return this._adopted || (this._adopted = []); } set adoptedStyleSheets(v) { this._adopted = Array.from(v || []); touch(); }
@@ -538,6 +541,33 @@ function modGraph(url, src) {
 function modRun(url, src) { return modGraph(url, src).then(() => B.mod_load(B.url, url)); }
 G.__bega_dynimp = function (base, spec) { const u = modResolve(spec, base); return modGraph(u, null).then(() => B.mod_load(B.url, u)); };
 
+// performance: reloj, marcas y medidas (User Timing), como en Chrome
+const perf_ = (() => {
+  const ents = [], now = () => B.now() - t0;
+  class PerformanceEntry { toJSON() { return { name: this.name, entryType: this.entryType, startTime: this.startTime, duration: this.duration, detail: this.detail }; } }
+  class PerformanceMark extends PerformanceEntry { constructor(name, o) { super(); this.name = String(name); this.entryType = 'mark'; this.startTime = o && o.startTime !== undefined ? +o.startTime : now(); this.duration = 0; this.detail = o && o.detail !== undefined ? o.detail : null; } }
+  class PerformanceMeasure extends PerformanceEntry {}
+  const at = x => { if (x === undefined) return undefined; if (typeof x === 'number') return x; for (let i = ents.length - 1; i >= 0; i--) if (ents[i].entryType === 'mark' && ents[i].name === x) return ents[i].startTime;
+    if (x === 'navigationStart' || x === 'fetchStart') return 0; throw new DOMException_("Failed to execute 'measure' on 'Performance': The mark '" + x + "' does not exist.", 'SyntaxError'); };
+  const p = {
+    now, timeOrigin: Date.now(), timing: { navigationStart: Date.now() }, navigation: { type: 0, redirectCount: 0 },
+    mark(name, o) { const m = new PerformanceMark(name, o); ents.push(m); if (ents.length > 2000) ents.splice(0, 500); return m; },
+    measure(name, a, b) { const m = new PerformanceMeasure(); m.name = String(name); m.entryType = 'measure'; m.detail = null;
+      let s0, e0; if (a && typeof a === 'object') { s0 = a.start !== undefined ? at(a.start) : 0; e0 = a.end !== undefined ? at(a.end) : (a.duration !== undefined ? s0 + a.duration : now()); m.detail = a.detail ?? null; }
+      else { s0 = a === undefined ? 0 : at(a); e0 = b === undefined ? now() : at(b); }
+      m.startTime = s0; m.duration = e0 - s0; ents.push(m); return m; },
+    clearMarks(n) { for (let i = ents.length - 1; i >= 0; i--) if (ents[i].entryType === 'mark' && (n === undefined || ents[i].name === n)) ents.splice(i, 1); },
+    clearMeasures(n) { for (let i = ents.length - 1; i >= 0; i--) if (ents[i].entryType === 'measure' && (n === undefined || ents[i].name === n)) ents.splice(i, 1); },
+    clearResourceTimings() {}, setResourceTimingBufferSize() {},
+    getEntries: () => ents.slice(), getEntriesByType: t => t === 'navigation' ? [{ name: B.url, entryType: 'navigation', startTime: 0, duration: now(), type: 'navigate', domContentLoadedEventEnd: now(), loadEventEnd: now(), toJSON() { return {}; } }] : ents.filter(e => e.entryType === t),
+    getEntriesByName: (n, t) => ents.filter(e => e.name === n && (t === undefined || e.entryType === t)),
+    toJSON() { return { timeOrigin: this.timeOrigin }; },
+    memory: { usedJSHeapSize: 10e6, totalJSHeapSize: 20e6, jsHeapSizeLimit: 2e9 },
+    eventCounts: new Map(), addEventListener() {}, removeEventListener() {},
+  };
+  p.PerformanceEntry = PerformanceEntry; p.PerformanceMark = PerformanceMark; p.PerformanceMeasure = PerformanceMeasure;
+  return p;
+})();
 // window es un Window (Rust/wasm-bindgen y otros lo comprueban con instanceof)
 function Window_() { throw new TypeError('Illegal constructor'); }
 Window_.prototype = Object.create(EventTarget_.prototype, { constructor: { value: Window_, writable: true, configurable: true }, [Symbol.toStringTag]: { value: 'Window', configurable: true } });
@@ -1543,7 +1573,7 @@ const props = {
   getComputedStyle: el => new Proxy({}, { get(t, k) { if (k === 'getPropertyValue') return p => el && el.style ? el.style.getPropertyValue(p) : ''; if (k === 'display') return el && el.hidden ? 'none' : 'block'; if (k === 'visibility') return 'visible'; return el && el.style ? el.style[k] || '' : ''; } }),
   matchMedia: q => ({ matches: mqMatch(q), media: q, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, onchange: null }),
   console: { log: (...a) => B.log(a.map(fmt).join(' ')), info: (...a) => B.log(a.map(fmt).join(' ')), warn: (...a) => B.log('⚠ ' + a.map(fmt).join(' ')), error: (...a) => B.log('✖ ' + a.map(fmt).join(' ')), debug() {}, trace() {}, table: (...a) => B.log(a.map(fmt).join(' ')), group() {}, groupCollapsed() {}, groupEnd() {}, time() {}, timeEnd() {}, assert() {}, dir: (...a) => B.log(a.map(fmt).join(' ')), count() {} },
-  performance: { now: () => B.now() - t0, timeOrigin: Date.now(), mark() {}, measure() {}, getEntriesByType: () => [], getEntriesByName: () => [], getEntries: () => [], timing: {} },
+  performance: perf_,
   fetch: fetch_, XMLHttpRequest: XHR_, Headers: Headers_, Response: Response_, Request: Request_,
   URL: URL_, URLSearchParams: URLSearchParams_, Event: Event_, CustomEvent: CustomEvent_, MouseEvent: MouseEvent_, KeyboardEvent: KeyboardEvent_, FocusEvent: Event_, InputEvent: Event_, PointerEvent: MouseEvent_, TouchEvent: Event_, UIEvent: Event_, ErrorEvent: Event_, PopStateEvent: Event_, HashChangeEvent: Event_, MessageEvent: MessageEvent_, CloseEvent: CloseEvent_, StorageEvent: Event_, AnimationEvent: Event_, TransitionEvent: Event_, PageTransitionEvent: Event_, ProgressEvent: Event_,
   EventTarget: EventTarget_, Node: Node_, Element: Element_, ...HCLS, ...SCLS, ShadowRoot: ShadowRoot_, Text: Text_, Comment: Comment_, DocumentFragment: Fragment_, Document: Document_, HTMLDocument: Document_,
@@ -1553,7 +1583,7 @@ const props = {
   Audio: class extends Element_ { constructor(u) { super('audio'); if (u) this.setAttribute('src', u); } },
   MutationObserver: Observer, ResizeObserver: ResizeObserver_, Path2D: Path2D_, WebSocket: WebSocket_, Worker: Worker_, SharedWorker: Worker_, CSSStyleSheet: CSSStyleSheet_, CSSRule: CSSRule_, CSSStyleRule: CSSRule_, CSSMediaRule: CSSRule_, StyleSheet: CSSStyleSheet_, Intl: G.Intl, indexedDB: IDB.factory, caches: CacheStorage_, Cache: CacheStorage_.Cache, CacheStorage: CacheStorage_.CacheStorage, IDBKeyRange: IDB.KeyRange, IDBRequest: IDB.Req, IDBOpenDBRequest: IDB.Req, IDBDatabase: IDB.DB, IDBTransaction: IDB.Tx, IDBObjectStore: IDB.Store, IDBIndex: IDB.Index, IDBCursor: IDB.Cursor, IDBCursorWithValue: IDB.Cursor, PerformanceObserver: Object.assign(Observer, { supportedEntryTypes: [] }), IntersectionObserver: IntersectionObserver_,
   ImageData: ImageData_, CanvasRenderingContext2D: CanvasRenderingContext2D_, CanvasGradient: CanvasGradient_, OffscreenCanvas: OffscreenCanvas_, createImageBitmap: (x) => Promise.resolve({ width: (x && x.width) || 0, height: (x && x.height) || 0, close() {} }), WebGLRenderingContext: class WebGLRenderingContext {}, WebGL2RenderingContext: class WebGL2RenderingContext {},
-  WebAssembly: WA, Window: Window_, WindowProperties: Object,
+  WebAssembly: WA, PerformanceEntry: perf_.PerformanceEntry, PerformanceMark: perf_.PerformanceMark, PerformanceMeasure: perf_.PerformanceMeasure, Window: Window_, WindowProperties: Object,
   customElements: customElements_, CustomElementRegistry: class CustomElementRegistry {},
   CSS: { supports: () => false, escape: s => String(s).replace(/([^\w-])/g, '\\$1') },
   Blob: Blob_, File: class extends Blob_ { constructor(p, n, o) { super(p, o); this.name = n; this.lastModified = Date.now(); } }, ReadableStream: ReadableStream_,
@@ -1570,7 +1600,7 @@ const props = {
   origin: '', isSecureContext: true, name: '', status: '', closed: false, length: 0, opener: null, frameElement: null, onload: null, onerror: null,
 };
 const t0 = B.now();
-function fmt(v) { if (typeof v === 'string') return v; if (v instanceof Element_) return '<' + v.localName + '>'; try { return JSON.stringify(v); } catch (e) { return String(v); } }
+function fmt(v) { if (typeof v === 'string') return v; if (v instanceof Error || (v && typeof v === 'object' && typeof v.message === 'string' && typeof v.stack === 'string')) return (v.name || 'Error') + ': ' + v.message + (v.stack ? '\n' + String(v.stack).split('\n').slice(0, 4).join('\n') : ''); if (v instanceof Element_) return '<' + v.localName + '>'; try { return JSON.stringify(v); } catch (e) { return String(v); } }
 for (const k of Object.keys(props)) { try { Object.defineProperty(G, k, { value: props[k], writable: true, configurable: true }); } catch (e) {} }
 G.addEventListener = (t, f, o) => EventTarget_.prototype.addEventListener.call(G, t, f, o);
 G.removeEventListener = (t, f) => EventTarget_.prototype.removeEventListener.call(G, t, f);
