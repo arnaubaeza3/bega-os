@@ -1181,7 +1181,20 @@ class Document_ extends Node_ {
   writeln(...a) { this.write(...a, '\n'); }
   open() {} close() {}
   hasFocus() { return true; } execCommand() { return false; }
+  // document.implementation: documentos aparte (jQuery lo usa al arrancar y en $.parseHTML)
+  get implementation() { return this._impl || (this._impl = DOMImpl); }
 }
+const DOMImpl = {
+  createHTMLDocument(title) {
+    const d = new Document_(), h = new Element_('html'), hd = new Element_('head'), b = new Element_('body');
+    d.readyState = 'complete'; d.appendChild(h); h.appendChild(hd); h.appendChild(b);
+    if (title !== undefined) { const t = new Element_('title'); t.textContent = String(title); hd.appendChild(t); }
+    return d;
+  },
+  createDocument(ns, qname) { const d = new Document_(); d.readyState = 'complete'; if (qname) d.appendChild(d.createElementNS(ns, qname)); return d; },
+  createDocumentType(name, publicId, systemId) { return { nodeType: 10, nodeName: name, name, publicId: publicId || '', systemId: systemId || '', parentNode: null, remove() {} }; },
+  hasFeature() { return true; },
+};
 let document = new Document_(), curScript = null;
 
 // ---------------- window ----------------
