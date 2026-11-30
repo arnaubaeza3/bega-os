@@ -1427,6 +1427,15 @@ This version is about not breaking. The web renderer and the JavaScript engine w
 - **Brillo**: deslizador nuevo que atenúa toda la pantalla (se guarda). Mei: «pon el brillo al 60», «baja el brillo».
 - **Avisos agrupados**: los de la misma app se apilan con su número; un clic los despliega, «Mostrar menos» los recoge y la × quita el grupo entero.
 
+### Versión 1.25 — Arranque rápido ✅
+
+- **Arranque mucho más rápido** (medido en máquina virtual): la interfaz pasa de 2,4 s a 0,6 s hasta la pantalla de entrada, y entrar al escritorio, de 0,54 s a 4 ms.
+  - El fondo de pantalla se calcula con una tabla y por simetría (de 1,4 s a 8 ms) y no se rehace si no ha cambiado.
+  - El fondo desenfocado de la entrada se hace a un cuarto de resolución y solo cuando se va a ver.
+  - Los archivos y el búfer del disco piden memoria según la necesitan, en vez de 190 MiB de golpe al arrancar.
+- **La sesión se recupera**: al entrar, tus ventanas vuelven a abrirse donde estaban (escritorio, tamaño, encajadas o minimizadas), también después de apagar.
+- El menú de arranque espera 1 segundo en vez de 2.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
