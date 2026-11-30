@@ -26,6 +26,46 @@ const escT = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g
 const escA = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 let dirty = false, version = 0;
 function touch() { dirty = true; version++; }
+// ---------------- MutationObserver de verdad (Knockout, Vue 2 y otros lo usan para su cola de tareas) ----------------
+const moRegs = [];                                     // { o, target, opts }
+const moWith = new Set(); let moPending = false;
+function moQueue(rec) {
+  if (!moRegs.length) return;
+  const t = rec.target, seen = new Set();
+  for (const reg of moRegs) {
+    const o = reg.opts, ob = reg.o;
+    if (seen.has(ob)) continue;
+    if (reg.target !== t && !(o.subtree && reg.target.contains && reg.target.contains(t))) continue;
+    if (rec.type === 'attributes') { if (!o.attributes) continue; if (o.attributeFilter && !o.attributeFilter.includes(rec.attributeName)) continue; }
+    else if (rec.type === 'childList') { if (!o.childList) continue; }
+    else if (rec.type === 'characterData') { if (!o.characterData) continue; }
+    seen.add(ob);
+    const r = { type: rec.type, target: t, addedNodes: nodeList(rec.addedNodes || []), removedNodes: nodeList(rec.removedNodes || []),
+                previousSibling: rec.previousSibling || null, nextSibling: rec.nextSibling || null,
+                attributeName: rec.attributeName || null, attributeNamespace: null,
+                oldValue: (rec.type === 'attributes' && o.attributeOldValue) || (rec.type === 'characterData' && o.characterDataOldValue) ? (rec.oldValue === undefined ? null : rec.oldValue) : null };
+    ob._recs.push(r); moWith.add(ob);
+    if (!moPending) { moPending = true; Promise.resolve().then(moDeliver); }
+  }
+}
+function moDeliver() {
+  moPending = false;
+  for (const ob of Array.from(moWith)) { moWith.delete(ob); if (!ob._recs.length) continue; const r = ob._recs; ob._recs = []; try { ob._cb.call(ob, r, ob); } catch (e) { report(e); } }
+}
+function moChild(target, added, removed, prev, next) { if (moRegs.length) moQueue({ type: 'childList', target, addedNodes: added, removedNodes: removed, previousSibling: prev, nextSibling: next }); }
+class MutationObserver_ {
+  constructor(cb) { if (typeof cb !== 'function') throw new TypeError('MutationObserver: hace falta una función'); this._cb = cb; this._recs = []; }
+  observe(target, opts) {
+    if (!target || !target.nodeType) throw new TypeError('MutationObserver.observe: no es un nodo');
+    opts = Object.assign({}, opts || {});
+    if (opts.attributeOldValue || opts.attributeFilter) opts.attributes = opts.attributes !== false;
+    if (opts.characterDataOldValue) opts.characterData = opts.characterData !== false;
+    if (!opts.childList && !opts.attributes && !opts.characterData) throw new TypeError("MutationObserver.observe: falta childList, attributes o characterData");
+    const r = moRegs.find(x => x.o === this && x.target === target); if (r) r.opts = opts; else moRegs.push({ o: this, target, opts });
+  }
+  disconnect() { for (let i = moRegs.length - 1; i >= 0; i--) if (moRegs[i].o === this) moRegs.splice(i, 1); this._recs = []; }
+  takeRecords() { const r = this._recs; this._recs = []; return r; }
+}
 let clickId = 1; const clickMap = new Map();
 // <img>: Bega descarga y dibuja las imágenes por su cuenta; al JS se le avisa con «load» poco después (como en Chrome)
 function imgLoadSoon(el, n) { if (el._ldq && !n) return; el._ldq = true; addTimer(() => { const s = el.getAttribute('src'); if (s && B.cv_natural && (n | 0) < 80) { const r = B.cv_natural(absURL(s)); if (!r[0]) { imgLoadSoon(el, (n | 0) + 1); return; } } el._ldq = false; if (s || el.getAttribute('srcset')) el.dispatchEvent(new Event_('load')); }, n ? 100 : 30, [], false); }   // para <canvas>: espera a tener los píxeles (máx. ~8 s)
@@ -40,6 +80,25 @@ class Event_ {
   stopPropagation() { this._stop = true; }
   stopImmediatePropagation() { this._stop = true; this._stopNow = true; }
   composedPath() { const p = []; for (let n = this.target; n; n = n.parentNode) p.push(n); p.push(G); return p; }
+  // API antigua (document.createEvent + initEvent): la usan Knockout, jQuery viejo y muchos scripts
+  initEvent(type, bubbles, cancelable) { this.type = String(type); this.bubbles = !!bubbles; this.cancelable = !!cancelable; this.defaultPrevented = false; this._stop = this._stopNow = false; }
+  initCustomEvent(type, bubbles, cancelable, detail) { this.initEvent(type, bubbles, cancelable); this.detail = detail; }
+  initUIEvent(type, bubbles, cancelable, view, detail) { this.initEvent(type, bubbles, cancelable); this.view = view; this.detail = detail; }
+  initMouseEvent(type, bubbles, cancelable, view, detail, sx, sy, cx, cy, ctrl, alt, shift, meta, button, related) {
+    this.initUIEvent(type, bubbles, cancelable, view, detail); this.screenX = sx || 0; this.screenY = sy || 0; this.clientX = cx || 0; this.clientY = cy || 0;
+    this.ctrlKey = !!ctrl; this.altKey = !!alt; this.shiftKey = !!shift; this.metaKey = !!meta; this.button = button || 0; this.relatedTarget = related || null; }
+  initKeyboardEvent(type, bubbles, cancelable, view, key) { this.initUIEvent(type, bubbles, cancelable, view, 0); this.key = key || ''; }
+  get returnValue() { return !this.defaultPrevented; } set returnValue(v) { if (v === false) this.defaultPrevented = true; }
+  get cancelBubble() { return this._stop; } set cancelBubble(v) { if (v) this._stop = true; }
+  get srcElement() { return this.target; }
+}
+// foco: cambia document.activeElement y avisa con blur/focusout al que lo pierde y focus/focusin al que lo gana
+function focusEv(el, t, bub, rel) { try { const e = new Event_(t, { bubbles: bub }); e.relatedTarget = rel || null; el.dispatchEvent(e); } catch (x) { report(x); } }
+function setFocus(el) {
+  const old = document.activeElement; if (old === el) return;
+  document.activeElement = el;
+  if (old && old !== document.body && old.dispatchEvent) { focusEv(old, 'blur', false, el); focusEv(old, 'focusout', true, el); }
+  if (el && el !== document.body && el.dispatchEvent) { focusEv(el, 'focus', false, old); focusEv(el, 'focusin', true, old); }
 }
 class EventTarget_ {
   addEventListener(t, f, o) {
@@ -85,14 +144,15 @@ class Node_ extends EventTarget_ {
     if (n.parentNode) n.parentNode.removeChild(n);
     return [n];
   }
-  appendChild(n) { const l = this._adopt(n); for (const c of l) { c.parentNode = this; this.childNodes.push(c); } touch(); newScripts(l); if (ceReg.size) ceInserted(l); return n; }
+  appendChild(n) { const l = this._adopt(n); const prev = this.childNodes[this.childNodes.length - 1] || null; for (const c of l) { c.parentNode = this; this.childNodes.push(c); } touch(); if (l.length) moChild(this, l, [], prev, null); newScripts(l); if (ceReg.size) ceInserted(l); return n; }
   insertBefore(n, ref) {
     if (!ref) return this.appendChild(n);
     const list = this._adopt(n); let i = this.childNodes.indexOf(ref); if (i < 0) i = this.childNodes.length;
+    const prev = this.childNodes[i - 1] || null;
     for (const c of list) { c.parentNode = this; this.childNodes.splice(i++, 0, c); }
-    touch(); newScripts(list); if (ceReg.size) ceInserted(list); return n;
+    touch(); if (list.length) moChild(this, list, [], prev, ref); newScripts(list); if (ceReg.size) ceInserted(list); return n;
   }
-  removeChild(n) { const i = this.childNodes.indexOf(n); if (i >= 0) { const was = ceReg.size && n.isConnected; this.childNodes.splice(i, 1); n.parentNode = null; touch(); if (was) ceRemoved(n); } return n; }
+  removeChild(n) { const i = this.childNodes.indexOf(n); if (i >= 0) { const was = ceReg.size && n.isConnected; const prev = this.childNodes[i - 1] || null, next = this.childNodes[i + 1] || null; if (moRegs.length) moChild(this, [], [n], prev, next); this.childNodes.splice(i, 1); n.parentNode = null; touch(); if (was) ceRemoved(n); } return n; }
   replaceChild(n, old) { this.insertBefore(n, old); return this.removeChild(old); }
   remove() { if (this.parentNode) this.parentNode.removeChild(this); }
   _nodes(args) { return args.map(a => typeof a === 'object' && a && a.nodeType ? a : document.createTextNode(String(a))); }
@@ -101,11 +161,11 @@ class Node_ extends EventTarget_ {
   before(...a) { const p = this.parentNode; if (p) for (const n of this._nodes(a)) p.insertBefore(n, this); }
   after(...a) { const p = this.parentNode; if (!p) return; let r = this.nextSibling; for (const n of this._nodes(a)) p.insertBefore(n, r); }
   replaceWith(...a) { const p = this.parentNode; if (!p) return; this.before(...a); this.remove(); }
-  replaceChildren(...a) { for (const c of this.childNodes) c.parentNode = null; this.childNodes = []; this.append(...a); }
+  replaceChildren(...a) { const old = this.childNodes; for (const c of old) c.parentNode = null; this.childNodes = []; if (old.length) moChild(this, [], old, null, null); this.append(...a); }
   get textContent() { if (this.nodeType === 3 || this.nodeType === 8) return this.data; let s = ''; for (const c of this.childNodes) if (c.nodeType !== 8) s += c.textContent; return s; }
-  set textContent(v) { if (this.nodeType === 3 || this.nodeType === 8) { this.data = String(v); touch(); return; } for (const c of this.childNodes) c.parentNode = null; this.childNodes = []; if (v !== '' && v != null) this.appendChild(new Text_(String(v))); touch(); }
+  set textContent(v) { if (this.nodeType === 3 || this.nodeType === 8) { this.data = v; return; } const old = this.childNodes; for (const c of old) c.parentNode = null; this.childNodes = []; if (old.length) moChild(this, [], old, null, null); if (v !== '' && v != null) this.appendChild(new Text_(String(v))); touch(); }
   get nodeValue() { return this.nodeType === 3 || this.nodeType === 8 ? this.data : null; }
-  set nodeValue(v) { if (this.nodeType === 3 || this.nodeType === 8) { this.data = String(v); touch(); } }
+  set nodeValue(v) { if (this.nodeType === 3 || this.nodeType === 8) this.data = v; }
   cloneNode(deep) {
     let c;
     if (this.nodeType === 3) c = new Text_(this.data); else if (this.nodeType === 8) c = new Comment_(this.data);
@@ -120,8 +180,10 @@ class Node_ extends EventTarget_ {
   normalize() {}
 }
 Node_.ELEMENT_NODE = 1; Node_.TEXT_NODE = 3; Node_.COMMENT_NODE = 8; Node_.DOCUMENT_NODE = 9; Node_.DOCUMENT_FRAGMENT_NODE = 11;
-class Text_ extends Node_ { constructor(d) { super(3, '#text'); this.data = d === undefined ? '' : String(d); } get length() { return this.data.length; } get wholeText() { return this.data; } splitText(i) { const t = new Text_(this.data.slice(i)); this.data = this.data.slice(0, i); this.after(t); return t; } }
-class Comment_ extends Node_ { constructor(d) { super(8, '#comment'); this.data = d === undefined ? '' : String(d); } }
+// .data de los textos: al cambiarlo hay que repintar y avisar a los MutationObserver (Knockout escribe textNode.data = ... directamente)
+function setCData(n, v) { const o = n._data; v = String(v); if (o === v) return; n._data = v; touch(); if (moRegs.length) moQueue({ type: 'characterData', target: n, oldValue: o }); }
+class Text_ extends Node_ { constructor(d) { super(3, '#text'); this._data = d === undefined ? '' : String(d); } get data() { return this._data; } set data(v) { setCData(this, v); } get length() { return this._data.length; } get wholeText() { return this.data; } splitText(i) { const t = new Text_(this.data.slice(i)); this.data = this.data.slice(0, i); this.after(t); return t; } }
+class Comment_ extends Node_ { constructor(d) { super(8, '#comment'); this._data = d === undefined ? '' : String(d); } get data() { return this._data; } set data(v) { setCData(this, v); } get length() { return this._data.length; } }
 class Fragment_ extends Node_ { constructor() { super(11, '#document-fragment'); } }
 
 class TokenList_ {
@@ -186,8 +248,8 @@ class Element_ extends Node_ {
   get tagName() { return this.nodeName; }
   get namespaceURI() { return 'http://www.w3.org/1999/xhtml'; }
   getAttribute(n) { n = String(n).toLowerCase(); const a = this._attrs.find(x => x[0] === n); return a ? a[1] : null; }
-  setAttribute(n, v) { n = String(n).toLowerCase(); v = String(v); const a = this._attrs.find(x => x[0] === n); const old = a ? a[1] : null; if (a) a[1] = v; else this._attrs.push([n, v]); if (this._ce) ceAttr(this, n, old, v); if (n.startsWith('on')) this._clickable(); if ((n === 'src' || n === 'srcset') && this.localName === 'img' && (this._onload || (this._ls && this._ls.load))) imgLoadSoon(this); touch(); }
-  removeAttribute(n) { n = String(n).toLowerCase(); const i = this._attrs.findIndex(x => x[0] === n); if (i >= 0) { const old = this._attrs[i][1]; this._attrs.splice(i, 1); touch(); if (this._ce) ceAttr(this, n, old, null); } }
+  setAttribute(n, v) { n = String(n).toLowerCase(); v = String(v); const a = this._attrs.find(x => x[0] === n); const old = a ? a[1] : null; if (a) a[1] = v; else this._attrs.push([n, v]); if (this._ce) ceAttr(this, n, old, v); if (n.startsWith('on')) this._clickable(); if ((n === 'src' || n === 'srcset') && this.localName === 'img' && (this._onload || (this._ls && this._ls.load))) imgLoadSoon(this); touch(); if (moRegs.length) moQueue({ type: 'attributes', target: this, attributeName: n, oldValue: old }); }
+  removeAttribute(n) { n = String(n).toLowerCase(); const i = this._attrs.findIndex(x => x[0] === n); if (i >= 0) { const old = this._attrs[i][1]; this._attrs.splice(i, 1); touch(); if (this._ce) ceAttr(this, n, old, null); if (moRegs.length) moQueue({ type: 'attributes', target: this, attributeName: n, oldValue: old }); } }
   hasAttribute(n) { return this.getAttribute(n) !== null; }
   toggleAttribute(n, f) { const h = this.hasAttribute(n); if (f === undefined ? h : !f) { this.removeAttribute(n); return false; } this.setAttribute(n, ''); return true; }
   getAttributeNames() { return this._attrs.map(a => a[0]); }
@@ -212,7 +274,7 @@ class Element_ extends Node_ {
   get nextElementSibling() { for (let n = this.nextSibling; n; n = n.nextSibling) if (n.nodeType === 1) return n; return null; }
   get previousElementSibling() { for (let n = this.previousSibling; n; n = n.previousSibling) if (n.nodeType === 1) return n; return null; }
   get innerHTML() { return this.childNodes.map(c => ser(c)).join(''); }
-  set innerHTML(v) { const old = this.childNodes; for (const c of old) c.parentNode = null; this.childNodes = []; if (ceReg.size && this.isConnected) for (const c of old) ceRemoved(c); parseInto(this, String(v == null ? '' : v)); touch(); if (ceReg.size) ceInserted(this.childNodes); }
+  set innerHTML(v) { const old = this.childNodes; for (const c of old) c.parentNode = null; this.childNodes = []; if (ceReg.size && this.isConnected) for (const c of old) ceRemoved(c); const mo = moRegs.length; parseInto(this, String(v == null ? '' : v)); touch(); if (mo && (old.length || this.childNodes.length)) moChild(this, this.childNodes.slice(), old, null, null); if (ceReg.size) ceInserted(this.childNodes); }
   get outerHTML() { return ser(this); }
   set outerHTML(v) { const f = document.createDocumentFragment(); parseInto(f, String(v)); this.replaceWith(f); }
   get innerText() { return innerTextOf(this); } set innerText(v) { this.textContent = v; }
@@ -259,7 +321,7 @@ class Element_ extends Node_ {
   get offsetParent() { return this.parentElement; }
   get scrollWidth() { const b = this._box(); return b[0]; } get scrollHeight() { const b = this._box(); return b[1]; } scrollTop = 0; scrollLeft = 0;
   requestFullscreen() { return enterFs(this); } webkitRequestFullscreen() { return enterFs(this); } webkitRequestFullScreen() { return enterFs(this); }
-  scrollIntoView() {} scrollTo() {} scroll() {} focus() { document.activeElement = this; } blur() {}
+  scrollIntoView() {} scrollTo() {} scroll() {} focus() { setFocus(this); } blur() { if (document.activeElement === this) setFocus(document.body); }
   click() { const ev = new MouseEvent_('click', { bubbles: true, cancelable: true }); const ok = this.dispatchEvent(ev); if (ok) defaultAction(this); }
   animate() { return { finished: Promise.resolve(), cancel() {}, play() {}, pause() {}, onfinish: null }; }
   attachShadow(o) { if (this._shadow) throw new DOMException_("Failed to execute 'attachShadow' on 'Element': Shadow root cannot be created on a host which already hosts a shadow tree.", 'NotSupportedError');
@@ -298,7 +360,7 @@ for (const k of ['querySelector', 'querySelectorAll', 'getElementsByTagName', 'g
 Fragment_.prototype.getElementById = function (id) { return walk(this).find(e => e.getAttribute('id') === String(id)) || null; };
 class ShadowRoot_ extends Fragment_ {
   get innerHTML() { return this.childNodes.map(c => ser(c)).join(''); }
-  set innerHTML(v) { for (const c of this.childNodes) c.parentNode = null; this.childNodes = []; parseInto(this, String(v == null ? '' : v)); touch(); if (ceReg.size) ceInserted(this.childNodes); }
+  set innerHTML(v) { const old = this.childNodes; for (const c of old) c.parentNode = null; this.childNodes = []; parseInto(this, String(v == null ? '' : v)); touch(); if (moRegs.length && (old.length || this.childNodes.length)) moChild(this, this.childNodes.slice(), old, null, null); if (ceReg.size) ceInserted(this.childNodes); }
   get adoptedStyleSheets() { return this._adopted || (this._adopted = []); } set adoptedStyleSheets(v) { this._adopted = Array.from(v || []); touch(); }
   get activeElement() { return null; } get styleSheets() { return []; }
   getSelection() { return G.getSelection ? G.getSelection() : null; }
@@ -1777,7 +1839,7 @@ const props = {
   NodeList: Array, HTMLCollection: Array, DOMParser: class { parseFromString(s) { const d = new Document_(); parseInto(d, String(s)); return d; } }, XMLSerializer: class { serializeToString(n) { return ser(n); } },
   Image: class extends Element_ { constructor(w, h) { super('img'); if (w) this.setAttribute('width', w); if (h) this.setAttribute('height', h); } },
   Audio: class extends Element_ { constructor(u) { super('audio'); if (u) this.setAttribute('src', u); } },
-  MutationObserver: Observer, ResizeObserver: ResizeObserver_, Path2D: Path2D_, WebSocket: WebSocket_, Worker: Worker_, SharedWorker: Worker_, CSSStyleSheet: CSSStyleSheet_, CSSRule: CSSRule_, CSSStyleRule: CSSRule_, CSSMediaRule: CSSRule_, StyleSheet: CSSStyleSheet_, Intl: G.Intl, indexedDB: IDB.factory, caches: CacheStorage_, Cache: CacheStorage_.Cache, CacheStorage: CacheStorage_.CacheStorage, IDBKeyRange: IDB.KeyRange, IDBRequest: IDB.Req, IDBOpenDBRequest: IDB.Req, IDBDatabase: IDB.DB, IDBTransaction: IDB.Tx, IDBObjectStore: IDB.Store, IDBIndex: IDB.Index, IDBCursor: IDB.Cursor, IDBCursorWithValue: IDB.Cursor, PerformanceObserver: Object.assign(Observer, { supportedEntryTypes: [] }), IntersectionObserver: IntersectionObserver_,
+  MutationObserver: MutationObserver_, WebKitMutationObserver: MutationObserver_, MutationRecord: Object, ResizeObserver: ResizeObserver_, Path2D: Path2D_, WebSocket: WebSocket_, Worker: Worker_, SharedWorker: Worker_, CSSStyleSheet: CSSStyleSheet_, CSSRule: CSSRule_, CSSStyleRule: CSSRule_, CSSMediaRule: CSSRule_, StyleSheet: CSSStyleSheet_, Intl: G.Intl, indexedDB: IDB.factory, caches: CacheStorage_, Cache: CacheStorage_.Cache, CacheStorage: CacheStorage_.CacheStorage, IDBKeyRange: IDB.KeyRange, IDBRequest: IDB.Req, IDBOpenDBRequest: IDB.Req, IDBDatabase: IDB.DB, IDBTransaction: IDB.Tx, IDBObjectStore: IDB.Store, IDBIndex: IDB.Index, IDBCursor: IDB.Cursor, IDBCursorWithValue: IDB.Cursor, PerformanceObserver: Object.assign(Observer, { supportedEntryTypes: [] }), IntersectionObserver: IntersectionObserver_,
   ImageData: ImageData_, CanvasRenderingContext2D: CanvasRenderingContext2D_, CanvasGradient: CanvasGradient_, CanvasPattern: CanvasPattern_, Path2D: Path2D_, OffscreenCanvas: OffscreenCanvas_, createImageBitmap: (x) => Promise.resolve({ width: (x && (x.naturalWidth || x.width)) || 0, height: (x && (x.naturalHeight || x.height)) || 0, _bmp: x, close() {} }), WebGLRenderingContext: class WebGLRenderingContext {}, WebGL2RenderingContext: class WebGL2RenderingContext {},
   WebAssembly: WA, PerformanceEntry: perf_.PerformanceEntry, PerformanceMark: perf_.PerformanceMark, PerformanceMeasure: perf_.PerformanceMeasure, Window: Window_, WindowProperties: Object,
   customElements: customElements_, CustomElementRegistry: class CustomElementRegistry {},
@@ -1827,7 +1889,7 @@ function defaultAction(el) {
 
 // ---------------- API para el C ----------------
 G.__bega_load = function (html) {
-  document = new Document_(); props.document = document; G.document = document; curScript = null; timers = []; clickMap.clear(); clickId = 1;
+  document = new Document_(); props.document = document; G.document = document; curScript = null; timers = []; clickMap.clear(); clickId = 1; moRegs.length = 0; moWith.clear(); moPending = false;
   parseInto(document, html);
   // asegurar <html><head><body>
   let h = document.documentElement;
@@ -1912,7 +1974,7 @@ G.__bega_pointer = function (kind, nid, x, y, cid) {
   if (kind === 'move') { hoverTo(el, x, y); mev('pointermove', el, x, y); mev('mousemove', el, x, y); return 0; }
   hoverTo(el, x, y);
   const pd = mev('pointerdown', el, x, y, { buttons: 1 }); const md = pd.defaultPrevented ? pd : mev('mousedown', el, x, y, { buttons: 1 });
-  if (!md.defaultPrevented && el.focus) { let f = el; while (f && f.nodeType === 1 && !/^(a|button|input|select|textarea)$/.test(f.localName) && !f.hasAttribute('tabindex')) f = f.parentNode; if (f && f.nodeType === 1) document.activeElement = f; }
+  if (!md.defaultPrevented && el.focus) { let f = el; while (f && f.nodeType === 1 && !/^(a|button|input|select|textarea)$/.test(f.localName) && !f.hasAttribute('tabindex')) f = f.parentNode; if (f && f.nodeType === 1) setFocus(f); }
   mev('pointerup', el, x, y); mev('mouseup', el, x, y);
   const ck = mev('click', el, x, y, { detail: 1 });
   if (ck.defaultPrevented) return 1;
