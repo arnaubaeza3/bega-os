@@ -3210,6 +3210,7 @@ static void find_go(int dir) {
     findn = c; wdamage();
 }
 static void webi_key(struct win *w, int cp, int code) {
+    if (code == 64 && !finding) { start_edit(); wdamage(); return; }       // F6: a la barra de direcciones (como Chrome)
     if (!W) return;
     if (finding) {                                              // escribiendo lo que se busca en la página
         extern int ui_shift;
@@ -3563,11 +3564,11 @@ int web_copy(char *out, int max) { if (!W || W->home || !W->url[0]) return 0; us
 // imagen de la página y guarda los clics y las teclas para dárselos en cuanto termine. Así el ratón,
 // las ventanas y las animaciones van fluidos aunque la web sea pesada.
 static volatile int eng_started, eng_busy, eng_pending_fs = -1;
-static struct { int kind, a, b, c; } EQ[64]; static volatile int eq_h, eq_t;   // clics, teclas y rueda pendientes
-static void eq_push(int k, int a, int b, int c) { int n = (eq_t + 1) % 64; if (n == eq_h) return; EQ[eq_t].kind = k; EQ[eq_t].a = a; EQ[eq_t].b = b; EQ[eq_t].c = c; eq_t = n; }
+static struct { int kind, a, b, c; } EQ[256]; static volatile int eq_h, eq_t;   // clics, teclas y rueda pendientes
+static void eq_push(int k, int a, int b, int c) { int n = (eq_t + 1) % 256; if (n == eq_h) return; EQ[eq_t].kind = k; EQ[eq_t].a = a; EQ[eq_t].b = b; EQ[eq_t].c = c; eq_t = n; }
 static void eq_run(void) {
     while (eq_h != eq_t) {
-        int k = EQ[eq_h].kind, a = EQ[eq_h].a, b = EQ[eq_h].b, c = EQ[eq_h].c; eq_h = (eq_h + 1) % 64;
+        int k = EQ[eq_h].kind, a = EQ[eq_h].a, b = EQ[eq_h].b, c = EQ[eq_h].c; eq_h = (eq_h + 1) % 256;
         if (!W || !W->w) continue;
         if (k == 1) webi_click(W->w, a, b); else if (k == 2) webi_key(W->w, a, b); else if (k == 3) webi_scroll(W->w, a);
         (void)c;
@@ -3585,8 +3586,8 @@ static void eng_main(void) {
 }
 static void eng_start(void) {
     if (eng_started) return;
-    char *st = ui_alloc(2 << 20);                       // QuickJS usa bastante pila
-    if (st && bega_thread(eng_main, st + (2 << 20)) == 0) eng_started = 1;
+    char *st = ui_alloc(8 << 20);                       // QuickJS y la recursión de WebAssembly usan bastante pila
+    if (st && bega_thread(eng_main, st + (8 << 20)) == 0) eng_started = 1;
 }
 void win_fullscreen(int app, int on);
 int web_poll(void) {
@@ -3615,9 +3616,11 @@ void web_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     } else fill(s, x, y, ww, hh, 0x1A1A1D);
     if (w) damage(cx0, cy0, cx1 - cx0, cy1 - cy0);
 }
-void web_click(struct win *w, int x, int y) { if (bega_trylock(&WL)) { webi_click(w, x, y); bega_unlock(&WL); } else eq_push(1, x, y, 0); }
-void web_key(struct win *w, int cp, int code) { if (bega_trylock(&WL)) { webi_key(w, cp, code); bega_unlock(&WL); } else eq_push(2, cp, code, 0); }
-void web_scroll(struct win *w, int d) { if (bega_trylock(&WL)) { webi_scroll(w, d); bega_unlock(&WL); } else eq_push(3, d, 0, 0); }
+// si el motor está ocupado, a la cola; si no, primero lo que esperaba en la cola (en orden) y luego esto:
+// así las teclas nunca se adelantan unas a otras (antes «https://» podía salir «https/ww/»)
+void web_click(struct win *w, int x, int y) { if (bega_trylock(&WL)) { eq_run(); webi_click(w, x, y); bega_unlock(&WL); } else eq_push(1, x, y, 0); }
+void web_key(struct win *w, int cp, int code) { if (bega_trylock(&WL)) { eq_run(); webi_key(w, cp, code); bega_unlock(&WL); } else eq_push(2, cp, code, 0); }
+void web_scroll(struct win *w, int d) { if (bega_trylock(&WL)) { eq_run(); webi_scroll(w, d); bega_unlock(&WL); } else eq_push(3, d, 0, 0); }
 void web_hover(struct win *w, int x, int y) { if (bega_trylock(&WL)) { webi_hover(w, x, y); bega_unlock(&WL); } }
 int web_tabs_click(int rx, int maxw) { bega_lock(&WL); int r = webi_tabs_click(rx, maxw); bega_unlock(&WL); return r; }
 int web_shortcut(int code) { bega_lock(&WL); int r = webi_shortcut(code); bega_unlock(&WL); return r; }
