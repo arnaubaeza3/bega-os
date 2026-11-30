@@ -1420,6 +1420,13 @@ This version is about not breaking. The web renderer and the JavaScript engine w
 - Cada copia lleva su suma de comprobación: una copia dañada nunca se restaura a medias.
 - Mei: «haz una copia de seguridad».
 
+### Versión 1.24 — Centro de control y notificaciones ✅
+
+- **Centro de control nuevo** (clic en la hora del dock): casillas grandes de Red (con tu IP), No molestar, Sonido y Luz nocturna.
+- Fila de botones redondos: cambiar de escritorio, widgets, tema (oscuro → claro → automático), captura y bloquear.
+- **Brillo**: deslizador nuevo que atenúa toda la pantalla (se guarda). Mei: «pon el brillo al 60», «baja el brillo».
+- **Avisos agrupados**: los de la misma app se apilan con su número; un clic los despliega, «Mostrar menos» los recoge y la × quita el grupo entero.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
