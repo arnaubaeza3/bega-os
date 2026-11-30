@@ -1217,6 +1217,25 @@ Tercera versión de **pulido**, a partir de un fallo de las pruebas de la 0.97:
 - **Canales, listas y shorts**: `youtube.com/@canal`, `/channel/...`, `/playlist?list=...`, `/feed/...` y `/hashtag/...` se ven como cuadrícula de vídeos; `/shorts/ID` se abre como un vídeo normal.
 - Búsquedas: también lee el formato nuevo de YouTube (`lockupViewModel`), por si cambia el de los resultados.
 
+### Versión 1.11 — Redes I ✅
+
+## Bega OS 1.11 — Redes I
+
+**Lo nuevo**
+- **Módulos ES de verdad** (`<script type="module">`, `import`, `export`, `import()` dinámico e *import maps*): el navegador descarga todo el árbol de módulos en paralelo y QuickJS los compila como módulos. Con esto arrancan las webs hechas con Vite, TanStack, SvelteKit… como **X (Twitter)**, que ya se ve igual que en Chrome.
+- **Web Crypto**: `crypto.subtle.digest` (SHA‑1, SHA‑256, SHA‑384, SHA‑512) y `getRandomValues` correcto para cualquier tipo de array.
+- **Instagram** carga su JavaScript entero: URLs `data:` en scripts, imágenes y fondos CSS, `DOMStringMap`, `FormData` completo, `structuredClone` real, `document.fonts`, iteradores de `URLSearchParams`…
+- **Formularios** como en Chrome: `form.elements.namedItem`, `requestSubmit()`, `submitter`, métodos y acciones de botón; `<a>` con `pathname`, `host`, `search`… (TikTok, Reddit).
+- `navigator.plugins` / `mimeTypes`, `Headers.keys()/values()`, `innerText` sin scripts y con saltos de línea.
+- Los errores de JavaScript ahora dicen de qué script vienen.
+
+**Motor de dibujo**
+- Selectores con escapes CSS (`.md\:flex`, `.max-w-\[400px\]`): Tailwind 4 ya se aplica bien.
+- Consultas `@media` completas: `not`, `only`, `or`, comas, rangos (`width>=768px`, `400px<=width<800px`), `calc()`, `forced-colors`, `pointer`, `hover`… También en `matchMedia`.
+- `env(safe-area-inset-*)` y columnas flex que crecen hasta su `min-height`.
+
+**Pendiente para 1.12**: WebSocket (Discord, WhatsApp, chat de Twitch), contenido principal de Twitch, subtítulos de YouTube.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
