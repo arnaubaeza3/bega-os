@@ -370,6 +370,14 @@ static void draw_login_raw(Surf *s) {
 static void draw_snap_xf(Surf *s, const u32 *src, int sc, int al) {
     if (!src || al <= 0) return;
     int cx = screen_w / 2, cy = screen_h / 2;
+    if (sc == 256) {                                            // sin escala: mezcla rápida de dos canales a la vez
+        u32 a = al >= 255 ? 256 : al, b = 256 - a;
+        for (int y = s->cy0; y < s->cy1; y++) { const u32 *r = src + (long)y * screen_w; u32 *d = s->px + (long)y * s->stride;
+            for (int x = s->cx0; x < s->cx1; x++) { u32 p = d[x], q = r[x];
+                u32 rb = ((p & 0xFF00FF) * b + (q & 0xFF00FF) * a) >> 8 & 0xFF00FF, g = ((p & 0xFF00) * b + (q & 0xFF00) * a) >> 8 & 0xFF00;
+                d[x] = rb | g; } }
+        return;
+    }
     for (int y = s->cy0; y < s->cy1; y++) {
         int sy = cy + (int)((long)(y - cy) * 256 / sc); if (sy < 0 || sy >= screen_h) continue;
         const u32 *r = src + (long)sy * screen_w; u32 *d = s->px + (long)y * s->stride;
@@ -967,7 +975,7 @@ void ui_set_access(int contrast, int motion, int cursor) {
 }
 void ui_set_theme(int theme, int acc) {
     if (theme < 0 || theme > 1) theme = 0; if (acc < 0 || acc > 5) acc = 0;
-    ui_theme = theme; ui_accent = acc;
+    ui_theme = theme; ui_accent = acc; { extern int rnd_prefers_dark; rnd_prefers_dark = !theme; }
     for (int i = 0; i < 8; i++) ui_pal[i] = theme ? PAL_LIGHT[i] : PAL_DARK[i];
     if (ui_contrast) {                                 // alto contraste: textos secundarios y filos más marcados
         if (theme) { ui_pal[4] = 0x71717A; ui_pal[6] = 0x18181B; ui_pal[7] = 0x3F3F46; }
@@ -977,6 +985,30 @@ void ui_set_theme(int theme, int acc) {
     fs_set[4] = 1 + theme + acc * 2; fs_mark_dirty();
     make_wallpaper(); damage_all();
 }
+// ---- Tema automático (1.22): oscuro de noche, claro de día, con un fundido suave al cambiar ----
+int ui_theme_auto, ui_dark_from = 20, ui_dark_to = 8;
+static struct anim tfan;                                     // fundido del cambio de tema
+static int theme_want(void) {
+    u64 t = now_secs(); if (!t) return ui_theme;
+    int h = t / 3600 % 24, a = ui_dark_from, b = ui_dark_to;
+    int dark = a == b ? 0 : a < b ? (h >= a && h < b) : (h >= a || h < b);
+    return dark ? 0 : 1;
+}
+void ui_set_theme_fade(int theme, int acc) {
+    if (theme == ui_theme && acc == ui_accent) return;
+    if (lsnap && state == ST_DESKTOP && !ui_reduce_motion) {
+        for (long k = 0; k < (long)screen_w * screen_h; k++) lsnap[k] = back.px[(k / screen_w) * back.stride + k % screen_w];
+        anim_start(&tfan, 1, 520);
+    }
+    ui_set_theme(theme, acc);
+}
+void ui_set_theme_auto(int on, int from, int to) {
+    ui_theme_auto = on; ui_dark_from = (from % 24 + 24) % 24; ui_dark_to = (to % 24 + 24) % 24;
+    if (state == ST_DESKTOP) { cfg_set("tema_auto", on); cfg_set("tema_desde", ui_dark_from); cfg_set("tema_hasta", ui_dark_to); }
+    if (on) ui_set_theme_fade(theme_want(), ui_accent);
+    damage_all();
+}
+static void theme_tick(void) { if (ui_theme_auto && state == ST_DESKTOP) { int w = theme_want(); if (w != ui_theme) ui_set_theme_fade(w, ui_accent); } }
 void ui_set_widgets(int on) { ui_widgets_on = on; damage_all(); fs_set[1] = on ? 1 : 2; fs_mark_dirty(); }
 void ui_system(int a) { sys_action(a); }
 static void sys_action(int i) {                      // 0 bloquear, 1 reposo, 2 reiniciar, 3 apagar
@@ -1199,6 +1231,7 @@ static void draw_desktop(Surf *s) {
     draw_launcher_anim(s);
     draw_ctx(s);
     if (anim_running(&lxan)) { int p = ease(anim_p(&lxan)); draw_snap_xf(s, lsnap, 256 + 28 * p / 256, 255 - p * 255 / 256); }   // la entrada se acerca y se desvanece
+    else if (anim_running(&tfan)) { int p = ease(anim_p(&tfan)); draw_snap_xf(s, lsnap, 256, 255 - p * 255 / 256); }   // tema nuevo: fundido cruzado
     if (shot_sel) {                                              // captura de una zona: oscurecer todo menos lo elegido
         int x, y, w, h;
         if (shot_sel == 2) shot_rect(mx, my, &x, &y, &w, &h); else { x = y = w = h = 0; }
@@ -1220,6 +1253,8 @@ static void desktop_enter(void) {
     if (fs_set[2] > 0 && fs_set[2] <= 101) cc_vol = fs_set[2] - 1;
     ui_contrast = cfg_get("contraste", 0); ui_reduce_motion = cfg_get("sin_animaciones", 0); ui_big_cursor = cfg_get("cursor_grande", 0);
     if (fs_set[4] > 0) ui_set_theme((fs_set[4] - 1) & 1, (fs_set[4] - 1) >> 1); else ui_set_theme(ui_theme, ui_accent);
+    ui_theme_auto = cfg_get("tema_auto", 0); ui_dark_from = cfg_get("tema_desde", 20); ui_dark_to = cfg_get("tema_hasta", 8);
+    if (ui_theme_auto && theme_want() != ui_theme) ui_set_theme(theme_want(), ui_accent);
     isla_layout();                                       // apps instaladas desde la Tienda
     if (fs_set[3]) { cc_mute = (fs_set[3] & 3) == 2; dnd = (fs_set[3] & 4) != 0; ui_night_mode = (fs_set[3] >> 3) & 3; night_update(); }
     if (fs_set[7] > 0) ui_autolock = fs_set[7] - 1;
@@ -1567,6 +1602,7 @@ static u64 last_idle[16], last_up;
 static void on_tick(void) {
     info_refresh();
     night_update();
+    theme_tick();
     if (ui_wallpaper == 6) { int m; sky_glow(&m); if (m / 10 != sky_last / 10) { make_wallpaper(); damage_all(); } }   // cada 10 minutos
     if (state == ST_DESKTOP && ui_autolock > 0 && last_input && now_ms() - last_input > (u64)ui_autolock * 60000) {
         extern int snd_state(void);
@@ -1620,8 +1656,8 @@ static int anims_step(void) {
     else if (tan.dur) { damage(screen_w - 560, 0, 560, 120); tan.dur = 0; }
     if (anim_running(&san)) { smenu_damage(); any = 1; }
     else if (san.dur) { smenu_damage(); san.dur = 0; }
-    if (anim_running(&lxan) || anim_running(&lkan) || anim_running(&lgan)) { damage_all(); any = 1; }
-    else if (lxan.dur || lkan.dur || lgan.dur) { damage_all(); lxan.dur = lkan.dur = lgan.dur = 0; }
+    if (anim_running(&lxan) || anim_running(&lkan) || anim_running(&lgan) || anim_running(&tfan)) { damage_all(); any = 1; }
+    else if (lxan.dur || lkan.dur || lgan.dur || tfan.dur) { damage_all(); lxan.dur = lkan.dur = lgan.dur = tfan.dur = 0; }
     if (state == ST_LOGIN && login_focus) { static u64 cb; u64 t = now_ms() / 530; if (t != cb) { cb = t; int x, y, w, h; login_layout(&x, &y, &w, &h); damage(x + w / 2 - 130, y + 136, 260, 40); } }   // cursor que parpadea
     if (desk_prev >= 0) { if (anim_running(&dan)) { damage(0, 0, screen_w, isla_y); any = 1; } else { desk_prev = -1; damage_all(); } }
     if (anim_running(&ian)) { damage(0, 0, 420, 170); damage(isla_x - 30, isla_y - 30, isla_w + 60, ISLA_H + 120); any = 1; }

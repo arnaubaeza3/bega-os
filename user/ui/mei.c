@@ -298,7 +298,7 @@ static int app_in(const char *q) {
 }
 // ---- Mei 2: manda sobre el sistema (volumen, tema, música, web, agenda, capturas) ----
 int ui_mei_ctl(int what, int v);
-void ui_set_theme(int theme, int acc); extern int ui_theme, ui_accent;
+void ui_set_theme(int theme, int acc); void ui_set_theme_fade(int, int); extern int ui_theme, ui_accent;
 int music_cmd(int c);
 void web_goto(const char *u);
 int cal_add(int day_off, int hh, int mm, const char *t);
@@ -376,8 +376,11 @@ static int actions(const char *q, char *out, int max) {
         ui_set_access(c, m, k); return 1;
     }
     if (has(q, "fondo") && (has(q, "dinamico") || has(q, "segun la hora") || has(q, "cielo"))) { extern void ui_set_wallpaper(int); ui_set_wallpaper(6); ustrcpy(out, "Fondo dinámico puesto: cambia de color con la hora del día.", max); return 1; }
-    if (has(q, "modo oscuro") || has(q, "tema oscuro")) { ui_set_theme(0, ui_accent); ustrcpy(out, "Tema oscuro puesto.", max); return 1; }
-    if (has(q, "modo claro") || has(q, "tema claro")) { ui_set_theme(1, ui_accent); ustrcpy(out, "Tema claro puesto.", max); return 1; }
+    if (has(q, "automatico") || has(q, "automático")) if (has(q, "modo") || has(q, "tema")) { void ui_set_theme_auto(int, int, int); extern int ui_dark_from, ui_dark_to;
+        ui_set_theme_auto(1, ui_dark_from, ui_dark_to); ustrcpy(out, "Tema automático: oscuro de noche y claro de día.", max); return 1; }
+    if (has(q, "modo oscuro") || has(q, "tema oscuro")) { void ui_set_theme_auto(int, int, int); extern int ui_dark_from, ui_dark_to; ui_set_theme_auto(0, ui_dark_from, ui_dark_to); ui_set_theme_fade(0, ui_accent); ustrcpy(out, "Tema oscuro puesto.", max); return 1; }
+    if (0) { ui_set_theme(0, ui_accent); ustrcpy(out, "Tema oscuro puesto.", max); return 1; }
+    if (has(q, "modo claro") || has(q, "tema claro")) { void ui_set_theme_auto(int, int, int); extern int ui_dark_from, ui_dark_to; ui_set_theme_auto(0, ui_dark_from, ui_dark_to); ui_set_theme_fade(1, ui_accent); ustrcpy(out, "Tema claro puesto.", max); return 1; }
     if ((has(q, "captura") || has(q, "pantallazo")) && (has(q, "zona") || has(q, "trozo") || has(q, "parte"))) { ui_mei_ctl(5, 0); ustrcpy(out, "Arrastra con el ratón la zona que quieres guardar (Esc cancela).", max); return 1; }
     if (has(q, "captura") || has(q, "pantallazo")) { ui_mei_ctl(4, 0); ustrcpy(out, "Captura hecha. La tienes en Imágenes.", max); return 1; }
     // música

@@ -129,7 +129,7 @@ void damage(int x, int y, int w, int h);
 void damage_win(struct win *w);
 extern int screen_w, screen_h;
 extern u32 accent;
-extern int ui_theme, ui_accent;          // 0 oscuro, 1 claro; color de acento
+extern int ui_shift; extern int ui_theme, ui_accent;          // 0 oscuro, 1 claro; color de acento
 void ui_set_theme(int theme, int acc);
 
 // ---- Mei (asistente) ----

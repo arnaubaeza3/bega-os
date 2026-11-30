@@ -337,6 +337,7 @@ static int mq_cmp(float a, const char *op, int ol, float b) {
     if (ol == 1 && op[0] == '>') return a > b; if (ol == 1 && op[0] == '<') return a < b; if (ol == 1 && op[0] == '=') return a == b;
     return 1;
 }
+extern int rnd_prefers_dark;
 static int mq_feature(const char *q, int n, float vw, float vh) {      // contenido de un paréntesis
     int k = 0; while (k < n && is_sp(q[k])) k++;
     if (k < n && q[k] == '(') { // anidado: (not (x)) / ((a) or (b))
@@ -372,7 +373,7 @@ static int mq_feature(const char *q, int n, float vw, float vh) {      // conten
     }
     // otras características
     const char *v = q + z; int vl = 0; if (z < n && q[z] == ':') { z++; while (z < n && is_sp(q[z])) z++; v = q + z; while (z + vl < n && !is_sp(q[z + vl]) && q[z + vl] != ')') vl++; }
-    if (eqn(nm, nl, "prefers-color-scheme")) return vl && eqn(v, vl, "light");
+    if (eqn(nm, nl, "prefers-color-scheme")) return vl && eqn(v, vl, rnd_prefers_dark ? "dark" : "light");
     if (eqn(nm, nl, "prefers-reduced-motion")) return !vl || eqn(v, vl, "no-preference");
     if (eqn(nm, nl, "prefers-contrast")) return !vl ? 0 : eqn(v, vl, "no-preference");
     if (eqn(nm, nl, "forced-colors")) return vl && eqn(v, vl, "none");
@@ -699,6 +700,7 @@ static const char *var_get(int list, const char *name, int nl, int *vl) {
 }
 // Sustituye var(--x, reserva) en el valor; el resultado queda en un búfer temporal
 static char vbuf[2][8192];
+int rnd_prefers_dark;                                   // el tema del sistema (lo pone la interfaz)
 // light-dark(a, b): según el color-scheme heredado del elemento
 static int ld_dark(int list) { int l = 0; const char *v = var_get(list, "--bega-cs", 9, &l); if (!v) return 0;
     for (int i = 0; i + 4 <= l; i++) { if (starts(v + i, l - i, "light")) return 0; if (starts(v + i, l - i, "dark")) return 1; } return 0; }

@@ -591,7 +591,19 @@ void settings_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         }
         py += 96;
         text(s, &B16, px, py, "Tema", C_TXT); py += 28;
-        button(s, px, py, 120, 36, "Oscuro", ui_theme == 0); button(s, px + 130, py, 120, 36, "Claro", ui_theme == 1); py += 56;
+        { extern int ui_theme_auto, ui_dark_from, ui_dark_to;
+          button(s, px, py, 120, 36, "Oscuro", !ui_theme_auto && ui_theme == 0); button(s, px + 130, py, 120, 36, "Claro", !ui_theme_auto && ui_theme == 1);
+          button(s, px + 260, py, 140, 36, "Automático", ui_theme_auto);
+          if (ui_theme_auto) { char h1[8], h2[8]; h1[0] = '0' + ui_dark_from / 10; h1[1] = '0' + ui_dark_from % 10; ustrcpy(h1 + 2, ":00", 6);
+              h2[0] = '0' + ui_dark_to / 10; h2[1] = '0' + ui_dark_to % 10; ustrcpy(h2 + 2, ":00", 6);
+              int hy = py + 46;
+              text(s, &F16, px, hy + 4, "Oscuro de", C_TXT2);
+              rrect(s, px + 86, hy, 64, 28, 8, C_HOVER, 255); text_c(s, &F16, px + 118, hy + 5, h1, C_TXT);
+              text(s, &F16, px + 160, hy + 4, "a", C_TXT2);
+              rrect(s, px + 176, hy, 64, 28, 8, C_HOVER, 255); text_c(s, &F16, px + 208, hy + 5, h2, C_TXT);
+              text(s, &F16, px + 256, hy + 4, "clic +1 h · Mayús+clic -1 h", C_TXT3);
+              py += 44; }
+          py += 56; }
         text(s, &B16, px, py, "Color de acento", C_TXT); py += 28;
         static const u32 AC[6] = { 0xA1A1AA, 0x4C8DF6, 0x9B6BF2, 0x34C27A, 0xF29B38, 0xEF5A7A };
         for (int i = 0; i < 6; i++) { rrect(s, px + i * 44, py, 32, 32, 16, AC[i], 255); if (ui_accent == i) rrect_line(s, px + i * 44 - 4, py - 4, 40, 40, 20, C_TXT, 255); }
@@ -724,8 +736,13 @@ void settings_click(struct win *w, int x, int y) {
     if (st->tab == 0) {
         for (int i = 0; i < 6; i++) if (inr(x, y, px + i * 92, py + 30, 80, 54)) ui_set_wallpaper(i == 5 ? 6 : i);
         int ty = py + 30 + 96 + 28;
-        if (inr(x, y, px, ty, 120, 36)) ui_set_theme(0, ui_accent); else if (inr(x, y, px + 130, ty, 120, 36)) ui_set_theme(1, ui_accent);
-        int ay = ty + 56 + 28;
+        { extern int ui_theme_auto, ui_dark_from, ui_dark_to; void ui_set_theme_fade(int, int); void ui_set_theme_auto(int, int, int);
+          if (inr(x, y, px, ty, 120, 36)) { ui_set_theme_auto(0, ui_dark_from, ui_dark_to); ui_set_theme_fade(0, ui_accent); }
+          else if (inr(x, y, px + 130, ty, 120, 36)) { ui_set_theme_auto(0, ui_dark_from, ui_dark_to); ui_set_theme_fade(1, ui_accent); }
+          else if (inr(x, y, px + 260, ty, 140, 36)) ui_set_theme_auto(!ui_theme_auto, ui_dark_from, ui_dark_to);
+          else if (ui_theme_auto && inr(x, y, px + 86, ty + 46, 64, 28)) ui_set_theme_auto(1, ui_dark_from + (ui_shift ? -1 : 1), ui_dark_to);
+          else if (ui_theme_auto && inr(x, y, px + 176, ty + 46, 64, 28)) ui_set_theme_auto(1, ui_dark_from, ui_dark_to + (ui_shift ? -1 : 1)); }
+        int ay = ty + 56 + 28; { extern int ui_theme_auto; if (ui_theme_auto) ay += 44; }
         for (int i = 0; i < 6; i++) if (inr(x, y, px + i * 44, ay, 32, 32)) ui_set_theme(ui_theme, i);
     }
     else if (st->tab == 1) {
