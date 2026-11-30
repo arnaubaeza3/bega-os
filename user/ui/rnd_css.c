@@ -155,9 +155,19 @@ static int parse_compound(const char *s, int n, int *spec, struct compound *c) {
         char ch = s[i];
         if (ch == '*') { i++; continue; }
         if (ch == '.' || ch == '#') {
-            i++; int k = i; while (k < n && ident((u8)s[k])) k++;
+            i++; int k = i; char nb[160]; int nl = 0;       // con escapes de CSS: .md\:flex, .w-\[400px\], .\31 0
+            while (k < n && ident((u8)s[k])) {
+                if (s[k] == '\\' && k + 1 < n) {
+                    k++; int hx = 0, nh = 0;
+                    while (nh < 6 && k < n && ((s[k] >= '0' && s[k] <= '9') || (lower(s[k]) >= 'a' && lower(s[k]) <= 'f'))) { hx = hx * 16 + (s[k] <= '9' ? s[k] - '0' : lower(s[k]) - 'a' + 10); k++; nh++; }
+                    if (nh) { if (k < n && is_sp(s[k])) k++; if (hx < 0x80) { if (nl < 159) nb[nl++] = (char)hx; } else if (hx < 0x800) { if (nl < 158) { nb[nl++] = (char)(0xC0 | hx >> 6); nb[nl++] = (char)(0x80 | (hx & 63)); } } else if (nl < 157) { nb[nl++] = (char)(0xE0 | hx >> 12); nb[nl++] = (char)(0x80 | (hx >> 6 & 63)); nb[nl++] = (char)(0x80 | (hx & 63)); } }
+                    else { if (nl < 159) nb[nl++] = s[k]; k++; }
+                    continue;
+                }
+                if (nl < 159) nb[nl++] = s[k]; k++;
+            }
             if (k == i) return 0;
-            u32 h = hashs(s + i, k - i);
+            u32 h = hashs(nb, nl);
             if (ch == '#') { c->id = h; *spec += 10000; }
             else { if (c->ncls >= MAXCLS) return 0; c->cls[c->ncls++] = h; *spec += 100; }
             i = k; continue;
@@ -271,36 +281,120 @@ static void parse_decls(const char *s, int n, int *d0, int *nd) {
         d->val = tx_put(s + v0, v1 - v0); d->vl = v1 - v0;
     }
 }
-static int media_ok(const char *q, int n, float vw) {
-    if (starts(q, n, "print") || starts(q, n, "speech")) return 0;
-    for (int i = 0; i + 4 < n; i++) if (starts(q + i, n - i, "print")) { int notp = 0; for (int k = 0; k + 3 < i; k++) if (starts(q + k, i - k, "not")) notp = 1; if (!notp && !(i >= 7 && starts(q + i - 7, 7, "screen,"))) { int only = 1; for (int k = 0; k < n; k++) if (q[k] == ',') only = 0; if (only) return 0; } }
-    // (max-width: X) / (min-width: X) / prefers-color-scheme: dark / orientation
-    for (int i = 0; i < n; i++) {
-        if (q[i] != '(') continue;
-        int k = i + 1; while (k < n && is_sp(q[k])) k++;
-        int mx = starts(q + k, n - k, "max-width"), mn = starts(q + k, n - k, "min-width");
-        if (starts(q + k, n - k, "prefers-color-scheme")) { int z = k; while (z < n && q[z] != ':') z++; z++; while (z < n && is_sp(q[z])) z++; if (starts(q + z, n - z, "dark")) return 0; continue; }
-        if (starts(q + k, n - k, "prefers-reduced-motion") ) { int z = k; while (z < n && q[z] != ')') z++; if (z - k > 26 && starts(q + k + 24, n - k - 24, "reduce")) return 0; continue; }
-        if (starts(q + k, n - k, "hover") || starts(q + k, n - k, "pointer")) continue;
-        if (starts(q + k, n - k, "orientation")) { int z = k; while (z < n && q[z] != ':') z++; z++; while (z < n && is_sp(q[z])) z++; if (starts(q + z, n - z, "portrait")) return 0; continue; }
-        if (!mx && !mn) {
-            int wmin = starts(q + k, n - k, "width>=") || starts(q + k, n - k, "width >="), wmax = starts(q + k, n - k, "width<=") || starts(q + k, n - k, "width <=") || starts(q + k, n - k, "width <") ;
-            if (!wmin && !wmax) continue;
-            mn = wmin; mx = wmax && !wmin;
-        }
-        int z = k; while (z < n && q[z] != ':' && q[z] != '=' && q[z] != '<' ) z++;
-        z++; while (z < n && (is_sp(q[z]) || q[z] == '=')) z++;
-        float v = 0, f = 0, d = 1; while (z < n && q[z] >= '0' && q[z] <= '9') v = v * 10 + q[z++] - '0';
-        if (z < n && q[z] == '.') { z++; while (z < n && q[z] >= '0' && q[z] <= '9') { f = f * 10 + q[z++] - '0'; d *= 10; } }
-        v += f / d;
-        if (z + 1 < n && (lower(q[z]) == 'e' || lower(q[z]) == 'r')) v *= 16;
-        if (mx && vw > v) return 0;
-        if (mn && vw < v) return 0;
+static float g_vw = 1280, g_vh = 800;
+// Consultas @media: listas con comas (o), «not», «only», tipos de medio, «and»/«or» y rangos (width>=768px)
+static float mq_num(const char *q, int n, int *z) {
+    float v = 0, f = 0, d = 1; int k = *z; while (k < n && is_sp(q[k])) k++;
+    if (k + 5 < n && starts(q + k, n - k, "calc(")) {         // calc(48rem - .02px)
+        int e = k + 5, dd = 1; while (e < n && dd) { if (q[e] == '(') dd++; else if (q[e] == ')') dd--; e++; }
+        int z2 = k + 5; float a = mq_num(q, e - 1, &z2); while (z2 < e - 1 && is_sp(q[z2])) z2++;
+        if (z2 < e - 1 && (q[z2] == '-' || q[z2] == '+')) { char op = q[z2++]; float b = mq_num(q, e - 1, &z2); a = op == '-' ? a - b : a + b; }
+        *z = e; return a;
     }
-    if (starts(q, n, "not ")) return 0;
+    while (k < n && q[k] >= '0' && q[k] <= '9') v = v * 10 + q[k++] - '0';
+    if (k < n && q[k] == '.') { k++; while (k < n && q[k] >= '0' && q[k] <= '9') { f = f * 10 + q[k++] - '0'; d *= 10; } }
+    v += f / d;
+    if (k + 1 < n && (lower(q[k]) == 'e' || lower(q[k]) == 'r') && lower(q[k + 1]) == 'm') { v *= 16; k += 2; }
+    else if (k + 2 < n && lower(q[k]) == 'r' && lower(q[k + 1]) == 'e' && lower(q[k + 2]) == 'm') { v *= 16; k += 3; }
+    while (k < n && (lower(q[k]) >= 'a' && lower(q[k]) <= 'z')) k++;
+    *z = k; return v;
+}
+static int mq_cmp(float a, const char *op, int ol, float b) {
+    if (ol == 2 && op[0] == '>' ) return a >= b; if (ol == 2 && op[0] == '<') return a <= b;
+    if (ol == 1 && op[0] == '>') return a > b; if (ol == 1 && op[0] == '<') return a < b; if (ol == 1 && op[0] == '=') return a == b;
     return 1;
 }
-static float g_vw = 1280, g_vh = 800;
+static int mq_feature(const char *q, int n, float vw, float vh) {      // contenido de un paréntesis
+    int k = 0; while (k < n && is_sp(q[k])) k++;
+    if (k < n && q[k] == '(') { // anidado: (not (x)) / ((a) or (b))
+        return 1;
+    }
+    if (starts(q + k, n - k, "not ")) { return !mq_feature(q + k + 4, n - k - 4, vw, vh); }
+    // forma «nombre: valor» o rangos «width >= 768px», «400px <= width < 800px»
+    int e = k; while (e < n && (q[e] == '-' || (lower(q[e]) >= 'a' && lower(q[e]) <= 'z'))) e++;
+    const char *nm = q + k; int nl = e - k;
+    int z = e; while (z < n && is_sp(q[z])) z++;
+    if (nl == 0) {                    // empieza por número: «400px <= width <= 800px»
+        float a = mq_num(q, n, &z); while (z < n && is_sp(q[z])) z++;
+        int o1 = z; while (z < n && (q[z] == '<' || q[z] == '>' || q[z] == '=')) z++; int ol1 = z - o1;
+        while (z < n && is_sp(q[z])) z++;
+        int f0 = z; while (z < n && (q[z] == '-' || (lower(q[z]) >= 'a' && lower(q[z]) <= 'z'))) z++;
+        float fv = eqn(q + f0, z - f0, "width") ? vw : eqn(q + f0, z - f0, "height") ? vh : 0;
+        int ok = mq_cmp(a, q + o1, ol1, fv); // a op fv
+        while (z < n && is_sp(q[z])) z++;
+        if (z < n && (q[z] == '<' || q[z] == '>')) { int o2 = z; while (z < n && (q[z] == '<' || q[z] == '>' || q[z] == '=')) z++; float c = mq_num(q, n, &z); ok = ok && mq_cmp(fv, q + o2, z - o2 > 2 ? 2 : (int)(z - o2), c); }
+        return ok;
+    }
+    float fv = -1; int mn = 0, mx = 0;
+    if (eqn(nm, nl, "width")) fv = vw; else if (eqn(nm, nl, "height")) fv = vh;
+    else if (eqn(nm, nl, "min-width")) { fv = vw; mn = 1; } else if (eqn(nm, nl, "max-width")) { fv = vw; mx = 1; }
+    else if (eqn(nm, nl, "min-height")) { fv = vh; mn = 1; } else if (eqn(nm, nl, "max-height")) { fv = vh; mx = 1; }
+    else if (eqn(nm, nl, "min-device-width") || eqn(nm, nl, "min-device-height")) { fv = vw; mn = 1; }
+    else if (eqn(nm, nl, "max-device-width") || eqn(nm, nl, "max-device-height")) { fv = vw; mx = 1; }
+    if (fv >= 0) {
+        if (z < n && q[z] == ':') { z++; float v = mq_num(q, n, &z); return mn ? fv >= v : mx ? fv <= v : fv == v; }
+        int o = z; while (z < n && (q[z] == '<' || q[z] == '>' || q[z] == '=')) z++;
+        if (z == o) return 1;
+        float v = mq_num(q, n, &z); return mq_cmp(fv, q + o, z - o > 2 ? 2 : z - o, v);
+    }
+    // otras características
+    const char *v = q + z; int vl = 0; if (z < n && q[z] == ':') { z++; while (z < n && is_sp(q[z])) z++; v = q + z; while (z + vl < n && !is_sp(q[z + vl]) && q[z + vl] != ')') vl++; }
+    if (eqn(nm, nl, "prefers-color-scheme")) return vl && eqn(v, vl, "light");
+    if (eqn(nm, nl, "prefers-reduced-motion")) return !vl || eqn(v, vl, "no-preference");
+    if (eqn(nm, nl, "prefers-contrast")) return !vl ? 0 : eqn(v, vl, "no-preference");
+    if (eqn(nm, nl, "forced-colors")) return vl && eqn(v, vl, "none");
+    if (eqn(nm, nl, "inverted-colors")) return vl && eqn(v, vl, "none");
+    if (eqn(nm, nl, "hover") || eqn(nm, nl, "any-hover")) return !vl || eqn(v, vl, "hover");
+    if (eqn(nm, nl, "pointer") || eqn(nm, nl, "any-pointer")) return !vl || eqn(v, vl, "fine");
+    if (eqn(nm, nl, "orientation")) return vl && eqn(v, vl, vw >= vh ? "landscape" : "portrait");
+    if (eqn(nm, nl, "display-mode")) return vl && eqn(v, vl, "browser");
+    if (eqn(nm, nl, "scripting")) return vl && eqn(v, vl, "enabled");
+    if (eqn(nm, nl, "update")) return vl && eqn(v, vl, "fast");
+    if (eqn(nm, nl, "color") || eqn(nm, nl, "min-color")) return 1;
+    if (eqn(nm, nl, "monochrome")) return vl && v[0] == '0';
+    if (eqn(nm, nl, "min-resolution") || eqn(nm, nl, "-webkit-min-device-pixel-ratio") || eqn(nm, nl, "min--moz-device-pixel-ratio")) { int zz = z; float r = mq_num(q, n, &zz); return r <= 1.01f || (vl > 3 && starts(v + vl - 3, 3, "dpi") && r <= 97); }
+    if (eqn(nm, nl, "max-resolution") || eqn(nm, nl, "-webkit-max-device-pixel-ratio")) return 1;
+    if (eqn(nm, nl, "dynamic-range") || eqn(nm, nl, "video-dynamic-range")) return vl && eqn(v, vl, "standard");
+    return 0;
+}
+static int mq_one(const char *q, int n, float vw, float vh) {          // una consulta sin comas
+    int i = 0; while (i < n && is_sp(q[i])) i++;
+    int neg = 0;
+    if (starts(q + i, n - i, "not ")) { neg = 1; i += 4; } else if (starts(q + i, n - i, "only ")) i += 5;
+    int ok = 1, isor = 0;
+    while (i < n) {
+        while (i < n && is_sp(q[i])) i++;
+        if (i >= n) break;
+        if (q[i] == '(') {
+            int d = 0, k = i; for (; k < n; k++) { if (q[k] == '(') d++; else if (q[k] == ')' && --d == 0) break; }
+            int r;
+            int j = i + 1; while (j < k && is_sp(q[j])) j++;
+            if (j < k && q[j] == '(') r = mq_one(q + i + 1, k - i - 1, vw, vh); else r = mq_feature(q + i + 1, k - i - 1, vw, vh);
+            ok = isor ? (ok || r) : (ok && r); isor = 0;
+            i = k + 1; continue;
+        }
+        int e = i; while (e < n && !is_sp(q[e]) && q[e] != '(') e++;
+        if (eqn(q + i, e - i, "and")) { }
+        else if (eqn(q + i, e - i, "or")) isor = 1;
+        else if (eqn(q + i, e - i, "not")) { // «not (x)» dentro de una condición
+            int k = e; while (k < n && is_sp(q[k])) k++;
+            if (k < n && q[k] == '(') { int d = 0, m = k; for (; m < n; m++) { if (q[m] == '(') d++; else if (q[m] == ')' && --d == 0) break; } int r = !mq_feature(q + k + 1, m - k - 1, vw, vh); ok = ok && r; i = m + 1; continue; }
+        }
+        else if (eqn(q + i, e - i, "all") || eqn(q + i, e - i, "screen")) { }
+        else ok = 0;                                       // print, speech, tv…
+        i = e;
+    }
+    return neg ? !ok : ok;
+}
+static int media_ok(const char *q, int n, float vw) {
+    float vh = vw == g_vw ? g_vh : vw * 0.625f;
+    int any = 0, i = 0, d = 0, s0 = 0;
+    for (; i <= n; i++) {
+        if (i < n && q[i] == '(') d++; else if (i < n && q[i] == ')') d--;
+        if (i == n || (q[i] == ',' && d == 0)) { int k = s0; while (k < i && is_sp(q[k])) k++; if (k < i && mq_one(q + s0, i - s0, vw, vh)) any = 1; else if (k >= i && n == 0) any = 1; s0 = i + 1; }
+    }
+    return n == 0 || any;
+}
 static void add_rule(const char *sel, int sl, int d0, int nd, int origin) {
     int i = 0;
     while (i < sl) {
@@ -531,6 +625,14 @@ static int subst_vars(const char *v, int vl, int list, char *out, int max, int d
             else if (a0 < a1) { src = v + a0 + 1; sl = a1 - a0 - 1; }
             else { return -1; }
             if (depth < 6) { int r = subst_vars(src, sl, list, out + o, max - o, depth + 1); if (r < 0) return -1; o += r; }
+            i = k; continue;
+        }
+        if (i + 4 <= vl && lower(v[i]) == 'e' && lower(v[i + 1]) == 'n' && lower(v[i + 2]) == 'v' && v[i + 3] == '(' && (i == 0 || !ident((u8)v[i - 1]))) {
+            // env(): en un escritorio las zonas seguras (safe-area-inset-*) y la barra de título valen 0
+            int d = 1, k = i + 4; while (k < vl && d) { if (v[k] == '(') d++; else if (v[k] == ')') d--; k++; }
+            int a0 = i + 4, a1 = k - 1; while (a0 < a1 && v[a0] != ',') a0++;
+            if (a0 < a1 && depth < 6) { int r = subst_vars(v + a0 + 1, a1 - a0 - 1, list, out + o, max - o, depth + 1); if (r < 0) return -1; o += r; }
+            else if (o < max - 4) { out[o++] = '0'; out[o++] = 'p'; out[o++] = 'x'; }
             i = k; continue;
         }
         if (o < max - 1) out[o++] = v[i];
@@ -850,8 +952,9 @@ static int bg_image_url(const char *v, int n) {             // url(...) -> image
         int a = i + 4; while (a < n && is_sp(v[a])) a++;
         char q = 0; if (a < n && (v[a] == '"' || v[a] == '\'')) q = v[a++];
         int b = a; while (b < n && (q ? v[b] != q : v[b] != ')')) b++;
-        if (b - a < 4 || b - a > 290) return -1;
-        if (starts(v + a, b - a, "data:")) return -1;
+        if (b - a < 4) return -1;
+        if (starts(v + a, b - a, "data:")) { extern int web_img_slot_data(const char *d, int len, int aw, int ah); return starts(v + a, b - a, "data:image/") ? web_img_slot_data(v + a, b - a, 0, 0) : -1; }
+        if (b - a > 290) return -1;
         char u[300], abs[300]; int l = 0; for (int k = a; k < b; k++) u[l++] = v[k]; u[l] = 0;
         int dot = 0; for (int k = 0; k < l; k++) if (u[k] == '.') dot = k;
         if (l - dot <= 5 && (starts(u + dot, l - dot, ".svg"))) return -1;
@@ -1325,7 +1428,7 @@ static void compute(int node, const struct cstyle *ps) {
         void *g = grow(CV, &cvcap, ncv + 1, sizeof(struct cvar), 4096); if (!g) break; CV = g;
         int vl = d->vl, val = d->val;
         if (d->vl > 4) {                                  // una variable que usa otras: resolver ya
-            const char *vv = TX + d->val; int has = 0; for (int z = 0; z + 3 < d->vl; z++) if (vv[z] == 'v' && vv[z + 1] == 'a' && vv[z + 2] == 'r' && vv[z + 3] == '(') { has = 1; break; }
+            const char *vv = TX + d->val; int has = 0; for (int z = 0; z + 3 < d->vl; z++) if (((vv[z] == 'v' && vv[z + 1] == 'a' && vv[z + 2] == 'r') || (vv[z] == 'e' && vv[z + 1] == 'n' && vv[z + 2] == 'v')) && vv[z + 3] == '(') { has = 1; break; }
             if (has) { int r = subst_vars(vv, d->vl, s->vars, vbuf[1], sizeof vbuf[1], 0); if (r >= 0) { val = tx_put(vbuf[1], r); vl = r; } }
         }
         CV[ncv].h = hashs(TX + d->name, d->nl); CV[ncv].val = val; CV[ncv].vl = vl; CV[ncv].next = s->vars; s->vars = ncv++;
@@ -1339,7 +1442,7 @@ static void compute(int node, const struct cstyle *ps) {
             int early = d->prop == PR_FONTSIZE || d->prop == PR_FONT || d->prop == PR_COLOR || d->prop == PR_FONTWEIGHT || d->prop == PR_FONTSTYLE || d->prop == PR_FONTFAMILY;   // el atajo «font» y sus partes, en orden de cascada
             if ((pass == 0) != early) continue;
             const char *v = TX + d->val; int vl = d->vl;
-            for (int z = 0; z + 3 < vl; z++) if (v[z] == 'v' && v[z + 1] == 'a' && v[z + 2] == 'r' && v[z + 3] == '(') {
+            for (int z = 0; z + 3 < vl; z++) if (((v[z] == 'v' && v[z + 1] == 'a' && v[z + 2] == 'r') || (v[z] == 'e' && v[z + 1] == 'n' && v[z + 2] == 'v')) && v[z + 3] == '(') {
                 int r = subst_vars(v, vl, s->vars, vbuf[0], sizeof vbuf[0], 0); if (r < 0) { vl = -1; break; } v = vbuf[0]; vl = r; break; }
             if (vl < 0) continue;
             apply(s, ps, d->prop, v, vl);
@@ -1373,7 +1476,7 @@ static void make_pseudo(int node, const int *rules, int nr) {
             for (int i = 0; i < nmd; i++) { struct decl *d = &DE[MD[i].d]; if (d->prop < 0) continue;
                 int early = d->prop == PR_FONTSIZE || d->prop == PR_FONT || d->prop == PR_COLOR || d->prop == PR_FONTWEIGHT || d->prop == PR_FONTSTYLE || d->prop == PR_FONTFAMILY;   /* el atajo «font» y sus partes, en orden de cascada */ if ((pass == 0) != early) continue;
                 const char *v = TX + d->val; int vl = d->vl;
-                for (int z = 0; z + 3 < vl; z++) if (v[z] == 'v' && v[z + 1] == 'a' && v[z + 2] == 'r' && v[z + 3] == '(') { int rr = subst_vars(v, vl, st.vars, vbuf[0], sizeof vbuf[0], 0); if (rr < 0) { vl = -1; break; } v = vbuf[0]; vl = rr; break; }
+                for (int z = 0; z + 3 < vl; z++) if (((v[z] == 'v' && v[z + 1] == 'a' && v[z + 2] == 'r') || (v[z] == 'e' && v[z + 1] == 'n' && v[z + 2] == 'v')) && v[z + 3] == '(') { int rr = subst_vars(v, vl, st.vars, vbuf[0], sizeof vbuf[0], 0); if (rr < 0) { vl = -1; break; } v = vbuf[0]; vl = rr; break; }
                 if (vl < 0) continue;
                 apply(&st, &ps, d->prop, v, vl); if (pass == 0) { g_fs = st.fsize; cur_color = st.color; } }
         if (st.content < 0 || st.display == D_NONE) continue;

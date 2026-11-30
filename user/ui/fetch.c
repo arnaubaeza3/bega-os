@@ -107,8 +107,29 @@ static int unpark(struct fetch *f) {                 // ¿hay una conexión abie
     return 0;
 }
 
+// data:[tipo][;base64],datos — no hay red: se decodifica aquí mismo (imágenes, scripts, hojas de estilo...)
+static int b64v_(int c) { return c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' || c == '-' ? 62 : c == '/' || c == '_' ? 63 : -1; }
+static int hexv_(int c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
+static int data_url(struct fetch *f, const char *url) {
+    const char *p = url + 5, *comma = p; while (*comma && *comma != ',') comma++;
+    if (!*comma) { f->state = F_ERR; return -1; }
+    int b64 = 0, k = 0; f->ctype[0] = 0;
+    for (const char *q = p; q < comma; q++) { if (q + 7 <= comma && ieq(q, ";base64", 7)) b64 = 1; }
+    for (const char *q = p; q < comma && *q != ';' && k < 62; q++) f->ctype[k++] = *q; f->ctype[k] = 0;
+    if (!f->ctype[0]) ustrcpy(f->ctype, "text/plain", 64);
+    const char *d = comma + 1; int o = 0;
+    if (b64) { unsigned acc = 0; int bits = 0; for (; *d && o < f->cap; d++) { int v = b64v_(*d); if (v < 0) continue; acc = acc << 6 | (unsigned)v; bits += 6; if (bits >= 8) { bits -= 8; f->buf[o++] = (u8)(acc >> bits); } } }
+    else for (; *d && o < f->cap; d++) { if (*d == '%' && d[1] && d[2] && hexv_(d[1]) >= 0 && hexv_(d[2]) >= 0) { f->buf[o++] = (u8)(hexv_(d[1]) * 16 + hexv_(d[2])); d += 2; } else f->buf[o++] = (u8)*d; }
+    f->buf[o] = 0; f->len = o; f->body = f->buf; f->blen = o; f->code = 200; f->state = F_DONE;
+    return 0;
+}
 int fetch_start(struct fetch *f, const char *url) {
     if (!f->buf) { f->cap = FETCH_MAX; f->buf = ui_alloc(FETCH_MAX + 16); }
+    if (url[0] == 'd' && url[1] == 'a' && url[2] == 't' && url[3] == 'a' && url[4] == ':') {   // sin red
+        if (f->sock >= 0 && f->state != F_IDLE && f->state != F_DONE && f->state != F_ERR) close_sock(f);
+        f->sock = -1; f->redirects = 0; f->reused = 0; if (!f->buf) { f->state = F_ERR; return -1; }
+        return data_url(f, url);
+    }
     if (!f->tls) f->tls = ui_alloc(sizeof(struct tls));
     if (f->sock >= 0 && f->state != F_IDLE && f->state != F_DONE && f->state != F_ERR) close_sock(f);
     f->sock = -1; f->len = 0; f->redirects = f->state == F_RECV ? f->redirects : 0; f->body = 0; f->blen = 0; f->reused = 0;

@@ -647,7 +647,9 @@ static float block_flow(int n, float cx, float cy, float cw, float ch_def, float
 // ---------------- Flexbox ----------------
 struct fitem { int node; float base, main, mn, mx, cross, m[4]; int auto_m[4]; float grow, shrink; int order, text; float outer_main; };
 static int fit_cmp(const struct fitem *a, const struct fitem *b) { return a->order - b->order; }
+static float g_flex_minmain = -1;
 static float flex_layout(int n, float cx, float cy, float cw, float ch_def, float *last_base) {
+    float minmain = g_flex_minmain; g_flex_minmain = -1;
     const struct cstyle *s = S(n); struct rnode *r = &R.n[n];
     int col = s->fdir & 1, rev = s->fdir >= 2;
     struct fitem *it = 0; int ni = 0, cap = 0;
@@ -782,7 +784,7 @@ static float flex_layout(int n, float cx, float cy, float cw, float ch_def, floa
             if (i < nh) hs[i] = f->main;
         }
         float used = 0; for (int i = 0; i < ni; i++) used += it[i].main + it[i].m[0] + it[i].m[2] + (i ? gapm : 0);
-        float free = ch_def >= 0 ? ch_def - used : 0;
+        float free = ch_def >= 0 ? ch_def - used : (minmain > used ? minmain - used : 0);
         if (free > 0.5f) {
             float tg = 0; for (int i = 0; i < ni; i++) tg += it[i].grow;
             if (tg > 0) { for (int i = 0; i < ni; i++) if (it[i].grow > 0 && !it[i].text) { it[i].main += free * it[i].grow / tg; const struct cstyle *ks = S(it[i].node); int al = ks->as != 255 ? ks->as : s->ai; int shrink = !(al == J_STRETCH && ks->width.k != LK_VAL);
@@ -1128,7 +1130,11 @@ static void layout_node(int n, float cbw, float cbh, float fw, float fh, int shr
     float ch = 0, lb = -1;
     r->w = cw + ph;
     if (repl) ch = rch;
-    else if (s->display == D_FLEX || s->display == D_INLINE_FLEX) ch = flex_layout(n, cx, cy, cw, chd, &lb);
+    else if (s->display == D_FLEX || s->display == D_INLINE_FLEX) {
+        g_flex_minmain = -1;                                  // columna sin alto pero con min-height: los hijos crecen hasta ahí
+        if (chd < 0 && s->minh.k == LK_VAL && !(s->minh.pct > 0 && cbh < 0)) g_flex_minmain = lv(&s->minh, cbh) - (s->boxsz ? pv : 0);
+        ch = flex_layout(n, cx, cy, cw, chd, &lb);
+    }
     else if (s->display == D_GRID || s->display == D_INLINE_GRID) ch = grid_layout(n, cx, cy, cw, chd);
     else if ((s->display == D_TABLE || s->display == D_INLINE_TABLE) && !table_has_rows(n)) {
         ch = block_flow(n, cx, cy, cw, chd, &lb);          // tabla sin filas (display:table en un div): como un bloque

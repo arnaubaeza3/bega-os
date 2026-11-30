@@ -96,7 +96,7 @@ static struct web {
 // ---------------- Imágenes de la página ----------------
 #define NIMG 400
 #define NFZ 6                                     // descargas a la vez
-struct pimg { char url[300]; int aw, ah, state, w, h, pw, ph, tries; u32 *px; u32 *spx; int sw, sh; };   // state: 0 en cola, 1 bajando, 2 lista, 3 fallo
+struct pimg { char url[300]; int aw, ah, state, w, h, pw, ph, tries; u32 *px; u32 *spx; int sw, sh; char *durl; };   // durl: imagen data: (larga)   // state: 0 en cola, 1 bajando, 2 lista, 3 fallo
 static struct pimg imgs[NIMG]; static int nimgs;
 static long img_bytes;                            // memoria usada por las imágenes de la página
 static struct sheet { char url[1100]; int state, tries; char *txt; int len; } sheets[24];
@@ -111,9 +111,22 @@ static void imgs_reset(void) {
 static int img_slot(const char *url, int aw, int ah) {
     for (int i = 0; i < nimgs; i++) if (!ustrcmp_(imgs[i].url, url)) return i;
     if (nimgs >= NIMG) return -1;
-    struct pimg *m = &imgs[nimgs]; ustrcpy(m->url, url, 300); m->aw = aw; m->ah = ah; m->state = 0; m->tries = 0; m->px = 0; m->spx = 0; m->sw = m->sh = 0;
+    struct pimg *m = &imgs[nimgs]; ustrcpy(m->url, url, 300); m->aw = aw; m->ah = ah; m->state = 0; m->tries = 0; m->px = 0; m->spx = 0; m->sw = m->sh = 0; m->durl = 0;
     return nimgs++;
 }
+// Imágenes «data:image/png;base64,...» (iconos pequeños, muy comunes): se guardan enteras y se decodifican sin red
+static int img_slot_data(const char *d, int len, int aw, int ah) {
+    if (len < 16 || has_sub(d, "image/svg")) return -1;
+    u32 h = 2166136261u; for (int i = 0; i < len; i++) h = (h ^ (u8)d[i]) * 16777619u;
+    char key[40] = "data:#"; char hx[12]; int k = 0; for (int sh = 28; sh >= 0; sh -= 4) hx[k++] = "0123456789abcdef"[(h >> sh) & 15]; hx[k] = 0; ustrcat(key, hx, 40);
+    for (int i = 0; i < nimgs; i++) if (!ustrcmp_(imgs[i].url, key)) return i;
+    if (nimgs >= NIMG) return -1;
+    char *cp = img_arena_alloc((u64)len + 1); if (!cp) return -1;
+    mcpy(cp, d, len); cp[len] = 0;
+    int id = img_slot(key, aw, ah); if (id >= 0) imgs[id].durl = cp;
+    return id;
+}
+int web_img_slot_data(const char *d, int len, int aw, int ah) { return img_slot_data(d, len, aw, ah); }
 static void wdamage(void) { if (W && W->w) damage_win(W->w); }
 static void tdamage(void) { if (W && W->w) damage(W->w->x, W->w->y, W->w->w, 38 + TOOL_H + 6); }   // solo la barra
 
@@ -949,7 +962,7 @@ static int js_poll(void) {
     for (int k = 0, i = J.next; i < J.n && k < 14; i++, k++) {          // empezar las próximas descargas
         int have = 0, fre = -1; for (int q = 0; q < NPF; q++) { if (PF[q].st && PF[q].idx == i) have = 1; if (!PF[q].st && fre < 0) fre = q; }
         if (have) continue; if (fre < 0) break;
-        char u2[400]; if (!bjs_script_src(i, u2, sizeof u2)) continue;
+        static char u2[512 * 1024]; if (!bjs_script_src(i, u2, sizeof u2)) continue;     // (grande: hay scripts «data:» de cientos de KB)
         if (fetch_start(&PF[fre].f, u2) == 0) { PF[fre].idx = i; PF[fre].st = 1; PF[fre].gen = js_gen; }
     }
     for (int q = 0; q < NPF; q++) if (PF[q].st == 1 && PF[q].idx >= J.next) fetch_poll(&PF[q].f);
@@ -1241,7 +1254,9 @@ static void rm_assign(void) {
                 int f = r->parent; while (f >= 0 && R.n[f].tag != T_FORM) f = R.n[f].parent;
                 if (f >= 0) { char h[32] = "bega-submit:"; char b[12]; ustrcat(h, itoa_u(b, (u64)i), 32); own = new_link(h); }
             }
-            if (t == T_IMG) { char u[300]; if (pick_src(i, u)) { const char *wa = rh_attr(i, "width"), *ha = rh_attr(i, "height"); int aw = 0, ah = 0;
+            if (t == T_IMG) { char u[300]; const char *sv = rh_attr(i, "src");
+                if (sv && pfx(sv, "data:image/") && !rh_attr(i, "data-src") && !rh_attr(i, "srcset")) { r->img = img_slot_data(sv, ustrlen(sv), 0, 0); }
+                else if (pick_src(i, u)) { const char *wa = rh_attr(i, "width"), *ha = rh_attr(i, "height"); int aw = 0, ah = 0;
                 if (wa) for (int k = 0; wa[k] >= '0' && wa[k] <= '9'; k++) aw = aw * 10 + wa[k] - '0';
                 if (ha) for (int k = 0; ha[k] >= '0' && ha[k] <= '9'; k++) ah = ah * 10 + ha[k] - '0';
                 if (!((aw && aw <= 2) || (ah && ah <= 2))) r->img = img_slot(u, aw, ah); } }
@@ -2380,7 +2395,7 @@ static int imgs_poll(void) {
         int i = img_pick();                                         // la siguiente: primero las que se ven
         if (i >= 0) {
             imgs[i].state = 1;
-            if (fetch_start(&fz[k], imgs[i].url) == 0) { fz_img[k] = i; busy = 1; }
+            if (fetch_start(&fz[k], imgs[i].durl ? imgs[i].durl : imgs[i].url) == 0) { fz_img[k] = i; busy = 1; }
             else imgs[i].state = 3;
         }
     }
