@@ -444,7 +444,7 @@ void bjs_free(void *p) { free(p); }
 void bjs_click(int id) {
     if (!pctx) return;
     JSValue a = JS_NewInt32(pctx, id);
-    deadline = ui_mono_ns() + 2000000000ull;
+    deadline = ui_mono_ns() + 10000000000ull;   // lo que hace la página al pulsar puede tardar (Moodle, en un PC lento): no se corta
     JSValue r = call_global(pctx, "__bega_click", 1, &a); JS_FreeValue(pctx, r);
     run_jobs(prt); deadline = 0;
 }
@@ -458,7 +458,7 @@ void bjs_set_boxes(const float *f, int n, int scroll) {        // dónde ha qued
 int bjs_pointer(const char *kind, int nid, int x, int y, int cid) {   // 0 nada, 1 la página lo ha cancelado, 2 hecho
     if (!pctx) return 0;
     JSValue a[5] = { JS_NewString(pctx, kind), JS_NewInt32(pctx, nid), JS_NewInt32(pctx, x), JS_NewInt32(pctx, y), JS_NewInt32(pctx, cid) };
-    deadline = ui_mono_ns() + 2000000000ull;
+    deadline = ui_mono_ns() + (kind[0] == 'm' || kind[0] == 'l' ? 2000000000ull : 10000000000ull);   // pasar el ratón: 2 s; un clic: hasta 10 s
     JSValue r = call_global(pctx, "__bega_pointer", 5, a); int32_t v = 0; JS_ToInt32(pctx, &v, r); JS_FreeValue(pctx, r); JS_FreeValue(pctx, a[0]);
     run_jobs(prt); deadline = 0;
     return v;
@@ -466,7 +466,7 @@ int bjs_pointer(const char *kind, int nid, int x, int y, int cid) {   // 0 nada,
 int bjs_key(int nid, const char *key, const char *val) {   // tecla en un campo: 0 hecho, 1 la página la ha cancelado, 2 Intro ya enviado por la página
     if (!pctx) return 0;
     JSValue a[3] = { JS_NewInt32(pctx, nid), JS_NewString(pctx, key), val ? JS_NewString(pctx, val) : JS_NULL };
-    deadline = ui_mono_ns() + 2000000000ull;
+    deadline = ui_mono_ns() + 10000000000ull;
     JSValue r = call_global(pctx, "__bega_key", 3, a); int32_t v = 0; JS_ToInt32(pctx, &v, r); JS_FreeValue(pctx, r); JS_FreeValue(pctx, a[1]); JS_FreeValue(pctx, a[2]);
     run_jobs(prt); deadline = 0;
     return v;
