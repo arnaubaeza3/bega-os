@@ -1446,6 +1446,15 @@ This version is about not breaking. The web renderer and the JavaScript engine w
 
 Resumen de la 1.1 a la 2.0: navegador con WebAssembly, WebSocket, canvas 2D y CSS moderno, que trabaja en su propio hilo; Mei estilo Siri; animaciones con física de muelle; pantalla de entrada nueva; Tienda nueva; tema automático; centro de control con brillo y avisos agrupados; copias de seguridad; arranque hasta 4 veces más rápido y sesión que se recupera.
 
+### Versión 2.0.1 — TLS 1.2 para el login de Microsoft ✅
+
+- **TLS 1.2 además de TLS 1.3.** Hay webs que aún no hablan TLS 1.3, como el inicio de sesión de Microsoft (login.microsoftonline.com, el que usa el SSO de la UAB). Bega solo ofrecía 1.3 y esas webs cortaban la conexión («Conexión cifrada rechazada»). Ahora, si el servidor no sabe 1.3, Bega habla TLS 1.2:
+  - intercambio de claves ECDHE con X25519 y cifrado AES-128-GCM;
+  - firmas RSA (PKCS#1 y PSS) y ECDSA, comprobadas con la clave del certificado;
+  - *extended master secret* y renegociación segura;
+  - protección contra que alguien rebaje la conexión de 1.3 a 1.2 a la fuerza.
+- Probado contra servidores que solo hablan TLS 1.2 (con certificado RSA y ECDSA) y contra TLS 1.3, que sigue igual.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
