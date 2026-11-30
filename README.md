@@ -1363,6 +1363,22 @@ Spring physics across the desktop: things arrive quickly, overshoot slightly and
 - When you sign in, the screen zooms towards you and fades while the desktop appears underneath.
 - When you lock (Ctrl+L or the system menu), the desktop shrinks back and fades, revealing the lock screen.
 
+### Versión 1.19 — Mei estilo Siri ✅
+
+## Bega OS 1.19 — Mei estilo Siri
+
+**A new look**
+- An orb of light at the centre (pink, violet, blue and cyan) that breathes when idle, swells when you type, and beats faster while Mei is thinking.
+- No more HUD panels: just the orb, your question in small grey type and Mei's answer in large, centred lettering (vector fonts) that types itself out.
+- «Escuchando…» / «Pensando…» under the orb.
+- A pill-shaped input, «Pregunta a Mei», with a coloured waveform while you type.
+
+**Understands better**
+- Ignores filler words: «oye Mei», «por favor», «¿puedes…?», «quiero que…».
+- Numbers written as words: «avísame en cinco minutos», «en un cuarto de hora», «en hora y media».
+- If you ask something Mei doesn't know (a question with ¿?, or one starting with qué / quién / cómo / cuándo / dónde…), she searches the web and opens the results in Bega Web.
+- Shorter, cleaner answers («¿qué sabes hacer?», «gracias»…).
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
