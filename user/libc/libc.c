@@ -30,16 +30,25 @@ static const unsigned cls_size[NCLS] = { 16, 32, 48, 64, 80, 96, 128, 160, 192, 
 struct hdr { size_t size; size_t cls; };            // size = bytes útiles; cls = clase o 255 (grande)
 struct fblk { struct fblk *next; };
 static struct fblk *freel[NCLS];
-struct big { struct big *next; size_t size; };
-static struct big *bigfree;
+struct big { struct big *next; size_t size; };      // libre grande: misma cabecera de 16 bytes (next ocupa el sitio de cls)
+static struct big *bigfree;                         // ordenada por dirección, para poder juntar vecinos
 static char *cur, *end;
 static size_t total_sys;
 
+static void big_put(struct big *b) {                // devuelve un bloque grande, juntándolo con los vecinos libres
+    struct big *prev = 0, *n = bigfree;
+    while (n && n < b) { prev = n; n = n->next; }
+    if (n && (char *)b + 16 + b->size == (char *)n) { b->size += 16 + n->size; n = n->next; }   // con el de después
+    b->next = n;
+    if (prev && (char *)prev + 16 + prev->size == (char *)b) { prev->size += 16 + b->size; prev->next = b->next; }   // con el de antes
+    else if (prev) prev->next = b; else bigfree = b;
+}
 static void *sys_more(size_t n) {
     if ((size_t)(end - cur) < n) {
         size_t chunk = n > (4u << 20) ? ((n + 65535) & ~(size_t)65535) : (4u << 20);
         char *p = ui_alloc(chunk);
         if (!p) return 0;
+        if (end - cur >= 4096) { struct big *r = (struct big *)cur; r->size = (size_t)(end - cur) - 16; big_put(r); }   // el resto no se pierde
         cur = p; end = p + chunk; total_sys += chunk;
     }
     void *r = cur; cur += n; return r;
@@ -59,9 +68,13 @@ void *malloc(size_t n) {
     }
     struct big **pp = &bigfree, **best = 0;                       // el más ajustado
     for (; *pp; pp = &(*pp)->next) if ((*pp)->size >= n && (!best || (*pp)->size < (*best)->size)) { best = pp; if ((*pp)->size == n) break; }
-    if (best && (*best)->size <= n + n / 2 + 65536) {
+    if (best) {
         struct big *b = *best; *best = b->next;
-        h = (struct hdr *)b; h->size = b->size; h->cls = 255; return h + 1;
+        size_t sz = b->size;
+        if (sz - n >= 4096 + 16) {                                // sobra: se parte y el resto vuelve a la lista
+            struct big *r = (struct big *)((char *)b + 16 + n); r->size = sz - n - 16; big_put(r); sz = n;
+        }
+        h = (struct hdr *)b; h->size = sz; h->cls = 255; return h + 1;
     }
     h = sys_more(sizeof *h + n); if (!h) return 0;
     h->size = n; h->cls = 255; return h + 1;
@@ -70,7 +83,7 @@ void free(void *p) {
     if (!p) return;
     struct hdr *h = (struct hdr *)p - 1;
     if (h->cls < NCLS) { struct fblk *f = p; f->next = freel[h->cls]; freel[h->cls] = f; return; }
-    struct big *b = (struct big *)h; size_t sz = h->size; b->size = sz; b->next = bigfree; bigfree = b;
+    struct big *b = (struct big *)h; size_t sz = h->size; b->size = sz; big_put(b);
 }
 size_t malloc_usable_size(void *p) { return p ? ((struct hdr *)p - 1)->size : 0; }
 void *calloc(size_t a, size_t b) { size_t n = a * b; if (b && n / b != a) return 0; void *p = malloc(n); if (p) memset(p, 0, n); return p; }
