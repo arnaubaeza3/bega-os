@@ -1411,6 +1411,15 @@ This version is about not breaking. The web renderer and the JavaScript engine w
 - Las webs siguen el tema del sistema (`prefers-color-scheme` y `matchMedia`), como en Chrome.
 - Mei: «pon el tema automático», «modo oscuro», «modo claro».
 
+### Versión 1.23 — Copias de seguridad ✅
+
+- **App nueva «Copias»**: copias de seguridad de todos tus archivos en el disco, hasta 7, de la más nueva a la más vieja.
+- **Copia diaria sola**: si hace más de un día de la última, Bega hace otra y te avisa. Se puede apagar.
+- **Recuperar un archivo**: abre una copia, elige el archivo y vuelve a tu carpeta (si ya existe, aparece al lado como «(recuperado)»).
+- **Volver a una copia**: deja todo como estaba ese día. Antes, Bega guarda una copia de cómo estaba todo, por si te arrepientes.
+- Cada copia lleva su suma de comprobación: una copia dañada nunca se restaura a medias.
+- Mei: «haz una copia de seguridad».
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
