@@ -1236,6 +1236,23 @@ Tercera versión de **pulido**, a partir de un fallo de las pruebas de la 0.97:
 
 **Pendiente para 1.12**: WebSocket (Discord, WhatsApp, chat de Twitch), contenido principal de Twitch, subtítulos de YouTube.
 
+### Versión 1.12 — Redes II ✅
+
+## Bega OS 1.12 — Redes II
+
+**Lo nuevo**
+- **WebSocket de verdad** (`ws://` y `wss://` con el TLS propio de Bega): saludo con `Sec-WebSocket-Accept` comprobado, subprotocolos, `Origin` y cookies, mensajes de texto y binarios (`Blob`/`ArrayBuffer`), mensajes partidos en varios trozos, ping/pong y cierre limpio con código y motivo. Es lo que usan Discord, WhatsApp Web y los chats de Twitch.
+- **Elementos personalizados** (`customElements.define`, `whenDefined`, `upgrade`) con `connectedCallback`, `disconnectedCallback` y `attributeChangedCallback`, como en Chrome.
+- **Shadow DOM**: `attachShadow` real, `<slot>` con nombre y por defecto, `:host` y estilos que se quedan dentro de su componente, `adoptedStyleSheets` en la sombra. Las webs hechas con Lit, Stencil, Polymer o web components se pintan.
+- **Clases de verdad para cada etiqueta**: `HTMLDivElement`, `HTMLInputElement`, `HTMLVideoElement` (hereda de `HTMLMediaElement`), `SVGPathElement`… `instanceof` funciona y los parches que algunas webs ponen a una clase ya no rompen las demás.
+- `<canvas>` responde como en Chrome (`getContext('2d')`, `measureText`, `getImageData`, `toDataURL`, `OffscreenCanvas`); el dibujo de verdad llega con los gráficos nuevos.
+- `<link rel=stylesheet|preload|modulepreload>` añadidos por JS avisan con `load`/`error` (webpack y Vite lo esperan para seguir).
+- Expresiones regulares con más de 255 grupos (Discord las usa).
+- `Intl.DateTimeFormat()`, `Intl.NumberFormat()` y `Intl.Collator()` sin `new`.
+- Los scripts muy grandes (13 MB en Discord) tienen hasta 60 s: el motor web va en su propio hilo y la interfaz no se congela.
+
+**Pendiente**: Discord y WhatsApp Web necesitan **WebAssembly** (nueva versión en el plan). El contenido principal de Twitch espera a su comprobación anti‑bots, que desde la red de pruebas falla.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
