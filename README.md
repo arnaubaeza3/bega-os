@@ -1395,6 +1395,15 @@ This version is about not breaking. The web renderer and the JavaScript engine w
 - New: **F6** puts you in the browser's address bar (as in Chrome).
 - Soak test: 24 navigations in a row with canvas, images and animations, RAM stable at 13%, no faults.
 
+### Versión 1.21 — Tienda ✅
+
+- **Tienda nueva**: pestañas Destacado, Juegos, Herramientas y De serie, tarjeta destacada, botón «Obtener» con barra de instalación y «Quitar».
+- Las apps de serie ahora también se pueden quitar y volver a instalar.
+- **Tres en raya** contra el ordenador (imbatible).
+- **Pizarra**: dibuja con colores y grosores, goma, borrar y guardar en Imágenes.
+- Mei instala y abre apps de la tienda: «instala tres en raya».
+- Mei entiende mejor los números dichos con palabras.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
