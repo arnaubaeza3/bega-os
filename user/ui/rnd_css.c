@@ -93,6 +93,14 @@ static int prop_id(const char *s, int n) {
     u32 h = hashs(b, n);
     for (int i = 0; i < PR_COUNT; i++) if (ph[i] == h) return i;
     if (eqn(b, n, "grid-gap")) return PR_GAP;
+    // propiedades lógicas (escritura horizontal de izquierda a derecha): bloque = alto, línea = ancho
+    if (eqn(b, n, "block-size")) return PR_HEIGHT; if (eqn(b, n, "inline-size")) return PR_WIDTH;
+    if (eqn(b, n, "min-block-size")) return PR_MINH; if (eqn(b, n, "min-inline-size")) return PR_MINW;
+    if (eqn(b, n, "max-block-size")) return PR_MAXH; if (eqn(b, n, "max-inline-size")) return PR_MAXW;
+    if (eqn(b, n, "inset-inline-start")) return PR_LEFT; if (eqn(b, n, "inset-inline-end")) return PR_RIGHT;
+    if (eqn(b, n, "inset-block-start")) return PR_TOP; if (eqn(b, n, "inset-block-end")) return PR_BOTTOM;
+    if (eqn(b, n, "border-inline-start")) return PR_BL; if (eqn(b, n, "border-inline-end")) return PR_BR;
+    if (eqn(b, n, "border-block-start")) return PR_BT; if (eqn(b, n, "border-block-end")) return PR_BB;
     if (eqn(b, n, "grid-row-gap")) return PR_ROWGAP;
     if (eqn(b, n, "grid-column-gap")) return PR_COLGAP;
     if (eqn(b, n, "word-wrap") || eqn(b, n, "overflow-wrap")) return PR_WORDBREAK;
@@ -254,6 +262,7 @@ static int parse_compound(const char *s, int n, int *spec, struct compound *c) {
     }
     return 1;
 }
+extern const char *rc_base; void web_resolve_base(const char *href, const char *base, char *out);
 static void parse_decls(const char *s, int n, int *d0, int *nd) {
     *d0 = nde; *nd = 0;
     int i = 0;
@@ -279,6 +288,22 @@ static void parse_decls(const char *s, int n, int *d0, int *nd) {
         d->prop = pid; d->imp = (u8)imp;
         d->name = custom ? tx_put(s + p0, p1 - p0) : 0; d->nl = custom ? p1 - p0 : 0;
         d->val = tx_put(s + v0, v1 - v0); d->vl = v1 - v0;
+        if (rc_base && v1 - v0 < 3000) {                           // url() relativas: se resuelven ya, con la dirección de la hoja
+            int has = 0; for (int k = v0; k + 4 < v1; k++) if (s[k] == 'u' && s[k + 1] == 'r' && s[k + 2] == 'l' && s[k + 3] == '(') { has = 1; break; }
+            if (has) { static char ob[6000]; int o = 0;
+                for (int k = v0; k < v1 && o < 5600; ) {
+                    if (k + 4 < v1 && s[k] == 'u' && s[k + 1] == 'r' && s[k + 2] == 'l' && s[k + 3] == '(') {
+                        int a = k + 4; while (a < v1 && is_sp(s[a])) a++; char qq = 0; if (a < v1 && (s[a] == '"' || s[a] == '\'')) qq = s[a++];
+                        int b = a; while (b < v1 && (qq ? s[b] != qq : s[b] != ')')) b++;
+                        int rel = b - a > 0 && b - a < 290 && !starts(s + a, b - a, "data:") && !starts(s + a, b - a, "http:") && !starts(s + a, b - a, "https:") && !(b - a > 1 && s[a] == '/' && s[a + 1] == '/') && s[a] != '#';
+                        if (rel) { char u[300], ab[300]; int l = 0; for (int z = a; z < b; z++) u[l++] = s[z]; u[l] = 0; web_resolve_base(u, rc_base, ab);
+                            const char *pre = "url(\""; for (int z = 0; pre[z]; z++) ob[o++] = pre[z]; for (int z = 0; ab[z] && o < 5900; z++) ob[o++] = ab[z]; ob[o++] = '"';
+                            k = b; if (qq && k < v1) k++; continue; }
+                    }
+                    ob[o++] = s[k++];
+                }
+                d->val = tx_put(ob, o); d->vl = o; }
+        }
     }
 }
 static float g_vw = 1280, g_vh = 800;
@@ -956,8 +981,6 @@ static int bg_image_url(const char *v, int n) {             // url(...) -> image
         if (starts(v + a, b - a, "data:")) { extern int web_img_slot_data(const char *d, int len, int aw, int ah); return starts(v + a, b - a, "data:image/") ? web_img_slot_data(v + a, b - a, 0, 0) : -1; }
         if (b - a > 290) return -1;
         char u[300], abs[300]; int l = 0; for (int k = a; k < b; k++) u[l++] = v[k]; u[l] = 0;
-        int dot = 0; for (int k = 0; k < l; k++) if (u[k] == '.') dot = k;
-        if (l - dot <= 5 && (starts(u + dot, l - dot, ".svg"))) return -1;
         if (rc_base) web_resolve_base(u, rc_base, abs); else web_resolve(u, abs);
         return web_img_slot(abs, 0, 0);
     }
@@ -1269,7 +1292,9 @@ static void apply(struct cstyle *s, const struct cstyle *ps, int p, const char *
             while (i < n && v[i] != q) {
                 while (i < n && v[i] == ' ') i++;
                 if (i >= n || v[i] == q) break;
-                int a = i; while (i < n && v[i] != ' ' && v[i] != q) i++;
+                int a = i;                                   // «a.b» minificado = «a . b»: los puntos son celdas vacías
+                if (v[i] == '.') { while (i < n && v[i] == '.') i++; }
+                else while (i < n && v[i] != ' ' && v[i] != q && v[i] != '.') i++;
                 if (col < 8) s->areas[s->narows][col++] = (v[a] == '.' ? 0 : hashs(v + a, i - a));
             }
             if (col > s->nacols) s->nacols = (u8)col;

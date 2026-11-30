@@ -1247,8 +1247,7 @@ static int pick_src(int n, char *out) {
         if (srcset_pick(ss, sizes_px(rh_attr(n, "sizes"), vw), tmp, sizeof tmp)) best = tmp;
     }
     if (!best) return 0;
-    int l = ustrlen(best);
-    if (l > 4 && ieq(best + l - 4, ".svg", 4)) return 0;
+    (void)0;
     resolve_href(best, out);
     return 1;
 }
@@ -2312,6 +2311,26 @@ static void img_store(int id, const u32 *px, int w, int h) {
     m->px = q; m->pw = tw; m->ph = th; m->w = w; m->h = h; m->state = 2; img_bytes += (long)tw * th * 4;
     relayout_pending = 1;
 }
+static int has_sub_n(const char *h, int n, const char *x) { int l = 0; while (x[l]) l++; for (int i = 0; i + l <= n; i++) { int k = 0; while (k < l && h[i + k] == x[k]) k++; if (k == l) return 1; } return 0; }
+// SVG (logos e iconos): se dibuja con el mismo pintor que los <svg> de la página, al tamaño en que se va a ver
+int rp_svg_size(const char *t, int n, float *w, float *h); int rp_svg_raster(const char *t, int n, int w, int h, u32 *px);
+static int img_svg(int id, const char *t, int n) {
+    int k = 0; while (k < n && k < 512 && (t[k] == ' ' || t[k] == '\n' || t[k] == '\r' || t[k] == '\t' || (u8)t[k] == 0xEF || (u8)t[k] == 0xBB || (u8)t[k] == 0xBF)) k++;
+    if (k >= n || t[k] != '<' || !has_sub_n(t, n < 4096 ? n : 4096, "<svg")) return 0;
+    float w, h; if (!rp_svg_size(t, n, &w, &h) || w <= 0 || h <= 0) return 0;
+    struct pimg *m = &imgs[id];
+    int dw, dh; img_disp(id, &dw, &dh);
+    float sc = 2;                                              // sin tamaño conocido: al doble para que no se vea borroso
+    if (dw > 0 && dh > 0) { float a = dw / w, b = dh / h; sc = a > b ? a : b; }
+    int pw = (int)(w * sc + 0.5f), ph = (int)(h * sc + 0.5f);
+    while ((pw > 2000 || ph > 2000) && sc > 0.05f) { sc *= 0.7f; pw = (int)(w * sc + 0.5f); ph = (int)(h * sc + 0.5f); }
+    if (pw < 1) pw = 1; if (ph < 1) ph = 1;
+    u32 *px = malloc((unsigned long)pw * ph * 4); if (!px) return 0;
+    if (!rp_svg_raster(t, n, pw, ph, px)) { free(px); return 0; }
+    m->px = px; m->pw = pw; m->ph = ph; m->w = (int)(w + 0.5f); m->h = (int)(h + 0.5f); m->state = 2; img_bytes += (long)pw * ph * 4;
+    relayout_pending = 1;
+    return 1;
+}
 static void img_ready(int id, struct fetch *f) {
     struct pimg *m = &imgs[id];
     int w = 0, h = 0, alpha = 0; unsigned *px = 0;
@@ -2320,7 +2339,7 @@ static void img_ready(int id, struct fetch *f) {
         // formato que stb no lee: el decodificador propio de Bega
         u64 mark = img_arena_mark(); struct image im;
         if (px) bimg_free(px);
-        if (img_decode(f->body, f->blen, &im) || !im.px || im.w <= 0) { img_arena_back(mark); m->state = 3; return; }
+        if (img_decode(f->body, f->blen, &im) || !im.px || im.w <= 0) { img_arena_back(mark); if (!img_svg(id, (const char *)f->body, f->blen)) m->state = 3; return; }
         img_store(id, im.px, im.w, im.h);
         img_arena_back(mark);
         return;

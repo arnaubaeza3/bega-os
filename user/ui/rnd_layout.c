@@ -555,7 +555,7 @@ static float block_flow(int n, float cx, float cy, float cw, float ch_def, float
                 float l, rr;
                 for (int guard = 0; guard < 50; guard++) {
                     float_edges(fy, oh, cx, cx + cw, &l, &rr);
-                    if (rr - l >= ow || (l == cx && rr == cx + cw)) break;
+                    if (rr - l + 0.75f >= ow || (l == cx && rr == cx + cw)) break;          // medio píxel de margen por los redondeos
                     float ny = 1e9f; for (int i = 0; i < nfl; i++) if (FL[i].y + FL[i].h > fy && FL[i].y + FL[i].h < ny) ny = FL[i].y + FL[i].h;
                     if (ny >= 1e9f) break;
                     fy = ny;

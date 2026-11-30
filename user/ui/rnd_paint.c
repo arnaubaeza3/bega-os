@@ -51,7 +51,8 @@ static void box_paint(int n, float x, float y, float w, float h, int layer, int 
         }
         if (gw >= 0.5f && gh >= 0.5f) { struct ditem *d = add(DI_GRAD, gx, gy, gw, gh, layer, clip, fixed); if (d) { d->col = fade(s->grad0, op); d->col2 = fade(s->grad1, op); d->r = s->bgsz_len ? 0 : r; d->bw = s->grad_angle; } }
     }
-    if (s->bgimg >= 0) { struct ditem *d = add(DI_IMG, x, y, w, h, layer, clip, fixed); if (d) { d->b = s->bgimg; d->c = 10 + s->bgsize; d->r = r; d->col = (u32)(s->bgposx * 100) << 8 | (u32)(s->bgposy * 100); d->col2 = s->bgrep;
+    if (s->bgimg >= 0) { struct ditem *d = add(DI_IMG, x, y, w, h, layer, clip, fixed); if (d) { d->b = s->bgimg; d->c = 10 + s->bgsize;
+        if (!s->bgsize && s->bgsz_len) { d->c = 14; d->uw = s->bgsw.k == LK_AUTO ? -1 : s->bgsw.px + s->bgsw.pct * w / 100; d->bw = s->bgsh.k == LK_AUTO ? -1 : s->bgsh.px + s->bgsh.pct * h / 100; }   // background-size: 120px 40px d->r = r; d->col = (u32)(s->bgposx * 100) << 8 | (u32)(s->bgposy * 100); d->col2 = s->bgrep;
         if (s->bgp_px) { d->col = 0x80000000u | (u32)((int)s->bgpx & 0x7FFF) << 15 | (u32)((int)s->bgpy & 0x7FFF); } } }
     float b[4]; int any = 0; for (int i = 0; i < 4; i++) { b[i] = bwd(s, i); if (b[i] > 0 && (s->bcol[i] >> 24)) any = 1; }
     if (any) {
@@ -224,7 +225,7 @@ static void gradient(Surf *s, int x, int y, int w, int h, u32 c0, u32 c1, float 
         else blend(s, x + i, y, 1, h, rgb, (int)a);
     }
 }
-static void draw_img(Surf *s, int dx, int dy, int dw, int dh, int id, int fit, int radius, u32 pos, int rep) {
+static void draw_img(Surf *s, int dx, int dy, int dw, int dh, int id, int fit, int radius, u32 pos, int rep, float ew, float eh) {
     int iw, ih;
     if (dw <= 0 || dh <= 0 || !web_img_size(id, &iw, &ih) || iw <= 0 || ih <= 0) return;
     int tw = dw, th = dh, ox = 0, oy = 0;
@@ -234,6 +235,7 @@ static void draw_img(Surf *s, int dx, int dy, int dw, int dh, int id, int fit, i
         if (m == 1) { if ((long)iw * dh > (long)ih * dw) { th = dh; tw = iw * dh / ih; } else { tw = dw; th = ih * dw / iw; } }
         else if (m == 2) { if ((long)iw * dh > (long)ih * dw) { tw = dw; th = ih * dw / iw; } else { th = dh; tw = iw * dh / ih; } }
         else if (m == 3) { tw = dw; th = dh; }
+        else if (m == 4) { if (ew > 0 && eh > 0) { tw = (int)(ew + 0.5f); th = (int)(eh + 0.5f); } else if (ew > 0) { tw = (int)(ew + 0.5f); th = (int)((float)ih * ew / iw + 0.5f); } else if (eh > 0) { th = (int)(eh + 0.5f); tw = (int)((float)iw * eh / ih + 0.5f); } else { tw = iw; th = ih; } if (tw < 1) tw = 1; if (th < 1) th = 1; }
         else { tw = iw; th = ih; }
         ox = (int)((dw - tw) * px); oy = (int)((dh - th) * py);
         if (pos & 0x80000000u) {                               // posición en píxeles (sprites): se recorta a la caja
@@ -247,7 +249,7 @@ static void draw_img(Surf *s, int dx, int dy, int dw, int dh, int id, int fit, i
                 return;
             }
         }
-        if (m == 0 && rep && tw > 0 && th > 0 && (tw < dw || th < dh)) {   // mosaico
+        if ((m == 0 || m == 4) && rep && tw > 0 && th > 0 && (tw < dw || th < dh)) {   // mosaico
             const u32 *p = web_img_scaled(id, tw, th); if (!p) return;
             Surf src; s_init(&src, (u32 *)p, tw, th, tw);
             for (int yy = 0; yy < dh; yy += th) for (int xx = 0; xx < dw; xx += tw) {
@@ -451,11 +453,16 @@ static void parse_path(const char *d) {
     }
 }
 static float attrf(int n, const char *a, float def) { const char *v = rh_attr(n, a); if (!v || !v[0]) return def; int i = 0; float x = pnum(v, &i); if (v[i] == '%') return def; return x; }
+static char svcls[96][40], svcls_val[96][40]; static u8 svcls_kind[96]; static int nsvcls;   // clases del <style> de un SVG externo
+static int strncmp_(const char *a, const char *b, int n) { for (int i = 0; i < n; i++) { if (a[i] != b[i]) return 1; if (!a[i]) return 1; } return 0; }
+static int strlen_(const char *s) { int l = 0; while (s[l]) l++; return l; }
 static int svg_color(int n, const char *name, u32 cur, u32 *out, u32 inherited, int *has) {
     const char *v = rh_attr(n, name);
     // también en style="fill:..."
     static char tmp[64];
     if (!v) { const char *st = rh_attr(n, "style"); if (st) { int l = 0; while (name[l]) l++; for (int i = 0; st[i]; i++) { int m = 1; for (int k = 0; k < l; k++) if (st[i + k] != name[k]) { m = 0; break; } if (m && st[i + l] == ':') { int a = i + l + 1, b = a; while (st[b] && st[b] != ';') b++; int k = 0; while (a < b && k < 63) tmp[k++] = st[a++]; tmp[k] = 0; v = tmp; break; } } } }
+    if (!v && nsvcls) { const char *cl = rh_attr(n, "class"); if (cl) for (int i = 0; cl[i]; ) { while (cl[i] == ' ') i++; int a = i; while (cl[i] && cl[i] != ' ') i++;   // <style>.cls-1{fill:…}</style> del propio SVG
+            for (int k = 0; k < nsvcls; k++) if ((name[0] == 'f') == (svcls_kind[k] == 0) && (int)strlen_(svcls[k]) == i - a) { int m = 1; for (int z = 0; z < i - a; z++) if (svcls[k][z] != cl[a + z]) { m = 0; break; } if (m) { v = svcls_val[k]; break; } } if (v) break; } }
     if (v) { const char *t = v; while (*t == ' ') t++; if (!*t) v = 0; }     // fill="" no cuenta
     *has = v != 0;
     if (!v) { *out = inherited; return 1; }
@@ -504,7 +511,7 @@ static void apply_transform(int n) {
         i = t[k] ? k + 1 : k;
     }
 }
-static u32 *svg_px; static u8 *svg_mask; static int svg_w, svg_h;
+static u32 *svg_px; static u8 *svg_mask; static int svg_w, svg_h; static float vp_w = 300, vp_h = 150;   // vp: el hueco del <svg> actual en sus unidades
 static void svg_shape_done(u32 fill, u32 stroke, float sw, int evenodd) {
     if (!ncont) return;
     long n = (long)svg_w * svg_h;
@@ -580,13 +587,43 @@ static void svg_node(int n, u32 cur, u32 fill, u32 stroke, float sw, int depth) 
     }
     if (t == T_G || t == T_SVG || t == T_A || (t == T_SYMBOL && depth == 0) || t == T_OTHER) {
         for (int c2 = r->first; c2 >= 0; c2 = R.n[c2].next) if (R.n[c2].type == N_ELEM) {
-            if (R.n[c2].tag == T_SVG) {                     // svg anidado
+            if (R.n[c2].tag == T_SVG) {                     // svg anidado: su viewBox se encaja en el hueco (por defecto todo el del padre)
                 float x = attrf(c2, "x", 0), y = attrf(c2, "y", 0); struct mat s2 = M; struct mat tm = { 1, 0, 0, 1, x, y }; mat_mul(&M, tm);
-                svg_node(c2, cur, fill, stroke, sw, depth + 1); M = s2;
+                float ow = vp_w, oh = vp_h;
+                const char *wa = rh_attr(c2, "width"), *ha = rh_attr(c2, "height");
+                float nw = wa && wa[0] ? attrf(c2, "width", 0) : 0, nh = ha && ha[0] ? attrf(c2, "height", 0) : 0;
+                if (wa && strlen_(wa) && wa[strlen_(wa) - 1] == '%') { int z = 0; nw = vp_w * pnum(wa, &z) / 100; }
+                if (ha && strlen_(ha) && ha[strlen_(ha) - 1] == '%') { int z = 0; nh = vp_h * pnum(ha, &z) / 100; }
+                if (nw <= 0) nw = vp_w; if (nh <= 0) nh = vp_h;
+                const char *vb2 = rh_attr(c2, "viewbox");
+                if (vb2) { int z = 0; float v0 = pnum(vb2, &z), v1 = pnum(vb2, &z), v2 = pnum(vb2, &z), v3 = pnum(vb2, &z);
+                    if (v2 > 0 && v3 > 0 && nw > 0 && nh > 0) { const char *par = rh_attr(c2, "preserveaspectratio"); float sx = nw / v2, sy = nh / v3;
+                        struct mat vm; if (par && par[0] == 'n') { vm.a = sx; vm.b = 0; vm.c = 0; vm.d = sy; vm.e = -v0 * sx; vm.f = -v1 * sy; }
+                        else { float sc = sx < sy ? sx : sy; vm.a = vm.d = sc; vm.b = vm.c = 0; vm.e = -v0 * sc + (nw - v2 * sc) / 2; vm.f = -v1 * sc + (nh - v3 * sc) / 2; }
+                        mat_mul(&M, vm); vp_w = v2; vp_h = v3; } }
+                else { vp_w = nw; vp_h = nh; }
+                svg_node(c2, cur, fill, stroke, sw, depth + 1); M = s2; vp_w = ow; vp_h = oh;
             } else svg_node(c2, cur, fill, stroke, sw, depth + 1);
         }
     }
     M = save;
+}
+static void svcls_collect(int root) {          // clases de los <style> dentro del SVG: .a,.b{fill:#123;stroke:…}
+    int end = root + 1; { int p = root; while (p >= 0 && R.n[p].next < 0) p = R.n[p].parent; end = p >= 0 ? R.n[p].next : R.nn; if (end < 0 || end > R.nn) end = R.nn; }
+    for (int q = root; q < end; q++) if (R.n[q].type == N_ELEM && R.n[q].tag == T_STYLE) for (int c = R.n[q].first; c >= 0; c = R.n[c].next) if (R.n[c].type == N_TEXT) {
+            const char *st = R.sp + R.n[c].text; int L = R.n[c].tlen;
+            for (int a = 0; a < L; ) {
+                int b = a; while (b < L && st[b] != '{') b++; if (b >= L) break;
+                int e = b; while (e < L && st[e] != '}') e++;
+                char fillv[40] = "", strokev[40] = "";
+                for (int k = b + 1; k < e; k++) { const char *d = st + k;
+                    int isf = !strncmp_(d, "fill:", 5), iss = !strncmp_(d, "stroke:", 7);
+                    if ((isf || iss) && (k == b + 1 || st[k - 1] == ';' || is_sp(st[k - 1]) || st[k - 1] == '{')) { int z = k + (isf ? 5 : 7), o = 0; char *dst = isf ? fillv : strokev; while (z < e && st[z] != ';' && o < 39) dst[o++] = st[z++]; dst[o] = 0; } }
+                for (int k = a; k < b; ) { while (k < b && (is_sp(st[k]) || st[k] == ',')) k++; if (k >= b) break; int s0 = k; while (k < b && st[k] != ',' && !is_sp(st[k])) k++;
+                    if (st[s0] == '.' && nsvcls < 95) { for (int kind = 0; kind < 2; kind++) { const char *val = kind ? strokev : fillv; if (!val[0] || nsvcls >= 95) continue; int o = 0; for (int z = s0 + 1; z < k && o < 39; z++) svcls[nsvcls][o++] = st[z]; svcls[nsvcls][o] = 0; for (o = 0; val[o]; o++) svcls_val[nsvcls][o] = val[o]; svcls_val[nsvcls][o] = 0; svcls_kind[nsvcls] = (u8)kind; nsvcls++; } } }
+                a = e + 1;
+            }
+        }
 }
 // caché de SVG ya dibujados
 struct svgc { int node, w, h; u32 col; u32 *px; };
@@ -601,8 +638,9 @@ static const u32 *svg_render(int node, int w, int h, u32 cur) {
     // viewBox -> caja
     const char *vb = rh_attr(node, "viewbox");
     M.a = 1; M.b = 0; M.c = 0; M.d = 1; M.e = 0; M.f = 0;
+    vp_w = (float)w; vp_h = (float)h;
     if (vb) { int i = 0; float v0 = pnum(vb, &i), v1 = pnum(vb, &i), v2 = pnum(vb, &i), v3 = pnum(vb, &i);
-        if (v2 > 0 && v3 > 0) { const char *par = rh_attr(node, "preserveaspectratio"); float sx = w / v2, sy = h / v3;
+        if (v2 > 0 && v3 > 0) { vp_w = v2; vp_h = v3; const char *par = rh_attr(node, "preserveaspectratio"); float sx = w / v2, sy = h / v3;
             if (par && par[0] == 'n') { M.a = sx; M.d = sy; M.e = -v0 * sx; M.f = -v1 * sy; }
             else { float sc = sx < sy ? sx : sy; M.a = M.d = sc; M.e = -v0 * sc + (w - v2 * sc) / 2; M.f = -v1 * sc + (h - v3 * sc) / 2; } } }
     else {
@@ -618,11 +656,66 @@ static const u32 *svg_render(int node, int w, int h, u32 cur) {
         for (int p = R.n[node].parent, k = 0; !has && p >= 0 && k < 6; p = R.n[p].parent, k++) { if (R.n[p].type != N_ELEM || !rh_attr(p, "style")) continue;
             u32 pc = R.cs[R.n[p].st].color | 0xFF000000; svg_color(p, "fill", pc, &c, 0xFF000000, &has); if (has) deffill = c; } }
     (void)s;
+    nsvcls = 0; svcls_collect(node);
     svg_node(node, cur, deffill, 0, 1, 0);
+    nsvcls = 0;
     free(mask);
     if (nsvc >= 256) { free(SVC[svc_gen].px); SVC[svc_gen].node = -1; nsvc--; for (int i = svc_gen; i < nsvc; i++) SVC[i] = SVC[i + 1]; }
     SVC[nsvc].node = node; SVC[nsvc].w = w; SVC[nsvc].h = h; SVC[nsvc].col = cur; SVC[nsvc].px = px; nsvc++;
     return px;
+}
+
+int rp_svg_dbg;
+// ---------------- SVG externo (<img src=…svg>, url(…svg) en CSS) ----------------
+extern void rh_swap_out(void); extern void rh_swap_in(void);
+static float svg_len(const char *v) { if (!v) return 0; int i = 0; float x = pnum(v, &i); if (v[i] == '%') return 0; if (v[i] == 'e' && v[i + 1] == 'm') x *= 16; return x; }
+// tamaño propio del SVG: width/height del <svg> o su viewBox (si no, 300×150 como Chrome)
+int rp_svg_size(const char *t, int n, float *w, float *h) {
+    int i = 0; for (; i + 4 < n; i++) if (t[i] == '<' && (t[i + 1] | 32) == 's' && (t[i + 2] | 32) == 'v' && (t[i + 3] | 32) == 'g' && (t[i + 4] == ' ' || t[i + 4] == '\n' || t[i + 4] == '\t' || t[i + 4] == '>' || t[i + 4] == '\r')) break;
+    if (i + 4 >= n) return 0;
+    int e = i; while (e < n && t[e] != '>') e++;
+    char tag[1024]; int l = e - i < 1023 ? e - i : 1023; for (int k = 0; k < l; k++) tag[k] = t[i + k]; tag[l] = 0;
+    float aw = 0, ah = 0, vw = 0, vh = 0;
+    for (int k = 0; tag[k]; k++) {
+        if ((k == 0 || tag[k - 1] == ' ' || tag[k - 1] == '\n' || tag[k - 1] == '\t')) {
+            const char *a = tag + k; int q;
+            if (!strncmp_(a, "width=", 6)) { q = 6; if (a[q] == '"' || a[q] == '\'') q++; aw = svg_len(a + q); }
+            else if (!strncmp_(a, "height=", 7)) { q = 7; if (a[q] == '"' || a[q] == '\'') q++; ah = svg_len(a + q); }
+            else if (!strncmp_(a, "viewBox=", 8) || !strncmp_(a, "viewbox=", 8)) { q = 8; if (a[q] == '"' || a[q] == '\'') q++; int z = 0; const char *vb = a + q; pnum(vb, &z); pnum(vb, &z); vw = pnum(vb, &z); vh = pnum(vb, &z); }
+        }
+    }
+    if (aw > 0 && ah > 0) { *w = aw; *h = ah; }
+    else if (vw > 0 && vh > 0) { if (aw > 0) { *w = aw; *h = aw * vh / vw; } else if (ah > 0) { *h = ah; *w = ah * vw / vh; } else { *w = vw; *h = vh; } }
+    else { *w = 300; *h = 150; }
+    return 1;
+}
+// dibuja el SVG (texto) en px (w×h, ARGB). 1 si ha ido bien.
+int rp_svg_raster(const char *t, int n, int w, int h, u32 *px) {
+    if (w <= 0 || h <= 0 || w > 2400 || h > 2400) return 0;
+    u8 *mask = malloc((unsigned long)w * h); if (!mask) return 0;
+    rh_swap_out();
+    int ok = 0;
+    rh_parse(t, n);
+    int root = -1; for (int q = 0; q < R.nn; q++) if (R.n[q].type == N_ELEM && R.n[q].tag == T_SVG) { root = q; break; }
+    if (root >= 0) {
+        nsvcls = 0; svcls_collect(root);
+        for (long i = 0; i < (long)w * h; i++) px[i] = 0;
+        svg_px = px; svg_mask = mask; svg_w = w; svg_h = h;
+        M.a = 1; M.b = 0; M.c = 0; M.d = 1; M.e = 0; M.f = 0;
+        const char *vb = rh_attr(root, "viewbox"); vp_w = (float)w; vp_h = (float)h;
+        if (vb) { int i = 0; float v0 = pnum(vb, &i), v1 = pnum(vb, &i), v2 = pnum(vb, &i), v3 = pnum(vb, &i);
+            if (v2 > 0 && v3 > 0) { vp_w = v2; vp_h = v3; const char *par = rh_attr(root, "preserveaspectratio"); float sx = w / v2, sy = h / v3;
+                if (par && par[0] == 'n') { M.a = sx; M.d = sy; M.e = -v0 * sx; M.f = -v1 * sy; }
+                else { float sc = sx < sy ? sx : sy; M.a = M.d = sc; M.e = -v0 * sc + (w - v2 * sc) / 2; M.f = -v1 * sc + (h - v3 * sc) / 2; } } }
+        else { float aw = attrf(root, "width", 0), ah = attrf(root, "height", 0); if (aw > 0 && ah > 0) { M.a = w / aw; M.d = h / ah; } }
+        sp_reset();
+        u32 deffill = 0xFF000000; { int has; u32 c; svg_color(root, "fill", 0xFF000000, &c, 0xFF000000, &has); if (has) deffill = c; }
+        svg_node(root, 0xFF000000, deffill, 0, 1, 0);
+        nsvcls = 0; ok = 1;
+    }
+    rh_swap_in();
+    free(mask);
+    return ok;
 }
 void rp_svg_reset(void) { for (int i = 0; i < nsvc; i++) free(SVC[i].px); nsvc = 0; }
 
@@ -810,7 +903,7 @@ void rp_draw(Surf *s, int ox, int oy, int scroll, int vh, int hover, int focus, 
         case DI_SHADOW: { int a = (int)(d->col >> 24); int bl = (int)d->bw; if (bl < 2) { rrect_a(s, x, y, w, h, (int)d->r, d->col); break; }
             shadow(s, x + bl / 2, y + bl / 2, w - bl, h - bl, (int)d->r, bl, a > 120 ? 120 : a); break; }
         case DI_BORDER: draw_border(s, d, x, y, w, h); break;
-        case DI_IMG: draw_img(s, x, y, w, h, d->b, d->c, (int)d->r, d->col, (int)d->col2); break;
+        case DI_IMG: draw_img(s, x, y, w, h, d->b, d->c, (int)d->r, d->col, (int)d->col2, d->c == 14 ? d->uw : 0, d->c == 14 ? d->bw : 0); break;
         case DI_TEXT: {
             const char *t = R.sp + d->col2;
             if (i == hl_item && hl_off + hl_len <= d->b) {          // lo encontrado: resaltado en amarillo

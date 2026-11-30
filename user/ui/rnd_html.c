@@ -370,3 +370,22 @@ void rh_unpseudo(void) {                   // quitar los ::before/::after de un 
     }
     R.nn = R.nbase;
 }
+
+// Para dibujar un SVG externo (logo en <img src=…svg> o en un fondo CSS) se usa el mismo analizador
+// con un árbol aparte: se guarda el de la página y luego se devuelve tal cual.
+struct rh_saved { struct rnd r; int tagstr[T_COUNT]; int quirks, head, in_svg, doc_utf, nstk, body_started; };
+static struct rh_saved rh_sv; static int rh_swapped;
+void rh_swap_out(void) {
+    if (rh_swapped) return;
+    rh_sv.r = R; for (int i = 0; i < T_COUNT; i++) rh_sv.tagstr[i] = tagstr[i];
+    rh_sv.quirks = quirks; rh_sv.head = head; rh_sv.in_svg = in_svg; rh_sv.doc_utf = doc_utf; rh_sv.nstk = nstk; rh_sv.body_started = body_started;
+    char *z = (char *)&R; for (unsigned i = 0; i < sizeof R; i++) z[i] = 0;
+    rh_swapped = 1;
+}
+void rh_swap_in(void) {
+    if (!rh_swapped) return;
+    free(R.n); free(R.at); free(R.sp); free(R.cs); free(R.d); free(R.fr);
+    R = rh_sv.r; for (int i = 0; i < T_COUNT; i++) tagstr[i] = rh_sv.tagstr[i];
+    quirks = rh_sv.quirks; head = rh_sv.head; in_svg = rh_sv.in_svg; doc_utf = rh_sv.doc_utf; nstk = rh_sv.nstk; body_started = rh_sv.body_started;
+    rh_swapped = 0;
+}
