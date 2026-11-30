@@ -1333,6 +1333,21 @@ The browser gets much closer to Chrome on everyday sites (Notion, MDN, the UAB s
 - SVG as an image and as a background, at its real size.
 - Up to 72 stylesheets per page (Notion uses about 60).
 
+### Versión 1.17 — Animaciones ✅
+
+## Bega OS 1.17 — Animaciones
+
+Spring physics across the desktop: things arrive quickly, overshoot slightly and settle, as on macOS/iOS.
+
+- **Windows open** from 92% size up to full size, with a spring and a fade (they used to slide up 16 px).
+- **Minimize**: the window shrinks and flies to its icon in the Dock. **Restore**: it comes back out of the Dock with a spring.
+- **Maximize, snap to half or restore**: the window grows or shrinks from its old rectangle to the new one (it used to jump).
+- **Desktop switching** (Ctrl+Alt+1…4): the windows of the old desktop slide out and those of the new one slide in.
+- **Launcher (Ctrl+Space) and system menu** come in with a spring.
+- New shortcut: **Ctrl+Alt+↓** restores a snapped window, or minimizes it if it isn't snapped.
+- Animated windows are drawn once into an image of their own and scaled, with rounded corners and a shadow that follows them.
+- «Menos movimiento» in Settings still turns every animation off.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
