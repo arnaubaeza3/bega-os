@@ -1467,6 +1467,13 @@ Resumen de la 1.1 a la 2.0: navegador con WebAssembly, WebSocket, canvas 2D y CS
 
 - **Arreglado: «No se puede iniciar sesión: JavaScript está bloqueado» en el login de Microsoft.** La página de Microsoft lleva una redirección a `/jsdisabled` dentro de `<noscript>`, pensada solo para navegadores sin JavaScript. Bega sí tiene JavaScript, pero seguía esa redirección igualmente. Ahora Bega ignora las `<meta http-equiv="refresh">` que están dentro de `<noscript>`, `<script>` o `<template>`, igual que Chrome. Las redirecciones normales siguen funcionando.
 
+### Versión 2.0.4 — jQuery y conexiones rechazadas (SSO de la UAB) ✅
+
+- **jQuery ya arranca** (SSO de la UAB y muchas webs más). Bega no tenía `document.implementation`, y jQuery lo usa nada más empezar (`createHTMLDocument`). Fallaba, y luego todo lo demás daba «jQuery is not defined» / «$ is not defined». Ahora existen `createHTMLDocument`, `createDocument`, `createDocumentType` y `hasFeature`. Probado con jQuery 3.7.1: arranca, `$.parseHTML` funciona y se añaden elementos.
+- **Arreglado «Conexión rechazada: el servidor no acepta la conexión»** al pulsar «Identifícate con tu cuenta UAB». El núcleo empezaba siempre los puertos locales en 49152. Al reiniciar Bega se repetían los mismos puertos que en el arranque anterior, y el servidor o el router aún los recordaban y cortaban la conexión. Ahora:
+  - cada conexión usa un puerto al azar que no esté en uso;
+  - si el servidor corta el primer paquete, Bega lo reintenta solo, con otro puerto, hasta dos veces.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
