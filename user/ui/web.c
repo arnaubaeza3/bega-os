@@ -1684,11 +1684,21 @@ static void unwrap_redirect(char *u) {
         ustrcpy(u, t, 300);
     }
 }
-// <meta http-equiv="refresh" content="0; url=..."> en las primeras líneas de la página
+// <meta http-equiv="refresh" content="0; url=..."> en las primeras líneas de la página.
+// Lo que va dentro de <noscript> es para navegadores SIN JavaScript: Bega lo tiene, así que se salta
+// (el login de Microsoft, por ejemplo, lleva ahí una redirección a «/jsdisabled»). Igual con <script> y <template>.
 static int meta_refresh(const char *b, int n, char *out) {
     if (n > 20000) n = 20000;
+    static const char *const SKIP[3] = { "noscript", "script", "template" };
     for (int i = 0; i + 10 < n; i++) {
-        if (b[i] != '<' || !ieq(b + i + 1, "meta", 4)) continue;
+        if (b[i] != '<') continue;
+        int sk = -1; for (int k = 0; k < 3; k++) { int l = ustrlen(SKIP[k]); if (i + 1 + l < n && ieq(b + i + 1, SKIP[k], l) && (b[i + 1 + l] == '>' || b[i + 1 + l] == ' ' || b[i + 1 + l] == '\t' || b[i + 1 + l] == '\n' || b[i + 1 + l] == '\r')) { sk = k; break; } }
+        if (sk >= 0) {                                       // saltar hasta su </...>
+            int l = ustrlen(SKIP[sk]), j = i + 1 + l;
+            while (j + 2 + l < n && !(b[j] == '<' && b[j + 1] == '/' && ieq(b + j + 2, SKIP[sk], l))) j++;
+            i = j; continue;
+        }
+        if (!ieq(b + i + 1, "meta", 4)) continue;
         int e = i; while (e < n && b[e] != '>') e++;
         char he[24], ct[300];
         if (attr(b + i + 1, e - i - 1, "http-equiv", he, 24) && ieq(he, "refresh", 7) && attr(b + i + 1, e - i - 1, "content", ct, 300)) {
