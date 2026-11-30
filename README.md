@@ -13,7 +13,7 @@
   <b><a href="https://github.com/arnaubaeza3/bega-os/releases/latest">⬇️ Descargar la última versión</a></b> ·
   <a href="#probarlo-ya">Probarlo en 2 minutos</a> ·
   <a href="#capturas">Capturas</a> ·
-  <a href="#bega-os-10-de-un-vistazo">Qué trae</a>
+  <a href="#bega-os-20-de-un-vistazo">Qué trae</a>
 </p>
 
 # Bega OS
@@ -58,37 +58,37 @@ Todas son de Bega de verdad, arrancado en una máquina virtual.
 
 ---
 
-## Bega OS 1.0 de un vistazo
+## Bega OS 2.0 de un vistazo
 
-La **1.0** es la primera versión completa: un sistema que se puede usar a diario para lo básico, hecho entero a mano.
+La **2.0** remata el camino que empezó la 1.0: un sistema que se usa a diario, con un navegador capaz de abrir la web de verdad, un asistente con otra cara, animaciones con física y todo lo que hace falta para no perder nada. Todo sigue hecho a mano, sin código de Linux, Windows ni navegadores de otros.
+
+**Lo nuevo desde la 1.0**
+- **Un navegador como los grandes.** Bega Web ejecuta **WebAssembly** (intérprete propio), módulos de JavaScript e import maps, **WebSocket** con TLS, web components con shadow DOM y un **canvas 2D** propio casi idéntico al de Chrome. CSS moderno: `@layer`, `@scope`, `:is()/:where()`, `light-dark()`, grid con áreas y líneas con nombre, `backdrop-filter`. YouTube con controles propios, Notion, Wikipedia, GitHub o el Campus Virtual se ven casi como en Chrome. El motor web va en su propio hilo, así que la pantalla nunca se congela.
+- **Mei, con otra cara.** Una esfera de luz que respira y late al pensar, respuestas cortas y grandes, entiende muletillas y números con letra, y si no sabe algo lo busca en la web. Instala apps, cambia el tema o el brillo y hace copias de seguridad.
+- **Todo se mueve mejor.** Física de muelle en ventanas, Dock, maximizar y escritorios; pantalla de entrada nueva con fondo de cristal y reloj grande; interfaz a 144 Hz; fundido suave al cambiar de tema.
+- **Tienda nueva** con Destacado, Juegos, Herramientas y De serie; las apps de serie se pueden quitar. Juegos y apps nuevas: **Tres en raya** (no pierde nunca) y **Pizarra**.
+- **Claro de día, oscuro de noche.** Tema automático por horas; las webs lo siguen (`prefers-color-scheme`).
+- **Centro de control nuevo**: red, no molestar, sonido, luz nocturna, **brillo** y volumen; avisos **agrupados** por app.
+- **Copias de seguridad**: una al día, hasta 7, con recuperar un archivo suelto o volver a como estaba todo (guardando antes una copia del estado actual).
+- **Arranque rápido y sesión que vuelve**: la interfaz arranca hasta 4 veces antes y tus ventanas reaparecen donde las dejaste.
+- **Más sólido**: renderizador, motor JavaScript y WebAssembly revisados con AddressSanitizer; prueba de horas de navegación con la memoria estable.
+- Al actualizar, Bega te enseña sus **Novedades** (o pídeselas a Mei: «¿qué hay de nuevo?»).
 
 **El sistema por dentro**
-- Micronúcleo propio en C para **x86_64 y ARM64**: memoria virtual de 4 niveles, multinúcleo con colas por núcleo y robo de trabajo, sin tick.
+- Micronúcleo propio en C para **x86_64 y ARM64**: memoria virtual de 4 niveles, multinúcleo con colas por núcleo y robo de trabajo, sin tick, **hilos** por proceso.
 - Todo es un **objeto con permisos** (capabilities): cada app ve solo lo que le dieron; el botón «permisos» de cada ventana lo enseña.
 - Drivers propios: teclado y ratón (PS/2, USB xHCI, virtio), disco NVMe, sonido HD Audio, red Intel e1000e.
-- **Pila de red propia**: DHCP, DNS, TCP y **TLS 1.3** con criptografía hecha desde cero (SHA-2, RSA, ECDSA P-256/P-384) y comprobación de la cadena de certificados hasta las 116 raíces de Mozilla.
+- **Pila de red propia**: DHCP, DNS, TCP y **TLS 1.3** con criptografía hecha desde cero y comprobación de la cadena de certificados hasta las raíces de Mozilla.
+- BegaFS en disco con dos copias que se alternan (si se va la luz a mitad, la otra sigue intacta) y copias de seguridad con suma de comprobación.
 - Protecciones: NX, WP, canario de pila, pilas con guarda, heap verificado; si la interfaz se cae, se vuelve a levantar sola sin perder tus archivos.
 
-**El escritorio**
-- Ventanas con animaciones, encaje a media pantalla, 4 escritorios, **Alt+Tab** y **menú del clic derecho**.
-- **Buscador** (Ctrl+Espacio): apps recientes, archivos, cuentas, instalar juegos y preguntar a Mei.
-- Centro de control, notificaciones, no molestar, luz nocturna, capturas de una zona.
-- **Pantalla de bloqueo** con reloj, avisos que llegan mientras no estás y control de la música.
-- Tema claro y oscuro, colores de acento, **fondo dinámico** que sigue al cielo y fondos con tus fotos.
-- **Accesibilidad**: alto contraste, menos movimiento y cursor grande.
-- Varios usuarios con contraseña, bloqueo automático.
-
 **Las apps**
-- **Bega Web**: navegador propio con pestañas, HTML y CSS, JavaScript (QuickJS), vídeo, marcadores, historial, buscar en la página y candado con el certificado.
-- **Mei**: asistente sin internet: avisos, agenda, música, cuentas, conversiones de unidades, notas, y **recuerda cosas de ti**.
-- **Archivos** (Papelera que restaura, copiar y pegar, ocultos con Ctrl+H), **Fotos**, **Notas**, **Editor**, **Terminal** (con tuberías y redirección), **Música**, **Agenda**, **Reloj**, **Calculadora**, **Monitor** y **Ajustes**.
-- **Tienda** con cinco juegos: Serpiente, 2048, Buscaminas, Bloques y Solitario.
+Bega Web, Mei, Archivos, Fotos, Notas, Editor, Terminal (con tuberías), Música, Agenda, Reloj, Calculadora, Monitor, Ajustes, Copias y la Tienda (Tres en raya, Pizarra, Serpiente, 2048, Buscaminas, Bloques y Solitario).
 
 **Lo que aún no hace** (para ser honestos)
 - No tiene IPv6 ni Wi-Fi; la red es por cable (Intel e1000e) o la de la máquina virtual.
-- El navegador comprueba el certificado de la web principal, pero no el de cada recurso que carga, y no descarga intermedios que falten.
-- Solo claves RSA, P-256 y P-384 (no Ed25519 ni P-521).
-- El disco guardado es pequeño (4 MB) y no hay copia de seguridad fuera del equipo.
+- Los subtítulos de YouTube y algunas fuentes web (woff2) y filtros CSS aún no están.
+- Las copias de seguridad van al mismo disco: protegen de borrar algo sin querer, no de que se rompa el disco.
 - No arranca nativo en Macs con Apple Silicon (sí en máquina virtual).
 
 ---
@@ -108,7 +108,7 @@ Las ideas vienen de sistemas de investigación (seL4, Fuchsia, la familia L4), c
 
 ## Probarlo ya
 
-**Descarga:** la imagen `bega.iso` está en la pestaña **Releases** del repositorio (comprimida en .zip).
+**Descarga:** la imagen está en la pestaña **Releases** del repositorio, comprimida como `bega-2.0.iso.xz` (descomprímela con doble clic en Mac, o con 7-Zip en Windows).
 
 **En tu Mac, la forma fácil:** abre UTM → *Crear nueva VM* → *Virtualizar* → *Otro* → elige `bega.iso` como imagen de arranque → arrancar. Como tu Mac es ARM64, arrancará la versión ARM a velocidad nativa. Contraseña: `bega`. Pon 2 GB de memoria y 4 núcleos en la VM.
 
@@ -1435,6 +1435,16 @@ This version is about not breaking. The web renderer and the JavaScript engine w
   - Los archivos y el búfer del disco piden memoria según la necesitan, en vez de 190 MiB de golpe al arrancar.
 - **La sesión se recupera**: al entrar, tus ventanas vuelven a abrirse donde estaban (escritorio, tamaño, encajadas o minimizadas), también después de apagar.
 - El menú de arranque espera 1 segundo en vez de 2.
+
+### Versión 2.0 — Pulido final y Novedades ✅
+
+**Bega 2.0** cierra el plan que empezó con la 1.0. Lo de esta versión:
+- **Novedades**: al actualizar, Bega enseña en 8 páginas todo lo nuevo desde la 1.0. También con Mei: «¿qué hay de nuevo?».
+- La guía de bienvenida habla ya del tema automático, el brillo, la Tienda nueva y las copias.
+- README nuevo con el resumen de la 2.0.
+- Arreglado: si se abrían las Novedades al entrar, tus ventanas de la sesión anterior no volvían.
+
+Resumen de la 1.1 a la 2.0: navegador con WebAssembly, WebSocket, canvas 2D y CSS moderno, que trabaja en su propio hilo; Mei estilo Siri; animaciones con física de muelle; pantalla de entrada nueva; Tienda nueva; tema automático; centro de control con brillo y avisos agrupados; copias de seguridad; arranque hasta 4 veces más rápido y sesión que se recupera.
 
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
