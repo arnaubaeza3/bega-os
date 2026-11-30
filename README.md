@@ -1515,6 +1515,13 @@ Resumen de la 1.1 a la 2.0: navegador con WebAssembly, WebSocket, canvas 2D y CS
 - Si una tarea de JavaScript falla, las que vienen detrás se siguen ejecutando.
 - Probado en Bega: Caronte se carga entero, con 72 módulos de Moodle y ningún error de JavaScript.
 
+### Versión 2.0.9 — Clics y desplazamiento en Moodle ✅
+
+- **Los clics en Caronte (Moodle) vuelven a funcionar.** Bega le decía a la página que se había pulsado la caja de fuera (el título de la categoría) en vez del enlace de dentro, así que el enlace no se abría. Ahora el clic va a lo que de verdad hay bajo el ratón, aunque sea un enlace en medio de una línea de texto.
+- **Lo que hace una página al pulsar ya no se corta a los 2 segundos.** En un ordenador lento, el código de Moodle para un clic se pasaba de tiempo y Bega lo paraba a medias. Ahora un clic o una tecla tienen hasta 10 segundos; pasar el ratón por encima sigue limitado a 2.
+- **Las páginas con `html` y `body` a `height: 100%` ya se desplazan hasta el final.** Bega creía que la página medía lo que la ventana (Moodle y muchos temas de Bootstrap), y no dejaba bajar. Ahora cuenta hasta lo más bajo que llega el contenido.
+- Probado en Bega: en Caronte, «DEGREE IN ARTIFICIAL INTELLIGENCE» abre la categoría con sus asignaturas.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
