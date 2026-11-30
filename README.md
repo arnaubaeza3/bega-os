@@ -1203,6 +1203,13 @@ Tercera versión de **pulido**, a partir de un fallo de las pruebas de la 0.97:
 - `<img>` avisa con `load` al JavaScript (logos y miniaturas que esperaban a cargar para verse).
 - YouTube: el reproductor dentro de la página manda siempre la cabecera que pide YouTube (arreglado el «Error 153» cuando YouTube pide un captcha antes).
 
+### Versión 1.9 — Bega OS 1.9 — Fluidez II: el navegador en su propio hilo ✅
+
+- **El navegador va en su propio hilo**: cargar páginas, ejecutar su JavaScript, maquetar, decodificar imágenes y mover el vídeo lo hace ahora un hilo aparte, en otro procesador. La interfaz (ratón, ventanas, dock, animaciones) ya no espera a la web.
+- Si el navegador está ocupado (un script enorme o una maquetación grande), su ventana enseña la última imagen de la página y **los clics, las teclas y la rueda se guardan** y se le pasan en cuanto termina: no se pierde nada.
+- Seguridad entre hilos: los archivos (escribir, crear, guardar), el sonido y las zonas a redibujar tienen su propio cerrojo.
+- JavaScript: `error.stack` acepta cualquier valor, como en Chrome (Twitch y otras webs lo usaban y fallaban).
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
