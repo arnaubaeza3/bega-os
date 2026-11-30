@@ -281,17 +281,31 @@ static int feed_next(void) {
 }
 static void resolve_seek_v(void);
 // Imagen del instante t (en ms). Avanza decodificando lo necesario (sin convertir las que se saltan).
-const unsigned *bv_at(int t_ms, int *done) {
+static const unsigned *at_n(int t_ms, int *done, int maxn);
+const unsigned *bv_at(int t_ms, int *done) { return at_n(t_ms, done, 600); }
+// Como bv_at, pero decodifica como mucho maxn imágenes (para hacerlo a trozos desde otro hilo).
+// Devuelve 1 en *more si aún va por detrás de t.
+int bv_pts(void) { return (int)ypts; }
+const unsigned *bv_frame(void) { if (frame_dirty) to_rgb(); return frame_buf; }
+int bv_frame_ready(void) { return frame_buf && !frame_dirty; }
+const unsigned *bv_at_n(int t_ms, int *done, int maxn, int *more) {
+    const unsigned *r = at_n(t_ms, done, maxn);
+    *more = dec && !mse_wait && !nomore && (!have_next || npts <= t_ms) && seek_v < 0 && ypts < t_ms - 40;
+    return r;
+}
+
+static const unsigned *at_n(int t_ms, int *done, int maxn) {
     *done = 0; mse_wait = 0;
     if (mse && seek_v >= 0) resolve_seek_v();
     if (mse && seek_v >= 0) { mse_wait = 1; return frame_buf; }
     if (!dec) { *done = !mse; return frame_buf; }
-    for (int guard = 0; guard < 600; guard++) {
+    int guard = 0;
+    for (; guard < maxn; guard++) {
         if (!fetch_next()) break;
         if (npts > t_ms && yuv && !force_first) break;
         promote(); force_first = 0;
     }
-    if (frame_dirty) to_rgb();
+    if (frame_dirty && (guard < maxn || maxn >= 600 || ypts >= t_ms - 60)) to_rgb();   // si aún va por detrás, no se convierte
     *done = nomore && !have_next;
     return frame_buf;
 }

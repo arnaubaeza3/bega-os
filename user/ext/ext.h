@@ -14,6 +14,8 @@ void bimg_free(void *p);
 // Vídeo MP4 (H.264 Baseline)
 int  bv_open(const unsigned char *d, long n, int *w, int *h, int *nframes, int *dur_ms);
 const unsigned *bv_at(int t_ms, int *done);       // imagen del instante t (avanza en orden)
+const unsigned *bv_at_n(int t_ms, int *done, int maxn, int *more);   // igual, a trozos
+int bv_pts(void); int bv_frame_ready(void); const unsigned *bv_frame(void);
 void bv_close(void);
 const char *bv_error(void);
 int  bv_audio(const short **pcm, int *frames, int *rate);   // sonido del MP4 (estéreo), si lo tiene
