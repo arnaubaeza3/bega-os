@@ -26,6 +26,7 @@
 #include "rnd.h"
 #include "../ext/ext.h"
 #include "fs.h"
+#include "ws.h"
 void *malloc(unsigned long n); void free(void *p);
 void rp_svg_reset(void);
 static void rm_render(const char *h, int n, int level);
@@ -809,6 +810,7 @@ static int js_gen;                                  // cambia con cada página (
 static void js_stop(void) {
     con_n = con_h = 0; js_gen++;
     mse_close();
+    ws_close_all();
     if (J.active || bjs_active()) bjs_page_end();
     fetch_reset(&J.f); for (int i = 0; i < NRQ; i++) { fetch_reset(&J.rq[i].rf); J.rq[i].busy = 0; }
     if (J.html) { bjs_free(J.html); J.html = 0; }
@@ -1017,6 +1019,20 @@ static int js_poll(void) {
             bjs_request_done2(q->id, ok ? (q->rf.code ? q->rf.code : 200) : 0, ok ? (const char *)q->rf.body : 0, ok ? q->rf.blen : 0, q->url, hj);
             fetch_reset(&q->rf);
         }
+    }
+    // 3b) WebSocket: órdenes de la página y lo que llega de los servidores
+    {
+        static char wb[256 * 1024]; int wid, wl;
+        while (bjs_take_ws(&wid, wb, sizeof wb, &wl)) {
+            if (wb[0] == 'o') {                                   // 'o' url \n protocolos \n origen
+                char *u = wb + 1, *p = u; while (*p && *p != '\n') p++; if (*p) *p++ = 0;
+                char *o = p; while (*o && *o != '\n') o++; if (*o) *o++ = 0;
+                { logmsg("ws: abrir "); char su[160]; ustrcpy(su, u, 160); logmsg(su); logmsg("\n"); }
+                if (ws_open(wid, u, p, o) < 0) bjs_ws_event(wid, WS_EV_ERROR, 0, 0, 0);
+            } else if (wb[0] == 't' || wb[0] == 'b') ws_send(wid, wb[0] == 'b', wb + 1, wl - 1);
+            else if (wb[0] == 'c') { int code = 0; char *p = wb + 1; while (*p >= '0' && *p <= '9') code = code * 10 + *p++ - '0'; if (*p == '\n') p++; ws_close(wid, code, p); }
+        }
+        if (ws_count()) { ws_poll(bjs_ws_event); busy = 1; }
     }
     // 4) lo que pide la página: navegar, avisos
     char nav[300];
