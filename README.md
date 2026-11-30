@@ -1173,6 +1173,14 @@ Tercera versión de **pulido**, a partir de un fallo de las pruebas de la 0.97:
 - **Menos tirones con páginas pesadas**: los temporizadores de la página se ejecutan como mucho ~12 ms por fotograma y, si volver a maquetar la página es lento, se espera más entre una vez y la siguiente.
 - El registro del sistema anota cada petición de la página (`net: POST 200 ...`) y, si falla, el principio de la respuesta.
 
+### Versión 1.6 — Bega OS 1.6 — Adiós a «undefined» y botón de maximizar ✅
+
+- **Páginas en blanco con «undefined»**: después de un rato con YouTube, la memoria de la interfaz se quedaba troceada (los trozos de vídeo de varios MB, una vez liberados, no se volvían a aprovechar) y al final el navegador no podía ni pasar la página a HTML: salía «undefined» en YouTube, Google y todo lo demás. Ahora la memoria libre se junta y se parte según haga falta, y si algún día vuelve a fallar se queda la versión anterior de la página y el motivo aparece en la consola.
+- **Imágenes que no salían** (las portadas del blog, por ejemplo): misma causa; ya se ven.
+- **Más memoria para la interfaz** si el ordenador la tiene: hasta la mitad de la RAM (máx. 1,5 GB, mínimo 448 MB). El JavaScript de una página puede usar hasta 320 MB.
+- **Botón de maximizar** en todas las ventanas, entre minimizar y cerrar. Con la ventana maximizada cambia a «restaurar». El doble clic en la barra sigue funcionando.
+- Texto de la página más robusto: nodos de texto creados sin contenido (`new Text()`) ya no rompen nada.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
