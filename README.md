@@ -1474,6 +1474,18 @@ Resumen de la 1.1 a la 2.0: navegador con WebAssembly, WebSocket, canvas 2D y CS
   - cada conexión usa un puerto al azar que no esté en uso;
   - si el servidor corta el primer paquete, Bega lo reintenta solo, con otro puerto, hasta dos veces.
 
+### Versión 2.0.5 — El login de Microsoft se ve ✅
+
+- **El login de Microsoft ya sale (antes, página en blanco).** Probado con la página real de Microsoft: aparecen «Iniciar sesión», el campo de correo, el de contraseña y «Siguiente». Para eso hicieron falta varias cosas:
+  - **`MutationObserver` de verdad.** Antes era un adorno que nunca avisaba, y Knockout (lo que usa Microsoft) espera ese aviso para construir la página. Ahora avisa de hijos añadidos o quitados, atributos y texto, con `subtree`, `attributeFilter` y valores antiguos, en el mismo momento que Chrome.
+  - **Eventos a la antigua**: `initEvent`, `initCustomEvent`, `initMouseEvent`, `returnValue`, `cancelBubble`, `srcElement`.
+  - **Foco**: `focus()` y `blur()` cambian `document.activeElement` y lanzan `focus`, `blur`, `focusin` y `focusout`.
+  - **Cambiar el texto de un nodo** (`texto.data = …`, como hace Knockout) ahora repinta la página.
+- **Diseño**:
+  - un botón con `width:100%` y `min-width` dentro de una caja que se ajusta a su contenido ya no se sale (el «Siguiente» de Microsoft);
+  - una tabla con alto fijo reparte el sobrante entre sus filas, así que `display:table` + `vertical-align:middle` centra en vertical (la caja del login queda en el centro).
+- Comprobado: 59 de 60 páginas guardadas se dibujan igual que antes píxel a píxel; la otra mejora. Knockout 3.5, jQuery 3.7 y las pruebas de `MutationObserver` pasan.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
