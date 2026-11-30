@@ -26,6 +26,8 @@ const escA = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 let dirty = false, version = 0;
 function touch() { dirty = true; version++; }
 let clickId = 1; const clickMap = new Map();
+// <img>: Bega descarga y dibuja las imágenes por su cuenta; al JS se le avisa con «load» poco después (como en Chrome)
+function imgLoadSoon(el) { if (el._ldq) return; el._ldq = true; addTimer(() => { el._ldq = false; if (el.getAttribute('src') || el.getAttribute('srcset')) el.dispatchEvent(new Event_('load')); }, 30, [], false); }
 // Cajas reales: Bega maqueta la página y le devuelve al JS dónde ha quedado cada elemento (data-bega-n)
 let nidc = 0, nidMap = new Map(), boxes = new Map(), boxScroll = 0, fsEl = null;
 
@@ -45,6 +47,7 @@ class EventTarget_ {
     if (l.some(x => x.f === f)) return;
     l.push({ f, once: !!(o && typeof o === 'object' && o.once) });
     if (this.nodeType === 1 && (t === 'click' || t === 'mousedown' || t === 'pointerdown' || t === 'touchstart' || t === 'mouseup' || t === 'pointerup')) this._clickable();
+    if (t === 'load' && this.localName === 'img') imgLoadSoon(this);
   }
   removeEventListener(t, f) { const l = this._ls && this._ls[t]; if (!l) return; const i = l.findIndex(x => x.f === f); if (i >= 0) l.splice(i, 1); }
   _fire(ev) {
@@ -159,7 +162,7 @@ class Element_ extends Node_ {
   get tagName() { return this.nodeName; }
   get namespaceURI() { return 'http://www.w3.org/1999/xhtml'; }
   getAttribute(n) { n = String(n).toLowerCase(); const a = this._attrs.find(x => x[0] === n); return a ? a[1] : null; }
-  setAttribute(n, v) { n = String(n).toLowerCase(); v = String(v); const a = this._attrs.find(x => x[0] === n); if (a) a[1] = v; else this._attrs.push([n, v]); if (n.startsWith('on')) this._clickable(); touch(); }
+  setAttribute(n, v) { n = String(n).toLowerCase(); v = String(v); const a = this._attrs.find(x => x[0] === n); if (a) a[1] = v; else this._attrs.push([n, v]); if (n.startsWith('on')) this._clickable(); if ((n === 'src' || n === 'srcset') && this.localName === 'img' && (this._onload || (this._ls && this._ls.load))) imgLoadSoon(this); touch(); }
   removeAttribute(n) { n = String(n).toLowerCase(); const i = this._attrs.findIndex(x => x[0] === n); if (i >= 0) { this._attrs.splice(i, 1); touch(); } }
   hasAttribute(n) { return this.getAttribute(n) !== null; }
   toggleAttribute(n, f) { const h = this.hasAttribute(n); if (f === undefined ? h : !f) { this.removeAttribute(n); return false; } this.setAttribute(n, ''); return true; }
@@ -250,7 +253,8 @@ class Element_ extends Node_ {
   get text() { return this.textContent; } set text(v) { this.textContent = v; }
   get content() { if (this.localName !== 'template') return this.getAttribute('content'); const f = document.createDocumentFragment(); for (const c of this.childNodes) f.appendChild(c.cloneNode(true)); return f; }
   get complete() { return true; } get naturalWidth() { return +this.getAttribute('width') || 0; } get naturalHeight() { return +this.getAttribute('height') || 0; }
-  get sheet() { return null; }
+  get sheet() { return sheetOf(this); }
+  get adoptedStyleSheets() { return this._adopted || (this._adopted = []); } set adoptedStyleSheets(v) { this._adopted = Array.from(v || []); touch(); }
   _clickable() { if (!this._cid) { this._cid = clickId++; clickMap.set(this._cid, this); touch(); } }
 }
 for (const p of REFLECT) {
@@ -259,7 +263,7 @@ for (const p of REFLECT) {
 }
 Object.defineProperty(Element_.prototype, 'htmlFor', { get() { return this.getAttribute('for') || ''; }, set(v) { this.setAttribute('for', v); } });
 for (const ev of ['click', 'load', 'error', 'change', 'input', 'submit', 'keydown', 'keyup', 'mouseover', 'mouseout', 'focus', 'blur', 'scroll', 'resize', 'mousedown', 'mouseup', 'touchstart']) {
-  const d = { get() { return this['_on' + ev] || null; }, set(f) { this['_on' + ev] = f; if (ev === 'click' || ev === 'mousedown' || ev === 'touchstart') this._clickable && this._clickable(); }, configurable: true };
+  const d = { get() { return this['_on' + ev] || null; }, set(f) { this['_on' + ev] = f; if (ev === 'click' || ev === 'mousedown' || ev === 'touchstart') this._clickable && this._clickable(); if (ev === 'load' && f && this.localName === 'img') imgLoadSoon(this); }, configurable: true };
   Object.defineProperty(EventTarget_.prototype, 'on' + ev, d);
 }
 function nodeList(a) { a.item = i => a[i] || null; return a; }
@@ -437,13 +441,61 @@ function ser(n) {
   if (n.localName === 'input' && n._value !== undefined && !n.hasAttribute('value')) s += ' value="' + escA(n._value) + '"';
   s += '>';
   if (VOID.has(n.localName)) return s;
+  if (n.localName === 'style' && n._sheet && n._sheet._mod) return s + n._sheet._text() + '</style>';   // reglas metidas con insertRule
+  if (n._adopted && n._adopted.length) s += '<style>' + n._adopted.map(x => x._text ? x._text() : '').join('\n') + '</style>';
+  if (n.localName === 'head' && document._adopted && document._adopted.length) s += '<style>' + document._adopted.map(x => x._text ? x._text() : '').join('\n') + '</style>';
   for (const c of n.childNodes) { try { s += ser(c); } catch (e) {} }
   return s + '</' + n.localName + '>';
 }
 
+// ---------------- CSSOM: hojas de estilo que el JS rellena con insertRule (styled-components, emotion, Lit) ----------------
+function splitRules(t) {                     // texto CSS -> reglas de primer nivel
+  const out = []; let d = 0, st = 0, q = 0;
+  t = String(t || '').replace(/\/\*[\s\S]*?\*\//g, '');
+  for (let i = 0; i < t.length; i++) { const c = t[i];
+    if (q) { if (c === q && t[i - 1] !== '\\') q = 0; continue; }
+    if (c === '"' || c === "'") q = c; else if (c === '{') d++; else if (c === '}') { d--; if (d === 0) { const r = t.slice(st, i + 1).trim(); if (r) out.push(r); st = i + 1; } }
+    else if (c === ';' && d === 0) { const r = t.slice(st, i + 1).trim(); if (r.startsWith('@')) out.push(r); st = i + 1; } }
+  return out;
+}
+class CSSRule_ { constructor(t, sh) { this.cssText = t; this.parentStyleSheet = sh; const b = t.indexOf('{'); this.selectorText = b > 0 ? t.slice(0, b).trim() : ''; this.type = t.startsWith('@media') ? 4 : t.startsWith('@') ? 0 : 1; this.cssRules = []; this.style = { cssText: b > 0 ? t.slice(b + 1, t.lastIndexOf('}')) : '' }; } }
+class CSSStyleSheet_ {
+  constructor(o) { this.ownerNode = null; this._r = []; this._mod = false; this.disabled = false; this.type = 'text/css'; this.href = null; this.media = { mediaText: '', length: 0 }; this.title = null; }
+  get cssRules() { return this._r; } get rules() { return this._r; }
+  insertRule(r, i) { i = i === undefined ? 0 : +i; if (i < 0 || i > this._r.length) throw new DOMException_('índice', 'IndexSizeError'); this._r.splice(i, 0, new CSSRule_(String(r), this)); this._mod = true; touch(); return i; }
+  deleteRule(i) { this._r.splice(+i, 1); this._mod = true; touch(); }
+  addRule(sel, st, i) { return this.insertRule(sel + '{' + st + '}', i === undefined ? this._r.length : i); }
+  removeRule(i) { this.deleteRule(i || 0); }
+  replaceSync(t) { this._r = splitRules(t).map(x => new CSSRule_(x, this)); this._mod = true; touch(); }
+  replace(t) { this.replaceSync(t); return Promise.resolve(this); }
+  _text() { return this._r.map(x => x.cssText).join('\n'); }
+}
+function sheetOf(el) {
+  if (el._sheet) return el._sheet;
+  const ln = el.localName;
+  if (ln === 'style') { const sh = new CSSStyleSheet_(); sh.ownerNode = el; sh._r = splitRules(el.textContent).map(x => new CSSRule_(x, sh)); el._sheet = sh; return sh; }
+  if (ln === 'link' && /stylesheet/i.test(el.getAttribute('rel') || '')) { const sh = new CSSStyleSheet_(); sh.ownerNode = el; sh.href = el.href; el._sheet = sh; return sh; }
+  return null;
+}
+// ---------------- Path2D, WebSocket y Worker (de momento: lo justo para que las webs sigan) ----------------
+class Path2D_ { constructor() { this._c = []; } addPath() {} closePath() {} moveTo() {} lineTo() {} bezierCurveTo() {} quadraticCurveTo() {} arc() {} arcTo() {} ellipse() {} rect() {} roundRect() {} }
+class WebSocket_ extends EventTarget_ {
+  constructor(url) { super(); this.url = String(url); this.readyState = 0; this.protocol = ''; this.extensions = ''; this.bufferedAmount = 0; this.binaryType = 'blob';
+    addTimer(() => { this.readyState = 3; const e = new Event_('error'); if (this.onerror) try { this.onerror(e); } catch (x) { report(x); } this.dispatchEvent(e);
+      const c = new Event_('close'); c.code = 1006; c.reason = ''; c.wasClean = false; if (this.onclose) try { this.onclose(c); } catch (x) { report(x); } this.dispatchEvent(c); }, 50, [], false); }
+  send() {} close() { this.readyState = 3; }
+}
+WebSocket_.CONNECTING = 0; WebSocket_.OPEN = 1; WebSocket_.CLOSING = 2; WebSocket_.CLOSED = 3;
+class Worker_ extends EventTarget_ {
+  constructor(url) { super(); this.url = String(url);
+    addTimer(() => { const e = new Event_('error'); e.message = 'Bega: los Workers aún no están disponibles'; if (this.onerror) try { this.onerror(e); } catch (x) { report(x); } this.dispatchEvent(e); }, 1, [], false); }
+  postMessage() {} terminate() {}
+}
 // ---------------- document ----------------
 class Document_ extends Node_ {
   constructor() { super(9, '#document'); this.readyState = 'loading'; this.activeElement = null; this._cookie = ''; this.visibilityState = 'visible'; this.hidden = false; this.characterSet = 'UTF-8'; this.compatMode = 'CSS1Compat'; this.referrer = B.referrer || ''; this.fullscreenElement = null; this.webkitFullscreenElement = null; this.fullscreenEnabled = true; this.webkitFullscreenEnabled = true; }
+  get styleSheets() { const a = []; for (const n of walk(this)) if (n.nodeType === 1 && (n.localName === 'style' || n.localName === 'link')) { const sh = sheetOf(n); if (sh) a.push(sh); } a.item = i => a[i] || null; return a; }
+  get adoptedStyleSheets() { return this._adopted || (this._adopted = []); } set adoptedStyleSheets(v) { this._adopted = Array.from(v || []); touch(); }
   exitFullscreen() { return exitFs(); } webkitExitFullscreen() { return exitFs(); } webkitCancelFullScreen() { return exitFs(); }
   elementFromPoint(x, y) { let best = null, ba = 1e18; for (const [id, b] of boxes) { if (x >= b[0] && x < b[0] + b[2] && y + boxScroll >= b[1] && y + boxScroll < b[1] + b[3]) { const a = b[2] * b[3]; if (a <= ba) { const el = nidMap.get(id); if (el) { best = el; ba = a; } } } } return best || this.body; }
   elementsFromPoint(x, y) { const e = this.elementFromPoint(x, y); const r = []; for (let n = e; n && n.nodeType === 1; n = n.parentNode) r.push(n); return r; }
@@ -805,8 +857,15 @@ function winPostMessage(d, origin) { addTimer(() => { const ev = new MessageEven
 // web.c/video.c; el estado (tiempo, pausa, esperas) se lee de él y se convierte en eventos.
 class DOMException_ extends Error { constructor(m, n) { super(m || ''); this.name = n || 'Error'; this.message = m || ''; this.code = 0; } }
 function codecOK(c) { c = c.trim().toLowerCase(); return /^avc[13]\.(42|4d|58|64)[0-9a-f]{4}$/.test(c) || c === 'avc1' || c === 'mp4a.40.2' || c === 'mp4a.40' || c === 'mp4a'; }
+// Lo que Bega decodifica con soltura: hasta 1280×720 a 30 imágenes por segundo (así la web elige esa calidad)
+function sizeOK(t) {
+  const g = k => { const m = new RegExp('(?:^|;)\\s*' + k + '\\s*=\\s*"?([0-9.]+)', 'i').exec(t); return m ? +m[1] : 0; };
+  const w = g('width'), h = g('height'), f = g('framerate');
+  return !(w > 1280 || h > 720 || f > 31);
+}
 function typeOK(t) {
   t = String(t || '').trim(); const m0 = /^(video|audio)\/mp4\s*(;|$)/i.exec(t); if (!m0) return 0;
+  if (!sizeOK(t)) return 0;
   const m = /codecs\s*=\s*"?([^";]*)"?/i.exec(t); if (!m) return 1;
   return m[1].split(',').every(codecOK) ? 2 : 0;
 }
@@ -969,7 +1028,12 @@ const W = G;
 const props = {
   window: G, self: G, top: G, parent: G, frames: G, globalThis: G, document,
   navigator: { userAgent: 'Mozilla/5.0 (Bega OS; BegaWeb) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36', language: 'es-ES', languages: ['es-ES', 'es'], platform: 'Bega', vendor: 'Bega', cookieEnabled: true, onLine: true, hardwareConcurrency: 4, maxTouchPoints: 0, doNotTrack: '1',
-    sendBeacon: () => true, clipboard: { writeText: () => Promise.resolve(), readText: () => Promise.resolve('') }, serviceWorker: undefined, mediaDevices: undefined, userAgentData: { brands: [], mobile: false, platform: 'Bega' }, permissions: { query: () => Promise.resolve({ state: 'denied' }) } },
+    sendBeacon: () => true, clipboard: { writeText: () => Promise.resolve(), readText: () => Promise.resolve('') }, serviceWorker: undefined, mediaDevices: undefined, userAgentData: { brands: [], mobile: false, platform: 'Bega' }, permissions: { query: () => Promise.resolve({ state: 'denied' }) },
+    mediaCapabilities: { decodingInfo: c => { const v = c && c.video, a = c && c.audio; let ok = true, smooth = true;
+      if (v) { ok = typeOK(v.contentType) === 2; if ((v.width || 0) > 1280 || (v.height || 0) > 720 || (v.framerate || 0) > 31) smooth = false; }
+      if (a) ok = ok && typeOK(a.contentType) === 2;
+      return Promise.resolve({ supported: ok, smooth: ok && smooth, powerEfficient: false }); },
+      encodingInfo: () => Promise.resolve({ supported: false, smooth: false, powerEfficient: false }) } },
   location: loc, history: { length: 1, state: null, pushState(s, t, u) { this.state = s; if (u) B.url = absURL(u); }, replaceState(s, t, u) { this.state = s; if (u) B.url = absURL(u); }, back() {}, forward() {}, go() {} },
   screen: { width: 1920, height: 1080, availWidth: 1920, availHeight: 1080, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0 } },
   innerWidth: B.vw || 1280, innerHeight: B.vh || 800, outerWidth: B.vw || 1280, outerHeight: (B.vh || 800) + 80, devicePixelRatio: 1, scrollX: 0, scrollY: 0, pageXOffset: 0, pageYOffset: 0,
@@ -992,7 +1056,7 @@ const props = {
   NodeList: Array, HTMLCollection: Array, DOMParser: class { parseFromString(s) { const d = new Document_(); parseInto(d, String(s)); return d; } }, XMLSerializer: class { serializeToString(n) { return ser(n); } },
   Image: class extends Element_ { constructor(w, h) { super('img'); if (w) this.setAttribute('width', w); if (h) this.setAttribute('height', h); } },
   Audio: class extends Element_ { constructor(u) { super('audio'); if (u) this.setAttribute('src', u); } },
-  MutationObserver: Observer, ResizeObserver: ResizeObserver_, ShadowRoot: Fragment_, Intl: G.Intl, indexedDB: IDB.factory, caches: CacheStorage_, IDBKeyRange: IDB.KeyRange, IDBRequest: IDB.Req, IDBOpenDBRequest: IDB.Req, IDBDatabase: IDB.DB, IDBTransaction: IDB.Tx, IDBObjectStore: IDB.Store, IDBIndex: IDB.Index, IDBCursor: IDB.Cursor, IDBCursorWithValue: IDB.Cursor, PerformanceObserver: Object.assign(Observer, { supportedEntryTypes: [] }), IntersectionObserver: IntersectionObserver_,
+  MutationObserver: Observer, ResizeObserver: ResizeObserver_, ShadowRoot: Fragment_, Path2D: Path2D_, WebSocket: WebSocket_, Worker: Worker_, SharedWorker: Worker_, CSSStyleSheet: CSSStyleSheet_, CSSRule: CSSRule_, CSSStyleRule: CSSRule_, CSSMediaRule: CSSRule_, StyleSheet: CSSStyleSheet_, Intl: G.Intl, indexedDB: IDB.factory, caches: CacheStorage_, IDBKeyRange: IDB.KeyRange, IDBRequest: IDB.Req, IDBOpenDBRequest: IDB.Req, IDBDatabase: IDB.DB, IDBTransaction: IDB.Tx, IDBObjectStore: IDB.Store, IDBIndex: IDB.Index, IDBCursor: IDB.Cursor, IDBCursorWithValue: IDB.Cursor, PerformanceObserver: Object.assign(Observer, { supportedEntryTypes: [] }), IntersectionObserver: IntersectionObserver_,
   customElements: { define() {}, get() { return undefined; }, whenDefined: () => Promise.resolve() },
   CSS: { supports: () => false, escape: s => String(s).replace(/([^\w-])/g, '\\$1') },
   Blob: Blob_, File: class extends Blob_ { constructor(p, n, o) { super(p, o); this.name = n; this.lastModified = Date.now(); } }, ReadableStream: ReadableStream_,
@@ -1071,7 +1135,7 @@ G.__bega_tick = function (now) {
   const t0_ = B.now();
   for (const t of timers.slice()) {
     if (t.at > now || n > 200) continue;
-    if (n > 0 && B.now() - t0_ > 12) break;                   // como mucho ~12 ms por fotograma: el resto, en el siguiente
+    if (n > 0 && B.now() - t0_ > 6) break;                   // como mucho ~12 ms por fotograma: el resto, en el siguiente
     if (!timers.includes(t)) continue;
     if (t.rep) t.at = now + t.rep; else clearTimer(t.id);
     n++; try { t.f.apply(G, t.args || []); } catch (e) { report(e); }
