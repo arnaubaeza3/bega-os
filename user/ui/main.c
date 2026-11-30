@@ -562,7 +562,7 @@ static void win_finish(struct win *w) {
 }
 
 #define TITLE_H 38
-static void perm_pill(struct win *w, int *kx, int *kw) { *kw = text_w(&F16, "permisos") + 36; *kx = w->x + w->w - 78 - *kw; }
+static void perm_pill(struct win *w, int *kx, int *kw) { *kw = text_w(&F16, "permisos") + 36; *kx = w->x + w->w - 106 - *kw; }
 static void draw_window_raw(Surf *s, struct win *w) {
     int x = w->x, y = w->y, W = w->w, H = w->h, act = (focus == w->app);
     shadow(s, x, y, W, H, 12, act ? 26 : 16, act ? 130 : 70);
@@ -581,7 +581,11 @@ static void draw_window_raw(Surf *s, struct win *w) {
     fill(s, kx + 14, y + 18, 7, 2, w->show_perms ? C_BG : C_TXT2);
     text(s, &F16, kx + 27, y + 10, "permisos", w->show_perms ? C_BG : C_TXT2);
     u32 bc = act ? C_TXT2 : C_TXT3;
-    fill(s, x + W - 58, y + 19, 10, 1, bc);                           // minimizar
+    fill(s, x + W - 86, y + 19, 10, 1, bc);                           // minimizar
+    if (w->snap == 3) {                                               // restaurar: dos ventanas
+        fill(s, x + W - 55, y + 13, 8, 1, bc); fill(s, x + W - 48, y + 13, 1, 8, bc);
+        rrect_line(s, x + W - 58, y + 16, 8, 8, 1, bc, 255);
+    } else rrect_line(s, x + W - 58, y + 14, 10, 10, 2, bc, 255);    // maximizar
     for (int i = 0; i < 9; i++) { fill(s, x + W - 30 + i, y + 15 + i, 1, 1, bc); fill(s, x + W - 30 + i, y + 23 - i, 1, 1, bc); }  // cerrar
     // contenido (la app dibuja dentro de su rectángulo, recortado)
     int ox0 = s->cx0, oy0 = s->cy0, ox1 = s->cx1, oy1 = s->cy1;
@@ -1332,11 +1336,12 @@ static void on_click(int x, int y) {
         if (y < w->y + TITLE_H) {
             static u64 last_t; static int last_app = -1;              // doble clic en la barra: pantalla completa
             u64 tnow = now_ms();
-            int dbl = last_app == w->app && tnow - last_t < 400 && x < w->x + w->w - 70;
+            int dbl = last_app == w->app && tnow - last_t < 400 && x < w->x + w->w - 98;
             last_t = tnow; last_app = w->app;
             if (dbl) { int kx, kw; perm_pill(w, &kx, &kw); if (!(x >= kx && x < kx + kw)) { win_snap(w, w->snap == 3 ? 0 : 3); last_app = -1; return; } }
             if (x >= w->x + w->w - 36) { win_close(w->app); return; }
-            if (x >= w->x + w->w - 64) { win_minimize(w->app); return; }
+            if (x >= w->x + w->w - 64) { win_snap(w, w->snap == 3 ? 0 : 3); damage_all(); return; }   // maximizar / restaurar
+            if (x >= w->x + w->w - 92) { win_minimize(w->app); return; }
             { int kx, kw; perm_pill(w, &kx, &kw);
               if (x >= kx && x < kx + kw) { w->show_perms = !w->show_perms; damage(w->x - 80, w->y, w->w + 160, w->h + 220); return; }
               if (w->app == APP_WEB) { extern int web_tabs_click(int, int); if (web_tabs_click(x - w->x - 8, kx - w->x - 24)) { damage_win(w); return; } } }
