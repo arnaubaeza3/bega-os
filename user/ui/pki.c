@@ -264,3 +264,42 @@ int pki_verify(const struct pubkey *k, int scheme, int alg, const u8 *hash, cons
     if (k->type == K_EC) return ecdsa(k, hash, pki_hlen(alg), sig, sl);
     return 0;
 }
+
+// ---------- ECDH en P-256 / P-384 (para el intercambio de claves de TLS con servidores que no usan X25519) ----------
+// out = k·P (x e y afines, big-endian). P = 0: el generador. Devuelve 0 si el punto no es de la curva o sale el infinito.
+static int ec_mul(int curve, const u8 *k, const u8 *px, const u8 *py, u8 *ox, u8 *oy) {
+    const struct curve *C = curve == 256 ? &C256 : curve == 384 ? &C384 : 0; if (!C) return 0;
+    int B = C->bytes, n = B / 4;
+    static struct mont FP; u32 t[EL], one[EL]; bn_from_be(t, n, C->p, B); mont_init(&FP, t, n); F = &FP;
+    bn_zero(one, n); one[0] = 1;
+    struct pt P, R; const u8 *X = px ? px : C->gx, *Y = px ? py : C->gy;
+    if (!bn_from_be(t, n, X, B) || bn_cmp(t, FP.m, n) >= 0) return 0; to_mont(F, P.x, t);
+    if (!bn_from_be(t, n, Y, B) || bn_cmp(t, FP.m, n) >= 0) return 0; to_mont(F, P.y, t);
+    to_mont(F, P.z, one);
+    {   u32 l[EL], r2[EL], bb[EL];                                              // ¿P está en la curva?
+        fm(l, P.y, P.y); fm(r2, P.x, P.x); fm(r2, r2, P.x);
+        mod_sub(F, r2, r2, P.x); mod_sub(F, r2, r2, P.x); mod_sub(F, r2, r2, P.x);
+        bn_from_be(t, n, C->b, B); to_mont(F, bb, t); mod_add(F, r2, r2, bb);
+        if (bn_cmp(l, r2, n)) return 0; }
+    bn_zero(R.x, n); bn_zero(R.y, n); bn_zero(R.z, n);
+    for (int i = 0; i < B * 8; i++) {                                           // doblar y sumar, bit a bit
+        pdbl(&R, &R);
+        if (k[i / 8] >> (7 - i % 8) & 1) padd(&R, &R, &P);
+    }
+    if (bn_is_zero(R.z, n)) return 0;
+    u32 zi[EL], z2[EL], z3[EL], x[EL], y[EL];
+    mont_inv(F, zi, R.z); fm(z2, zi, zi); fm(z3, z2, zi); fm(x, R.x, z2); fm(y, R.y, z3); from_mont(F, x, x); from_mont(F, y, y);
+    bn_to_be(x, n, ox, B); if (oy) bn_to_be(y, n, oy, B);
+    return 1;
+}
+int pki_ecdh_bytes(int group) { return group == 0x17 ? 32 : group == 0x18 ? 48 : 0; }
+// Clave pública 04 || x || y a partir de la privada (que ya viene aleatoria y menor que n)
+int pki_ecdh_pub(int group, const u8 *priv, u8 *pub) {
+    int B = pki_ecdh_bytes(group); if (!B) return 0;
+    pub[0] = 4; return ec_mul(B * 8, priv, 0, 0, pub + 1, pub + 1 + B) ? 1 + 2 * B : 0;
+}
+// Secreto común: la x de priv·(punto del otro). peer = 04 || x || y
+int pki_ecdh_shared(int group, const u8 *priv, const u8 *peer, int pl, u8 *out) {
+    int B = pki_ecdh_bytes(group); if (!B || pl != 1 + 2 * B || peer[0] != 4) return 0;
+    return ec_mul(B * 8, priv, peer + 1, peer + 1 + B, out, 0) ? B : 0;
+}

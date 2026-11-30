@@ -28,7 +28,8 @@ struct tls {
     u8 hs[32], chs[32], shs[32];
     u8 rkey[32], riv[12], wkey[32], wiv[12];
     int v12, ems, renc, creq;                     // TLS 1.2: sí/no, extended master secret, ya cifra el servidor, pide certificado
-    u8 crand[32], srand[32], ms[48], sk12[32]; int sk12_ok;              // TLS 1.2: aleatorios y secreto maestro
+    u8 crand[32], srand[32], ms[48], sk12[97]; int sk12_ok, sk12len;
+    u8 sid[32], ecpriv[48], ecpub[97]; int group, ecpl, hrr;   // grupo del intercambio: 0x1d X25519, 0x17 P-256, 0x18 P-384              // TLS 1.2: aleatorios y secreto maestro
     u64 rseq, wseq;
     u8 in[TLS_INMAX]; int inlen;
     u8 hs_buf[TLS_HSMAX]; int hslen;

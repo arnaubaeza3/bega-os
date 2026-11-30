@@ -391,20 +391,13 @@ static void send_rec(struct tls *t, int type, const u8 *d, int n) {
     }
 }
 
-void tls_start(struct tls *t, const char *host, const u8 rnd[64]) {
-    t->suite = 0; t->state = TS_HELLO; t->outlen = t->inlen = t->hslen = t->applen = 0; t->closed = 0; t->err[0] = 0;
-    t->rseq = t->wseq = 0; t->cert_seen = 0; t->cert.parsed = 0; t->cv_ok = 0; t->ncert = 0;
-    { int i = 0; while (host[i] && i < 127) { t->host[i] = host[i]; i++; } t->host[i] = 0; }
-    tcpy(t->priv, rnd, 32);
-    static const u8 base[32] = { 9 };
-    x25519(t->pub, t->priv, base);
-    sha_init(&t->tr);
-    u8 m[600]; int n = 0, hl = 0; while (host[hl] && hl < 200) hl++;
+// ClientHello. Se manda una vez, o dos si el servidor pide otro tipo de clave (HelloRetryRequest)
+static void send_hello(struct tls *t, const u8 *cookie, int ckl) {
+    static u8 m[1200]; int n = 0, hl = 0; const char *host = t->host; while (host[hl] && hl < 127) hl++;
     m[n++] = 1; n += 3;                                   // ClientHello (longitud al final)
     m[n++] = 3; m[n++] = 3;
-    tcpy(m + n, rnd + 32, 32); tcpy(t->crand, rnd + 32, 32); n += 32;   // aleatorio
-    t->v12 = t->ems = t->renc = t->creq = 0;
-    m[n++] = 32; tcpy(m + n, rnd, 32); for (int i = 0; i < 32; i++) m[n + i] ^= 0x5A; n += 32;   // id de sesión (compatibilidad)
+    tcpy(m + n, t->crand, 32); n += 32;                   // aleatorio
+    m[n++] = 32; tcpy(m + n, t->sid, 32); n += 32;        // id de sesión (compatibilidad)
     m[n++] = 0; m[n++] = 8; m[n++] = 0x13; m[n++] = 0x03; m[n++] = 0x13; m[n++] = 0x01;  // TLS 1.3: ChaCha20-Poly1305 y AES-128-GCM
     m[n++] = 0xC0; m[n++] = 0x2B; m[n++] = 0xC0; m[n++] = 0x2F;                         // TLS 1.2: ECDHE (ECDSA o RSA) con AES-128-GCM
     m[n++] = 1; m[n++] = 0;                               // sin compresión
@@ -413,28 +406,59 @@ void tls_start(struct tls *t, const char *host, const u8 rnd[64]) {
     m[n++] = 0; m[n++] = 0; m[n++] = (u8)((hl + 5) >> 8); m[n++] = (u8)(hl + 5);
     m[n++] = (u8)((hl + 3) >> 8); m[n++] = (u8)(hl + 3); m[n++] = 0; m[n++] = (u8)(hl >> 8); m[n++] = (u8)hl;
     tcpy(m + n, host, hl); n += hl;
-    // supported_groups: x25519 (el que usamos para el intercambio); P-256 y P-384 solo para que en TLS 1.2 valgan los certificados ECDSA
+    // supported_groups: X25519, P-256 y P-384 (los servidores de Microsoft, por ejemplo, no usan X25519)
     static const u8 grp[] = { 0, 10, 0, 8, 0, 6, 0, 0x1d, 0, 0x17, 0, 0x18 };
     tcpy(m + n, grp, sizeof grp); n += sizeof grp;
     // signature_algorithms
     static const u8 sig[] = { 0, 13, 0, 18, 0, 16, 4, 3, 8, 4, 4, 1, 5, 3, 8, 5, 5, 1, 8, 6, 6, 1 };
     tcpy(m + n, sig, sizeof sig); n += sizeof sig;
-    // supported_versions: TLS 1.3
-    static const u8 ver[] = { 0, 43, 0, 5, 4, 3, 4, 3, 3 };          // 1.3 y, si no, 1.2
+    // supported_versions: TLS 1.3 y, si no, 1.2
+    static const u8 ver[] = { 0, 43, 0, 5, 4, 3, 4, 3, 3 };
     tcpy(m + n, ver, sizeof ver); n += sizeof ver;
     static const u8 x12[] = { 0, 11, 0, 2, 1, 0,   0, 23, 0, 0,   0xff, 1, 0, 1, 0 };   // puntos sin comprimir, extended master secret, renegociación segura
     tcpy(m + n, x12, sizeof x12); n += sizeof x12;
     // ALPN: http/1.1
     static const u8 alpn[] = { 0, 16, 0, 11, 0, 9, 8, 'h', 't', 't', 'p', '/', '1', '.', '1' };
     tcpy(m + n, alpn, sizeof alpn); n += sizeof alpn;
-    // key_share: x25519 + nuestra clave pública
-    m[n++] = 0; m[n++] = 51; m[n++] = 0; m[n++] = 38; m[n++] = 0; m[n++] = 36; m[n++] = 0; m[n++] = 0x1d; m[n++] = 0; m[n++] = 32;
-    tcpy(m + n, t->pub, 32); n += 32;
+    // cookie (solo en el segundo saludo, si el servidor la mandó)
+    if (cookie && ckl > 0 && ckl < 600) { m[n++] = 0; m[n++] = 44; m[n++] = (u8)((ckl + 2) >> 8); m[n++] = (u8)(ckl + 2); m[n++] = (u8)(ckl >> 8); m[n++] = (u8)ckl; tcpy(m + n, cookie, ckl); n += ckl; }
+    // key_share: nuestra clave pública del grupo en uso
+    const u8 *kp = t->group == 0x1d ? t->pub : t->ecpub; int kl = t->group == 0x1d ? 32 : t->ecpl;
+    m[n++] = 0; m[n++] = 51; m[n++] = (u8)((kl + 6) >> 8); m[n++] = (u8)(kl + 6); m[n++] = (u8)((kl + 4) >> 8); m[n++] = (u8)(kl + 4);
+    m[n++] = 0; m[n++] = (u8)t->group; m[n++] = (u8)(kl >> 8); m[n++] = (u8)kl;
+    tcpy(m + n, kp, kl); n += kl;
     int ext = n - el - 2; m[el] = (u8)(ext >> 8); m[el + 1] = (u8)ext;
     int bl = n - 4; m[1] = (u8)(bl >> 16); m[2] = (u8)(bl >> 8); m[3] = (u8)bl;
     sha_add(&t->tr, m, n);
     u8 hdr[5] = { 22, 3, 1, (u8)(n >> 8), (u8)n };
     out_raw(t, hdr, 5); out_raw(t, m, n);
+}
+static int ec_keygen(struct tls *t, int group) {              // clave efímera de P-256 / P-384, sacada del aleatorio del arranque
+    int B = pki_ecdh_bytes(group); if (!B) return 0;
+    u8 a[33], h[32]; tcpy(a, t->priv, 32);
+    a[32] = 1; sha256(a, 33, h); tcpy(t->ecpriv, h, 32);
+    a[32] = 2; sha256(a, 33, h); tcpy(t->ecpriv + 32, h, 16);
+    t->group = group; t->ecpl = pki_ecdh_pub(group, t->ecpriv, t->ecpub);
+    return t->ecpl > 0;
+}
+static int shared_secret(struct tls *t, int group, const u8 *peer, int pl, u8 *out) {   // largo del secreto (0 si no vale)
+    if (group == 0x1d) { if (pl != 32) return 0; x25519(out, t->priv, peer); u8 acc = 0; for (int i = 0; i < 32; i++) acc |= out[i]; return acc ? 32 : 0; }
+    if (group != t->group || !t->ecpl) return 0;
+    return pki_ecdh_shared(group, t->ecpriv, peer, pl, out);
+}
+
+void tls_start(struct tls *t, const char *host, const u8 rnd[64]) {
+    t->suite = 0; t->state = TS_HELLO; t->outlen = t->inlen = t->hslen = t->applen = 0; t->closed = 0; t->err[0] = 0;
+    t->rseq = t->wseq = 0; t->cert_seen = 0; t->cert.parsed = 0; t->cv_ok = 0; t->ncert = 0;
+    t->v12 = t->ems = t->renc = t->creq = 0; t->hrr = 0; t->group = 0x1d; t->ecpl = 0; t->sk12_ok = 0;
+    { int i = 0; while (host[i] && i < 127) { t->host[i] = host[i]; i++; } t->host[i] = 0; }
+    tcpy(t->priv, rnd, 32);
+    static const u8 base[32] = { 9 };
+    x25519(t->pub, t->priv, base);
+    tcpy(t->crand, rnd + 32, 32);
+    for (int i = 0; i < 32; i++) t->sid[i] = rnd[i] ^ 0x5A;
+    sha_init(&t->tr);
+    send_hello(t, 0, 0);
 }
 
 // ===================== TLS 1.2 (para servidores que aún no hablan 1.3, como el login de Microsoft) =====================
@@ -452,13 +476,14 @@ static void out_hs(struct tls *t, const u8 *m, int n) {                 // mensa
 }
 static void tls12_done(struct tls *t, const u8 *sk) {                  // ServerHelloDone: nuestra clave, secretos y Finished
     if (t->creq) { static const u8 ec[] = { 11, 0, 0, 3, 0, 0, 0 }; out_hs(t, ec, 7); }   // nos piden certificado: no tenemos
-    u8 cke[37]; cke[0] = 16; cke[1] = 0; cke[2] = 0; cke[3] = 33; cke[4] = 32; tcpy(cke + 5, t->pub, 32);
-    out_hs(t, cke, 37);
-    u8 pms[32]; x25519(pms, t->priv, sk);
-    u8 acc = 0; for (int i = 0; i < 32; i++) acc |= pms[i]; if (!acc) { fail(t, "clave del servidor no válida"); return; }
+    const u8 *kp = t->group == 0x1d ? t->pub : t->ecpub; int kl = t->group == 0x1d ? 32 : t->ecpl;
+    u8 cke[5 + 97]; cke[0] = 16; cke[1] = 0; cke[2] = 0; cke[3] = (u8)(kl + 1); cke[4] = (u8)kl; tcpy(cke + 5, kp, kl);
+    out_hs(t, cke, 5 + kl);
+    u8 pms[48]; int pl = shared_secret(t, t->group, sk, t->sk12len, pms);
+    if (!pl) { fail(t, "clave del servidor no válida"); return; }
     u8 h[32]; sha_done(&t->tr, h);
-    if (t->ems) prf(pms, 32, "extended master secret", h, 32, t->ms, 48);
-    else { u8 sd[64]; tcpy(sd, t->crand, 32); tcpy(sd + 32, t->srand, 32); prf(pms, 32, "master secret", sd, 64, t->ms, 48); }
+    if (t->ems) prf(pms, pl, "extended master secret", h, 32, t->ms, 48);
+    else { u8 sd[64]; tcpy(sd, t->crand, 32); tcpy(sd + 32, t->srand, 32); prf(pms, pl, "master secret", sd, 64, t->ms, 48); }
     u8 sd[64], kb[40]; tcpy(sd, t->srand, 32); tcpy(sd + 32, t->crand, 32); prf(t->ms, 48, "key expansion", sd, 64, kb, 40);
     tcpy(t->wkey, kb, 16); tcpy(t->rkey, kb + 16, 16); tcpy(t->wiv, kb + 32, 4); tcpy(t->riv, kb + 36, 4);
     static const u8 ccs[6] = { 20, 3, 3, 0, 1, 1 }; out_raw(t, ccs, 6);
@@ -481,9 +506,11 @@ static void handshake12(struct tls *t, const u8 *m, int n) {
     if (type == 12) {                                                   // ServerKeyExchange: su clave, firmada con la del certificado
         if (n < 4 + 4 + 32 + 4 || !t->ncert) { fail(t, "ServerKeyExchange roto"); return; }
         const u8 *p = m + 4;
-        if (p[0] != 3 || p[1] != 0 || p[2] != 0x1d || p[3] != 32) { fail(t, "el servidor quiere una curva que Bega no ofrece"); return; }
-        tcpy(t->sk12, p + 4, 32); t->sk12_ok = 1;
-        int plen = 4 + 32; const u8 *q = p + plen;
+        int g = p[1] << 8 | p[2], kl = p[3];
+        if (p[0] != 3 || !((g == 0x1d && kl == 32) || (g == 0x17 && kl == 65) || (g == 0x18 && kl == 97)) || 4 + 4 + kl + 4 > n) { fail(t, "el servidor quiere una curva que Bega no ofrece"); return; }
+        if (g != 0x1d && !ec_keygen(t, g)) { fail(t, "no se pudo crear la clave"); return; }
+        t->group = g; tcpy(t->sk12, p + 4, kl); t->sk12len = kl; t->sk12_ok = 1;
+        int plen = 4 + kl; const u8 *q = p + plen;
         int scheme = q[0] << 8 | q[1], sl = q[2] << 8 | q[3]; if (4 + plen + 4 + sl > n) { fail(t, "firma rota"); return; }
         int alg = 0, sch = 0;
         switch (scheme) { case 0x0401: alg = H_SHA256; sch = S_PKCS1; break; case 0x0501: alg = H_SHA384; sch = S_PKCS1; break; case 0x0601: alg = H_SHA512; sch = S_PKCS1; break;
@@ -491,7 +518,7 @@ static void handshake12(struct tls *t, const u8 *m, int n) {
             case 0x0403: alg = H_SHA256; sch = S_ECDSA; break; case 0x0503: alg = H_SHA384; sch = S_ECDSA; break; }
         static struct x509 lc; if (!alg || !x509_parse(t->chain + t->coff[0], t->clen[0], &lc)) { fail(t, "certificado con una clave que Bega no sabe comprobar"); return; }
         if ((sch == S_ECDSA) != (lc.key.type == K_EC)) { fail(t, "la firma no casa con la clave del certificado"); return; }
-        static u8 content[64 + 36]; u8 dg[64];
+        static u8 content[64 + 4 + 97]; u8 dg[64];
         tcpy(content, t->crand, 32); tcpy(content + 32, t->srand, 32); tcpy(content + 64, p, plen);
         pki_hash(alg, content, 64 + plen, dg);
         if (!pki_verify(&lc.key, sch, alg, dg, q + 4, sl)) { fail(t, "el servidor no demuestra tener la clave de su certificado"); return; }
@@ -531,7 +558,22 @@ static void handshake_msg(struct tls *t, const u8 *m, int n) {
                                     0xC2,0xA2,0x11,0x16,0x7A,0xBB,0x8C,0x5E,0x07,0x9E,0x09,0xE2,0xC8,0xA8,0x33,0x9C };
         if (e - p < 38) { fail(t, "ServerHello corto"); return; }
         int same = 1; for (int i = 0; i < 32; i++) if (p[2 + i] != hrr[i]) same = 0;
-        if (same) { fail(t, "el servidor pide otro tipo de clave"); return; }
+        if (same) {                                                       // HelloRetryRequest: quiere otra curva (P-256 o P-384)
+            if (t->hrr) { fail(t, "el servidor pide otro tipo de clave dos veces"); return; }
+            const u8 *q = p + 34; q += 1 + q[0]; if (e - q < 5) { fail(t, "HelloRetryRequest corto"); return; }
+            q += 3; int el = q[0] << 8 | q[1]; q += 2; if (q + el > e) { fail(t, "extensiones rotas"); return; }
+            int g = 0; const u8 *ck = 0; int ckl = 0;
+            while (el >= 4) { int et = q[0] << 8 | q[1], ln = q[2] << 8 | q[3]; if (ln + 4 > el) break;
+                if (et == 51 && ln == 2) g = q[4] << 8 | q[5];
+                if (et == 44 && ln >= 2) { ckl = q[4] << 8 | q[5]; ck = q + 6; if (ckl + 2 > ln) ckl = 0; }
+                q += 4 + ln; el -= 4 + ln; }
+            if (g != 0x17 && g != 0x18) { fail(t, "el servidor pide un tipo de clave que Bega no tiene"); return; }
+            u8 h1[32], mh[36]; sha_done(&t->tr, h1);                     // el primer saludo pasa a ser solo su huella
+            sha_init(&t->tr); mh[0] = 254; mh[1] = 0; mh[2] = 0; mh[3] = 32; tcpy(mh + 4, h1, 32); sha_add(&t->tr, mh, 36);
+            sha_add(&t->tr, m, n);
+            if (!ec_keygen(t, g)) { fail(t, "no se pudo crear la clave"); return; }
+            t->hrr = 1; send_hello(t, ck, ckl); return;
+        }
         p += 34; p += 1 + p[0];
         if (e - p < 5) { fail(t, "ServerHello corto"); return; }
         int cs = p[0] << 8 | p[1];
@@ -551,26 +593,26 @@ static void handshake_msg(struct tls *t, const u8 *m, int n) {
         p += 3;
         int el = p[0] << 8 | p[1]; p += 2;
         if (p + el > e) { fail(t, "extensiones rotas"); return; }
-        const u8 *sk = 0; int v13 = 0;
+        const u8 *sk = 0; int v13 = 0, skg = 0, skl = 0;
         while (el >= 4) {
             int et = p[0] << 8 | p[1], ln = p[2] << 8 | p[3];
             if (ln + 4 > el) break;
             if (et == 43 && ln == 2 && p[4] == 3 && p[5] == 4) v13 = 1;
-            if (et == 51 && ln >= 36 && p[4] == 0 && p[5] == 0x1d && p[6] == 0 && p[7] == 32) sk = p + 8;
+            if (et == 51 && ln >= 4) { skg = p[4] << 8 | p[5]; skl = p[6] << 8 | p[7]; if (skl + 4 <= ln) sk = p + 8; }
             p += 4 + ln; el -= 4 + ln;
         }
         if (!v13) { fail(t, "el servidor no habla TLS 1.3"); return; }
         if (!sk) { fail(t, "sin clave del servidor"); return; }
         sha_add(&t->tr, m, n);
-        u8 shared[32], zero[32], early[32], der[32], empty[32], h[32];
-        x25519(shared, t->priv, sk);
-        u8 acc = 0; for (int i = 0; i < 32; i++) acc |= shared[i];
-        if (!acc) { fail(t, "clave del servidor no válida"); return; }
+        if (skg != t->group) { fail(t, "el servidor usa una clave que no le ofrecimos"); return; }
+        u8 shared[48], zero[32], early[32], der[32], empty[32], h[32];
+        int shl = shared_secret(t, skg, sk, skl, shared);
+        if (!shl) { fail(t, "clave del servidor no válida"); return; }
         tset(zero, 0, 32);
         hkdf_extract(zero, 32, zero, 32, early);
         sha256(0, 0, empty);
         hkdf_label(early, "derived", empty, 32, der, 32);
-        hkdf_extract(der, 32, shared, 32, t->hs);
+        hkdf_extract(der, 32, shared, shl, t->hs);
         sha_done(&t->tr, h);
         hkdf_label(t->hs, "c hs traffic", h, 32, t->chs, 32);
         hkdf_label(t->hs, "s hs traffic", h, 32, t->shs, 32);
