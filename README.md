@@ -1285,6 +1285,30 @@ Tercera versión de **pulido**, a partir de un fallo de las pruebas de la 0.97:
 
 **Probado**: uab.cat, Campus Virtual / SSO de la UAB, Wikipedia y Wuolah, comparados con Chrome.
 
+### Versión 1.15 — Día a día ✅
+
+## Bega OS 1.15 — Día a día
+
+The browser gets much closer to Chrome on everyday sites (Notion, MDN, the UAB site, Wikipedia, BBC, X…).
+
+**JavaScript and web platform**
+- Real WebSocket (`ws://` and `wss://`), with ping/pong and proper closing.
+- WebAssembly is now also available to the pages' own JS (`WebAssembly.instantiate`, memory, tables, globals).
+- Regular expressions with more than 255 groups, `crypto.subtle.digest`, Custom Elements with Shadow DOM and `<slot>`, User Timing, Cache Storage, `TextEncoder.encodeInto`.
+
+**CSS**
+- Cascade layers (`@layer`), including nested and dotted names, in the correct order.
+- `@scope (…)`.
+- `:is()` / `:where()` with lists and combinators.
+- `:not(a, b)`, and `:not()` on any part of the selector (it used to fail on ancestors).
+- `light-dark()` together with `color-scheme`.
+- Grid: named lines and `grid-template-areas` with `.` cells.
+- Logical properties (`inset-inline`, `margin-block`, …).
+- An invalid variable now falls back to its default, as it does in Chrome.
+- Numeric weights (`420`, `500`) and `font: 80px / 80px` with spaces.
+- SVG as an image and as a background, at its real size.
+- Up to 72 stylesheets per page (Notion uses about 60).
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
