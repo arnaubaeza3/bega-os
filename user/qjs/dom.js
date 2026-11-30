@@ -538,6 +538,120 @@ function modGraph(url, src) {
 function modRun(url, src) { return modGraph(url, src).then(() => B.mod_load(B.url, url)); }
 G.__bega_dynimp = function (base, spec) { const u = modResolve(spec, base); return modGraph(u, null).then(() => B.mod_load(B.url, u)); };
 
+// window es un Window (Rust/wasm-bindgen y otros lo comprueban con instanceof)
+function Window_() { throw new TypeError('Illegal constructor'); }
+Window_.prototype = Object.create(EventTarget_.prototype, { constructor: { value: Window_, writable: true, configurable: true }, [Symbol.toStringTag]: { value: 'Window', configurable: true } });
+try { if (Object.getPrototypeOf(G) === Object.prototype) Object.setPrototypeOf(G, Window_.prototype); } catch (e) {}
+// ---------------- WebAssembly (intérprete propio en C: wasm.c) ----------------
+const WA = (() => {
+  class CompileError extends Error { constructor(m) { super(m); this.name = 'CompileError'; } }
+  class LinkError extends Error { constructor(m) { super(m); this.name = 'LinkError'; } }
+  class RuntimeError extends Error { constructor(m) { super(m); this.name = 'RuntimeError'; } }
+  const isBuf = b => b instanceof ArrayBuffer || ArrayBuffer.isView(b);
+  const fnCache = new Map();
+  const wfn = h => { let f = fnCache.get(h); if (!f) { f = B.wa_fn(h); fnCache.set(h, f); } return f; };
+  class Module {
+    constructor(bytes) {
+      if (!isBuf(bytes)) throw new TypeError('WebAssembly.Module(): Argument 0 must be a buffer source');
+      const r = B.wa_compile(bytes);
+      if (typeof r === 'string') throw new CompileError(r);
+      this._h = r; this._d = B.wa_desc(r);
+    }
+    static exports(m) { return m._d.exports.map(e => ({ name: e.name, kind: e.kind })); }
+    static imports(m) { return m._d.imports.map(e => ({ module: e.module, name: e.name, kind: e.kind })); }
+    static customSections(m, n) { return B.wa_custom(m._h, String(n)); }
+    get [Symbol.toStringTag]() { return 'WebAssembly.Module'; }
+  }
+  class Memory {
+    constructor(d, _h) {
+      if (_h !== undefined) { this._h = _h; return; }
+      if (!d || typeof d !== 'object') throw new TypeError('WebAssembly.Memory(): Argument 0 must be a memory descriptor');
+      const ini = d.initial !== undefined ? +d.initial : +d.minimum;
+      if (!(ini >= 0) || ini > 65536) throw new TypeError("WebAssembly.Memory(): Property 'initial' is required");
+      if (d.shared) throw new TypeError('WebAssembly.Memory(): la memoria compartida (hilos) no está disponible todavía');
+      this._h = B.wa_mem('n', 0, ini | 0, d.maximum === undefined ? -1 : d.maximum | 0);
+    }
+    get buffer() { return B.wa_mem('b', this._h); }
+    grow(n) { return B.wa_mem('g', this._h, n >>> 0); }
+    get [Symbol.toStringTag]() { return 'WebAssembly.Memory'; }
+  }
+  class Table {
+    constructor(d, init, _h) {
+      if (_h !== undefined) { this._h = _h; this._et = d; return; }
+      if (!d || typeof d !== 'object') throw new TypeError('WebAssembly.Table(): Argument 0 must be a table descriptor');
+      const et = d.element === 'funcref' ? 'anyfunc' : String(d.element);
+      if (et !== 'anyfunc' && et !== 'externref') throw new TypeError("WebAssembly.Table(): Descriptor property 'element' must be a WebAssembly reference type");
+      this._et = et; this._h = B.wa_tab('n', 0, (d.initial !== undefined ? d.initial : d.minimum) >>> 0, d.maximum === undefined ? -1 : d.maximum | 0, et);
+      if (init !== undefined && init !== null) for (let i = 0; i < this.length; i++) this.set(i, init);
+    }
+    get length() { return B.wa_tab('l', this._h); }
+    get(i) { return B.wa_tab('G', this._h, i >>> 0); }
+    set(i, v) { B.wa_tab('S', this._h, i >>> 0, v === undefined ? null : v); }
+    grow(n, v) { return B.wa_tab('g', this._h, n >>> 0, v === undefined ? null : v); }
+    get [Symbol.toStringTag]() { return 'WebAssembly.Table'; }
+  }
+  class Global {
+    constructor(d, v, _h) {
+      if (_h !== undefined) { this._h = _h; return; }
+      if (!d || typeof d !== 'object') throw new TypeError('WebAssembly.Global(): Argument 0 must be a global descriptor');
+      const t = String(d.value) === 'funcref' ? 'anyfunc' : String(d.value);
+      if (v === undefined) v = t === 'i64' ? 0n : (t === 'anyfunc' || t === 'externref') ? null : 0;
+      this._h = B.wa_glob('n', t, !!d.mutable, v);
+    }
+    get value() { return B.wa_glob('G', this._h); } set value(v) { B.wa_glob('S', this._h, v); }
+    valueOf() { return this.value; }
+    get [Symbol.toStringTag]() { return 'WebAssembly.Global'; }
+  }
+  class Instance {
+    constructor(mod, imports) {
+      if (!(mod instanceof Module)) throw new TypeError('WebAssembly.Instance(): Argument 0 must be a WebAssembly.Module');
+      const list = mod._d.imports.map((im, i) => {
+        if (imports === undefined || imports === null || typeof imports !== 'object') throw new TypeError('WebAssembly.Instance(): Imports argument must be present and must be an object');
+        const ns = imports[im.module];
+        if (ns === undefined || ns === null || (typeof ns !== 'object' && typeof ns !== 'function')) throw new TypeError('WebAssembly.Instance(): Import #' + i + ' "' + im.module + '": module is not an object or function');
+        const v = ns[im.name];
+        if (im.kind === 'function') {
+          if (typeof v !== 'function') throw new LinkError('WebAssembly.Instance(): Import #' + i + ' "' + im.module + '" "' + im.name + '": function import requires a callable');
+          return typeof v.__bega_wf === 'number' ? ['w', v.__bega_wf] : ['f', v];
+        }
+        if (im.kind === 'memory') { if (!(v instanceof Memory)) throw new LinkError('WebAssembly.Instance(): Import #' + i + ' "' + im.module + '" "' + im.name + '": memory import must be a WebAssembly.Memory object'); return ['m', v._h]; }
+        if (im.kind === 'table') { if (!(v instanceof Table)) throw new LinkError('WebAssembly.Instance(): Import #' + i + ' "' + im.module + '" "' + im.name + '": table import requires a WebAssembly.Table'); return ['t', v._h]; }
+        if (im.kind === 'global') {
+          if (v instanceof Global) return ['g', v._h];
+          if (typeof v === 'number' || typeof v === 'bigint' || v === null || typeof v === 'function') return ['g', new Global({ value: im.vt, mutable: false }, v)._h];
+          throw new LinkError('WebAssembly.Instance(): Import #' + i + ' "' + im.module + '" "' + im.name + '": global import must be a number, valid Wasm reference, or WebAssembly.Global object');
+        }
+        throw new LinkError('WebAssembly.Instance(): tipo de importación no admitido');
+      });
+      const ex = B.wa_inst(mod._h, list);
+      const o = Object.create(null);
+      for (const [name, kind, h, t2] of ex) {
+        if (kind === 'function') o[name] = wfn(h);
+        else if (kind === 'memory') o[name] = memObj(h);
+        else if (kind === 'table') o[name] = new Table(t2, undefined, h);
+        else if (kind === 'global') o[name] = new Global(null, undefined, h);
+      }
+      this.exports = Object.freeze(o);
+    }
+    get [Symbol.toStringTag]() { return 'WebAssembly.Instance'; }
+  }
+  const memObjs = new Map();
+  const memObj = h => { let m = memObjs.get(h); if (!m) { m = new Memory(null, h); memObjs.set(h, m); } return m; };
+  const later = f => new Promise((res, rej) => setTimeout(() => { try { res(f()); } catch (e) { rej(e); } }, 0));
+  const bytesOf = async src => { const r = await src; if (r && typeof r.arrayBuffer === 'function') { if (r.ok === false) throw new TypeError('WebAssembly.compileStreaming(): HTTP status code is not ok'); return r.arrayBuffer(); } if (isBuf(r)) return r; throw new TypeError('WebAssembly.compileStreaming(): Argument 0 must be a Response'); };
+  return {
+    Module, Instance, Memory, Table, Global, CompileError, LinkError, RuntimeError,
+    validate(b) { if (!isBuf(b)) throw new TypeError('WebAssembly.validate(): Argument 0 must be a buffer source'); return typeof B.wa_compile(b) === 'number'; },
+    compile(b) { return later(() => new Module(b)); },
+    instantiate(src, imports) {
+      if (src instanceof Module) return later(() => new Instance(src, imports));
+      return later(() => new Module(src)).then(module => ({ module, instance: new Instance(module, imports) }));
+    },
+    compileStreaming(src) { return bytesOf(src).then(b => new Module(b)); },
+    instantiateStreaming(src, imports) { return bytesOf(src).then(b => { const module = new Module(b); return { module, instance: new Instance(module, imports) }; }); },
+    get [Symbol.toStringTag]() { return 'WebAssembly'; },
+  };
+})();
 // ---------------- Web Crypto: getRandomValues, randomUUID, subtle.digest (SHA-1/256/384/512) ----------------
 class PluginArray_ { get length() { return 0; } item() { return null; } namedItem() { return null; } refresh() {} [Symbol.iterator]() { return [][Symbol.iterator](); } }
 class MimeTypeArray_ { get length() { return 0; } item() { return null; } namedItem() { return null; } [Symbol.iterator]() { return [][Symbol.iterator](); } }
@@ -960,8 +1074,32 @@ class Blob_ { constructor(parts, o) { const bs = []; for (const p of parts || []
   arrayBuffer() { return Promise.resolve(this._ab.slice(0)); } text() { return Promise.resolve(new TextDecoder_().decode(this._ab)); }
   slice(a, b, t) { const x = new Blob_([], { type: t }); x._ab = this._ab.slice(a, b); x.size = x._ab.byteLength; return x; }
   stream() { return new ReadableStream_([new Uint8Array(this._ab)]); } }
-class TextEncoder_ { get encoding() { return 'utf-8'; } encode(s) { s = unescape(encodeURIComponent(String(s ?? ''))); const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; } }
-class TextDecoder_ { constructor(l) { this.encoding = 'utf-8'; } decode(a) { if (!a) return ''; const u = a instanceof ArrayBuffer ? new Uint8Array(a) : new Uint8Array(a.buffer, a.byteOffset || 0, a.byteLength); let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); try { return decodeURIComponent(escape(s)); } catch (e) { return s; } } }
+class TextEncoder_ {
+  get encoding() { return 'utf-8'; }
+  encode(s) { s = String(s ?? ''); const out = new Uint8Array(s.length * 3); const r = this._enc(s, out); return out.slice(0, r.written); }
+  encodeInto(s, dst) { return this._enc(String(s), dst); }
+  _enc(s, d) { let w = 0, i = 0; const n = d.length;
+    for (; i < s.length; i++) { let c = s.charCodeAt(i);
+      if (c >= 0xD800 && c < 0xDC00 && i + 1 < s.length) { const c2 = s.charCodeAt(i + 1); if (c2 >= 0xDC00 && c2 < 0xE000) { c = 0x10000 + ((c - 0xD800) << 10) + (c2 - 0xDC00); } else c = 0xFFFD; } else if (c >= 0xD800 && c < 0xE000) c = 0xFFFD;
+      const k = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; if (w + k > n) break;
+      if (k === 1) d[w++] = c; else if (k === 2) { d[w++] = 0xC0 | c >> 6; d[w++] = 0x80 | c & 63; } else if (k === 3) { d[w++] = 0xE0 | c >> 12; d[w++] = 0x80 | c >> 6 & 63; d[w++] = 0x80 | c & 63; } else { d[w++] = 0xF0 | c >> 18; d[w++] = 0x80 | c >> 12 & 63; d[w++] = 0x80 | c >> 6 & 63; d[w++] = 0x80 | c & 63; i++; } }
+    return { read: i, written: w }; }
+}
+class TextDecoder_ {
+  constructor(l, o) { this.encoding = String(l || 'utf-8').toLowerCase().replace(/^utf8$/, 'utf-8'); this.fatal = !!(o && o.fatal); this.ignoreBOM = !!(o && o.ignoreBOM); }
+  decode(a) { if (!a) return ''; const u = a instanceof ArrayBuffer ? new Uint8Array(a) : new Uint8Array(a.buffer, a.byteOffset || 0, a.byteLength);
+    if (this.encoding !== 'utf-8') { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return s; }
+    const parts = []; let cs = []; let i = (!this.ignoreBOM && u[0] === 0xEF && u[1] === 0xBB && u[2] === 0xBF) ? 3 : 0;
+    const bad = () => { if (this.fatal) throw new TypeError("Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid for encoding utf-8"); cs.push(0xFFFD); };
+    for (; i < u.length;) { const b = u[i];
+      if (b < 0x80) { cs.push(b); i++; }
+      else if (b >= 0xC2 && b < 0xE0 && i + 1 < u.length && (u[i + 1] & 0xC0) === 0x80) { cs.push((b & 31) << 6 | u[i + 1] & 63); i += 2; }
+      else if (b >= 0xE0 && b < 0xF0 && i + 2 < u.length && (u[i + 1] & 0xC0) === 0x80 && (u[i + 2] & 0xC0) === 0x80) { const c = (b & 15) << 12 | (u[i + 1] & 63) << 6 | u[i + 2] & 63; if (c < 0x800 || (c >= 0xD800 && c < 0xE000)) bad(); else cs.push(c); i += 3; }
+      else if (b >= 0xF0 && b < 0xF5 && i + 3 < u.length && (u[i + 1] & 0xC0) === 0x80 && (u[i + 2] & 0xC0) === 0x80 && (u[i + 3] & 0xC0) === 0x80) { const c = (b & 7) << 18 | (u[i + 1] & 63) << 12 | (u[i + 2] & 63) << 6 | u[i + 3] & 63; if (c < 0x10000 || c > 0x10FFFF) bad(); else { const v = c - 0x10000; cs.push(0xD800 + (v >> 10), 0xDC00 + (v & 1023)); } i += 4; }
+      else { bad(); i++; }
+      if (cs.length > 8000) { parts.push(String.fromCharCode.apply(null, cs)); cs = []; } }
+    parts.push(String.fromCharCode.apply(null, cs)); return parts.join(''); }
+}
 class Response_ {
   constructor(body, o) { o = o || {}; this._ab = o.bytes || (body instanceof ArrayBuffer ? body : null); this._b = body == null ? '' : typeof body === 'string' ? body : body instanceof ArrayBuffer ? null : String(body); this.status = o.status ?? 200; this.statusText = o.statusText || ''; this.ok = this.status >= 200 && this.status < 300; this.headers = new Headers_(o.headers); this.url = o.url || ''; this.redirected = false; this.type = 'basic'; this.bodyUsed = false; }
   _text() { if (this._b == null) this._b = new TextDecoder_().decode(this._ab); return this._b; }
@@ -1155,9 +1293,11 @@ const CacheStorage_ = (() => {
     add(r) { return fetch_(r).then(res => this.put(r, res)); } addAll(l) { return Promise.all(l.map(r => this.add(r))).then(() => {}); }
     delete(r) { return Promise.resolve(this._m.delete(keyOf(r))); }
     keys() { return Promise.resolve([...this._m.keys()].map(u => new Request_(u))); } }
-  return { open: n => { if (!all.has(n)) all.set(n, new Cache()); return Promise.resolve(all.get(n)); }, has: n => Promise.resolve(all.has(n)),
+  class CacheStorage { }
+  const cs = Object.assign(Object.create(CacheStorage.prototype), { Cache, CacheStorage, open: n => { if (!all.has(n)) all.set(n, new Cache()); return Promise.resolve(all.get(n)); }, has: n => Promise.resolve(all.has(n)),
     delete: n => Promise.resolve(all.delete(n)), keys: () => Promise.resolve([...all.keys()]),
-    match: async r => { for (const c of all.values()) { const v = await c.match(r); if (v) return v; } return undefined; } };
+    match: async r => { for (const c of all.values()) { const v = await c.match(r); if (v) return v; } return undefined; } });
+  return cs;
 })();
 // matchMedia: anchura/altura de la ventana real, tema claro, pantalla
 function mqMatch(q) {
@@ -1411,8 +1551,9 @@ const props = {
   NodeList: Array, HTMLCollection: Array, DOMParser: class { parseFromString(s) { const d = new Document_(); parseInto(d, String(s)); return d; } }, XMLSerializer: class { serializeToString(n) { return ser(n); } },
   Image: class extends Element_ { constructor(w, h) { super('img'); if (w) this.setAttribute('width', w); if (h) this.setAttribute('height', h); } },
   Audio: class extends Element_ { constructor(u) { super('audio'); if (u) this.setAttribute('src', u); } },
-  MutationObserver: Observer, ResizeObserver: ResizeObserver_, Path2D: Path2D_, WebSocket: WebSocket_, Worker: Worker_, SharedWorker: Worker_, CSSStyleSheet: CSSStyleSheet_, CSSRule: CSSRule_, CSSStyleRule: CSSRule_, CSSMediaRule: CSSRule_, StyleSheet: CSSStyleSheet_, Intl: G.Intl, indexedDB: IDB.factory, caches: CacheStorage_, IDBKeyRange: IDB.KeyRange, IDBRequest: IDB.Req, IDBOpenDBRequest: IDB.Req, IDBDatabase: IDB.DB, IDBTransaction: IDB.Tx, IDBObjectStore: IDB.Store, IDBIndex: IDB.Index, IDBCursor: IDB.Cursor, IDBCursorWithValue: IDB.Cursor, PerformanceObserver: Object.assign(Observer, { supportedEntryTypes: [] }), IntersectionObserver: IntersectionObserver_,
+  MutationObserver: Observer, ResizeObserver: ResizeObserver_, Path2D: Path2D_, WebSocket: WebSocket_, Worker: Worker_, SharedWorker: Worker_, CSSStyleSheet: CSSStyleSheet_, CSSRule: CSSRule_, CSSStyleRule: CSSRule_, CSSMediaRule: CSSRule_, StyleSheet: CSSStyleSheet_, Intl: G.Intl, indexedDB: IDB.factory, caches: CacheStorage_, Cache: CacheStorage_.Cache, CacheStorage: CacheStorage_.CacheStorage, IDBKeyRange: IDB.KeyRange, IDBRequest: IDB.Req, IDBOpenDBRequest: IDB.Req, IDBDatabase: IDB.DB, IDBTransaction: IDB.Tx, IDBObjectStore: IDB.Store, IDBIndex: IDB.Index, IDBCursor: IDB.Cursor, IDBCursorWithValue: IDB.Cursor, PerformanceObserver: Object.assign(Observer, { supportedEntryTypes: [] }), IntersectionObserver: IntersectionObserver_,
   ImageData: ImageData_, CanvasRenderingContext2D: CanvasRenderingContext2D_, CanvasGradient: CanvasGradient_, OffscreenCanvas: OffscreenCanvas_, createImageBitmap: (x) => Promise.resolve({ width: (x && x.width) || 0, height: (x && x.height) || 0, close() {} }), WebGLRenderingContext: class WebGLRenderingContext {}, WebGL2RenderingContext: class WebGL2RenderingContext {},
+  WebAssembly: WA, Window: Window_, WindowProperties: Object,
   customElements: customElements_, CustomElementRegistry: class CustomElementRegistry {},
   CSS: { supports: () => false, escape: s => String(s).replace(/([^\w-])/g, '\\$1') },
   Blob: Blob_, File: class extends Blob_ { constructor(p, n, o) { super(p, o); this.name = n; this.lastModified = Date.now(); } }, ReadableStream: ReadableStream_,
