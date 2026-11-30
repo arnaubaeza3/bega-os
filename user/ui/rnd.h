@@ -80,6 +80,7 @@ struct cstyle {
     struct track tracks[NTRACK], rtracks[6];
     u32 areas[6][8]; u8 narows, nacols; u32 garea;      // grid-template-areas y grid-area: nombre
     short gcol_start, gcol_span, grow_start, grow_span;
+    u32 lnames[17][2]; u32 gcol_sname, gcol_ename;      // nombres de líneas de la rejilla ([content-start]) y los que usa el hijo
     float tx, ty, txp, typ;                // translate: px y % de la propia caja
     int bgimg;                             // imagen de fondo (-1)
     float bgposx, bgposy;                  // 0..1

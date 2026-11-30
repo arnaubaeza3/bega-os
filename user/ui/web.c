@@ -100,7 +100,7 @@ static struct web {
 struct pimg { char url[300]; int aw, ah, state, w, h, pw, ph, tries; u32 *px; u32 *spx; int sw, sh; char *durl; };   // durl: imagen data: (larga)   // state: 0 en cola, 1 bajando, 2 lista, 3 fallo
 static struct pimg imgs[NIMG]; static int nimgs;
 static long img_bytes;                            // memoria usada por las imágenes de la página
-static struct sheet { char url[1100]; int state, tries; char *txt; int len; } sheets[24];
+static struct sheet { char url[1100]; int state, tries; char *txt; int len; } sheets[72];
 static int nsheets;
 static struct fetch fz[NFZ]; static int fz_img[NFZ] = { -1, -1, -1, -1, -1, -1 }, fz_sheet[NFZ] = { -1, -1, -1, -1, -1, -1 };
 static int relayout_pending, restyle_pending; static u64 last_relayout;
@@ -1306,7 +1306,7 @@ static void rm_styles(void) {
             if (media && (pfx(media, "print") || pfx(media, "speech"))) continue;
             char abs[1100]; resolve_href_n(href, abs, 1100);
             int k = -1; for (int j = 0; j < nsheets; j++) if (!ustrcmp_(sheets[j].url, abs)) k = j;
-            if (k < 0 && nsheets < 24) { k = nsheets++; ustrcpy(sheets[k].url, abs, 1100); sheets[k].state = 0; }
+            if (k < 0 && nsheets < 72) { k = nsheets++; ustrcpy(sheets[k].url, abs, 1100); sheets[k].state = 0; }
             if (k >= 0 && sheets[k].state == 2) { rc_base = sheets[k].url; rc_add_sheet(sheets[k].txt, sheets[k].len, 0); rc_base = 0; }
         }
     }

@@ -871,6 +871,11 @@ static float grid_layout(int n, float cx, float cy, float cw, float ch_def) {
         }
         if (c0 < 0) {
             span = ks->gcol_span; int start = ks->gcol_start;
+            if (ks->gcol_sname) {                                   // líneas con nombre: [content-start] … [content-end]
+                int ls = -1, le = -1;
+                for (int z = 0; z <= nt && z < 17; z++) { if (s->lnames[z][0] == ks->gcol_sname || s->lnames[z][1] == ks->gcol_sname) { if (ls < 0) ls = z; } if (ks->gcol_ename && (s->lnames[z][0] == ks->gcol_ename || s->lnames[z][1] == ks->gcol_ename)) le = z; }
+                if (ls >= 0) { start = ls + 1; if (le > ls) span = le - ls; else if (!ks->gcol_ename) span = ks->gcol_span > 0 ? ks->gcol_span : 1; }
+            }
             if (span < 0) { int st0 = start > 0 ? start - 1 : 0; span = nt - st0; }
             if (span < 1) span = 1;
             if (span > nt) span = nt;

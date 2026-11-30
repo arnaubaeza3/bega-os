@@ -32,10 +32,10 @@ struct compound {
     u32 tag;                     // hash del nombre (0 = cualquiera)
     u32 id; u32 cls[MAXCLS]; u8 ncls, nattr; u8 comb;   // comb: con el compuesto de su izquierda: ' ', '>', '+', '~', 0 = ninguno
     struct cattr at[MAXATR];
-    int ps; short nth_a, nth_b; int notc;                    // :not(...) -> índice de otro compuesto
+    int ps; short nth_a, nth_b; int notc, nxt;                    // :not(...) -> índice de otro compuesto
     u8 pse;                                                  // 1 ::before, 2 ::after
 };
-struct rule { int c0, nc; int d0, nd; int spec, order; u8 origin, pse; };
+struct rule { int c0, nc; int d0, nd; int spec, order; u8 origin, pse, lay; };
 struct decl { short prop; u8 imp; int name, nl, val, vl; };
 static struct compound *CP; static int ncp, cpcap;
 static struct rule *RU; static int nru, rucap;
@@ -111,7 +111,7 @@ static int prop_id(const char *s, int n) {
 static int parse_compound(const char *s, int n, int *spec, struct compound *c);
 static int parse_selector(const char *s, int n, int *c0, int *nc, int *spec) {
     // de izquierda a derecha; se guardan en orden y se emparejan de derecha a izquierda
-    *c0 = ncp; *nc = 0; *spec = 0;
+    *c0 = ncp; *nc = 0; *spec = 0; struct compound L[24]; int save = ncp;
     int i = 0; u8 comb = 0;
     while (i < n) {
         int sp = 0; while (i < n && is_sp(s[i])) { i++; sp = 1; }
@@ -128,14 +128,15 @@ static int parse_selector(const char *s, int n, int *c0, int *nc, int *spec) {
             else if (!depth && (is_sp(c) || c == '>' || c == '+' || c == '~')) break;
             k++;
         }
-        void *g = grow(CP, &cpcap, ncp + 2, sizeof(struct compound), 4096); if (!g) return 0; CP = g;
-        int me = ncp++;
-        struct compound tmp;
-        if (!parse_compound(s + i, k - i, spec, &tmp)) { ncp = *c0; return 0; }
-        CP[me] = tmp; CP[me].comb = *nc ? (comb ? comb : ' ') : 0;
+        if (*nc >= 24) return 0;
+        if (!parse_compound(s + i, k - i, spec, &L[*nc])) { ncp = save; return 0; }   // los :not() internos van antes en CP
+        L[*nc].comb = *nc ? (comb ? comb : ' ') : 0;
         (*nc)++; comb = 0; i = k;
     }
-    return *nc > 0;
+    if (!*nc) return 0;
+    void *g = grow(CP, &cpcap, ncp + *nc + 1, sizeof(struct compound), 4096); if (!g) { ncp = save; return 0; } CP = g;
+    *c0 = ncp; for (int z = 0; z < *nc; z++) CP[ncp++] = L[z];          // compuestos seguidos
+    return 1;
 }
 static int parse_nth(const char *s, int n, short *a, short *b) {
     while (n && is_sp(*s)) { s++; n--; }
@@ -157,7 +158,7 @@ static int parse_nth(const char *s, int n, short *a, short *b) {
 }
 static int parse_compound(const char *s, int n, int *spec, struct compound *c) {
     for (int z = 0; z < (int)sizeof *c; z++) ((u8 *)c)[z] = 0;
-    c->notc = -1;
+    c->notc = -1; c->nxt = -1;
     int i = 0;
     while (i < n) {
         char ch = s[i];
@@ -227,11 +228,17 @@ static int parse_compound(const char *s, int n, int *spec, struct compound *c) {
             else if (eqn(p, pl, "not")) {
                 if (a0 < 0) return 0;
                 { int z = a0; while (z < a1 && is_sp(s[z])) z++; if (z >= a1) return 0; }
-                for (int z = a0; z < a1; z++) if (s[z] == ',' || s[z] == ' ' || s[z] == '>') return 0;   // solo :not(simple)
-                void *g = grow(CP, &cpcap, ncp + 2, sizeof(struct compound), 4096); if (!g) return 0; CP = g;
-                int sub = ncp++; int sp2 = 0; struct compound tmp;
-                if (!parse_compound(s + a0, a1 - a0, &sp2, &tmp)) { ncp--; return 0; }
-                CP[sub] = tmp; c->notc = sub; c->ps |= PS_NOT; *spec += sp2;
+                // :not(a, b) = ni a ni b: cada alternativa simple se encadena
+                int q = a0, best = 0;
+                while (q < a1) { int e = q, dd = 0; while (e < a1 && (s[e] != ',' || dd)) { if (s[e] == '(') dd++; else if (s[e] == ')') dd--; e++; }
+                    int b0 = q, b1 = e; while (b0 < b1 && is_sp(s[b0])) b0++; while (b1 > b0 && is_sp(s[b1 - 1])) b1--;
+                    for (int z = b0; z < b1; z++) if (s[z] == ' ' || s[z] == '>' || s[z] == '+' || s[z] == '~') return 0;   // solo compuestos
+                    void *g = grow(CP, &cpcap, ncp + 2, sizeof(struct compound), 4096); if (!g) return 0; CP = g;
+                    int sub = ncp++; int sp2 = 0; struct compound tmp;
+                    if (!parse_compound(s + b0, b1 - b0, &sp2, &tmp)) { ncp--; return 0; }
+                    tmp.nxt = c->notc; CP[sub] = tmp; c->notc = sub; c->ps |= PS_NOT; if (sp2 > best) best = sp2;
+                    q = e + 1; }
+                *spec += best;
             }
             else if (eqn(p, pl, "is") || eqn(p, pl, "where") || eqn(p, pl, "matches")) {
                 if (a0 < 0) return 0;                       // :is(a) con un solo selector simple
@@ -282,11 +289,12 @@ static void parse_decls(const char *s, int n, int *d0, int *nd) {
         if (p1 <= p0) continue;
         short pid;
         int custom = p1 - p0 > 2 && s[p0] == '-' && s[p0 + 1] == '-';
-        if (custom) pid = -2; else { pid = (short)prop_id(s + p0, p1 - p0); if (pid < 0) continue; }
+        int csch = !custom && eqn(s + p0, p1 - p0, "color-scheme");
+        if (custom || csch) pid = -2; else { pid = (short)prop_id(s + p0, p1 - p0); if (pid < 0) continue; }
         void *g = grow(DE, &decap, nde + 1, sizeof(struct decl), 8192); if (!g) return; DE = g;
         struct decl *d = &DE[nde++]; (*nd)++;
         d->prop = pid; d->imp = (u8)imp;
-        d->name = custom ? tx_put(s + p0, p1 - p0) : 0; d->nl = custom ? p1 - p0 : 0;
+        d->name = custom ? tx_put(s + p0, p1 - p0) : csch ? tx_put("--bega-cs", 9) : 0; d->nl = custom ? p1 - p0 : csch ? 9 : 0;
         d->val = tx_put(s + v0, v1 - v0); d->vl = v1 - v0;
         if (rc_base && v1 - v0 < 3000) {                           // url() relativas: se resuelven ya, con la dirección de la hoja
             int has = 0; for (int k = v0; k + 4 < v1; k++) if (s[k] == 'u' && s[k + 1] == 'r' && s[k + 2] == 'l' && s[k + 3] == '(') { has = 1; break; }
@@ -420,17 +428,20 @@ static int media_ok(const char *q, int n, float vw) {
     }
     return n == 0 || any;
 }
-static void add_rule(const char *sel, int sl, int d0, int nd, int origin) {
-    int i = 0;
-    while (i < sl) {
-        int e = i, depth = 0;
-        while (e < sl && (sel[e] != ',' || depth)) { if (sel[e] == '(') depth++; else if (sel[e] == ')') depth--; e++; }
-        int c0, nc, spec;
-        if (parse_selector(sel + i, e - i, &c0, &nc, &spec)) {
+// @layer: orden de capas en cascada (sin capa = 63, gana)
+static const char *g_scs; static int g_scl;
+static u32 LN[62]; static int nln, g_lay = 63; static u32 g_layh; static int lay_anon;
+static int lay_id(u32 h) { for (int i = 0; i < nln; i++) if (LN[i] == h) return i; if (nln < 62) { LN[nln] = h; return nln++; } return 61; }
+static u32 lay_hash(const char *s, int n) { while (n && is_sp(*s)) { s++; n--; } while (n && is_sp(s[n - 1])) n--;
+    u32 h = g_layh; int a = 0; for (int i = 0; i <= n; i++) if (i == n || s[i] == '.') { h = h * 31u + hashs(s + a, i - a) + 1; if (i < n) lay_id(h); a = i + 1; } return h; }
+static void lay_list(const char *s, int n) { int i = 0; while (i < n) { int j = i; while (j < n && s[j] != ',') j++; lay_id(lay_hash(s + i, j - i)); i = j + 1; } }
+static void add_one(const char *ps, int pl, int d0, int nd, int origin, int sadj) {
+    int c0, nc, spec;
+        if (parse_selector(ps, pl, &c0, &nc, &spec)) {
             void *g = grow(RU, &rucap, nru + 1, sizeof(struct rule), 4096);
             if (g) {
                 RU = g; struct rule *r = &RU[nru];
-                r->c0 = c0; r->nc = nc; r->d0 = d0; r->nd = nd; r->spec = spec; r->order = order_ctr++; r->origin = (u8)origin; r->pse = CP[c0 + nc - 1].pse;
+                r->c0 = c0; r->nc = nc; r->d0 = d0; r->nd = nd; r->spec = spec - sadj < 0 ? 0 : spec - sadj; r->order = order_ctr++; r->origin = (u8)origin; r->lay = (u8)g_lay; r->pse = CP[c0 + nc - 1].pse;
                 struct compound *k = &CP[c0 + nc - 1];
                 if (k->id) bk_add(k->id * 3 + 1, nru);
                 else if (k->ncls) bk_add(k->cls[0] * 3 + 2, nru);
@@ -439,6 +450,48 @@ static void add_rule(const char *sel, int sl, int d0, int nd, int origin) {
                 nru++;
             }
         }
+}
+// :is()/:where() con listas o combinadores al principio de un compuesto: se despliega en selectores sueltos
+static int g_nexp;
+static void add_exp(const char *ps, int pl, int d0, int nd, int origin, int sadj, int dep) {
+    for (int z = 0; z + 4 < pl && dep < 4; z++) {
+        if (ps[z] != ':' || (z && !(is_sp(ps[z - 1]) || ps[z - 1] == '>' || ps[z - 1] == '+' || ps[z - 1] == '~'))) continue;
+        int w = starts(ps + z + 1, pl - z - 1, "where("), is = starts(ps + z + 1, pl - z - 1, "is("), mt = starts(ps + z + 1, pl - z - 1, "matches(");
+        if (!w && !is && !mt) continue;
+        int a0 = z + (w ? 7 : is ? 4 : 9), k = a0, d = 1; while (k < pl && d) { if (ps[k] == '(') d++; else if (ps[k] == ')') d--; k++; }
+        if (d) return; int a1 = k - 1, cx = 0;
+        for (int q = a0; q < a1; q++) if (ps[q] == ',' || ps[q] == ' ' || ps[q] == '>' || ps[q] == '+' || ps[q] == '~') cx = 1;
+        if (!cx) continue;
+        int q = a0;
+        while (q < a1) { int e = q, dd = 0; while (e < a1 && (ps[e] != ',' || dd)) { if (ps[e] == '(') dd++; else if (ps[e] == ')') dd--; e++; }
+            char buf[600]; int o = 0, al = e - q;
+            if (z + al + (pl - k) + 2 < (int)sizeof buf && g_nexp < 64) {
+                for (int t = 0; t < z; t++) buf[o++] = ps[t];
+                for (int t = q; t < e; t++) buf[o++] = ps[t];
+                for (int t = k; t < pl; t++) buf[o++] = ps[t];
+                int adj = sadj;
+                if (w) { int c0, nc, sp = 0, save = ncp; if (parse_selector(ps + q, al, &c0, &nc, &sp)) adj += sp; ncp = save; }
+                g_nexp++; add_exp(buf, o, d0, nd, origin, adj, dep + 1);
+            }
+            q = e + 1; }
+        return;
+    }
+    add_one(ps, pl, d0, nd, origin, sadj);
+}
+static void add_rule(const char *sel, int sl, int d0, int nd, int origin) {
+    int i = 0;
+    while (i < sl) {
+        int e = i, depth = 0;
+        while (e < sl && (sel[e] != ',' || depth)) { if (sel[e] == '(') depth++; else if (sel[e] == ')') depth--; e++; }
+        const char *ps = sel + i; int pl = e - i; static char sbuf[512];
+        if (g_scl > 0 && g_scl + pl + 2 < (int)sizeof sbuf) {     // @scope (X): solo dentro de X
+            int o = 0, z = 0, found = 0;
+            while (z < pl && is_sp(ps[z])) z++;
+            for (; z < pl; z++) { if (z + 6 <= pl && !found && ps[z] == ':' && starts(ps + z + 1, pl - z - 1, "scope")) { for (int q = 0; q < g_scl; q++) sbuf[o++] = g_scs[q]; z += 5; found = 1; continue; } sbuf[o++] = ps[z]; }
+            if (!found) { if (o + g_scl + 1 >= (int)sizeof sbuf) o = 0; for (int t = o - 1; t >= 0; t--) sbuf[t + g_scl + 1] = sbuf[t]; for (int q = 0; q < g_scl; q++) sbuf[q] = g_scs[q]; sbuf[g_scl] = ' '; o += g_scl + 1; }
+            ps = sbuf; pl = o;
+        }
+        g_nexp = 0; add_exp(ps, pl, d0, nd, origin, 0, 0);
         i = e + 1;
     }
 }
@@ -500,7 +553,7 @@ int rc_web_face(int family, int bold, int italic) {        // la cara cargada qu
     return best;
 }
 void rc_reset(void) {
-    ncp = nru = nde = ntx = nbe = nuniv = 0; order_ctr = 0;
+    ncp = nru = nde = ntx = nbe = nuniv = 0; order_ctr = 0; nln = 0; g_lay = 63; g_layh = 0; lay_anon = 0;
     for (int i = 0; i < NB; i++) bk_head[i] = -1;
 }
 static void add_sheet(const char *s, int n, int origin, int depth) {
@@ -514,12 +567,28 @@ static void add_sheet(const char *s, int n, int origin, int depth) {
         if (s[i] == '@') {
             int a = i; while (i < n && s[i] != '{' && s[i] != ';') i++;
             if (i >= n) break;
-            if (s[i] == ';') { i++; continue; }
+            if (s[i] == ';') { if (i - a > 6 && starts(s + a + 1, 5, "layer") && is_sp(s[a + 6])) lay_list(s + a + 7, i - a - 7); i++; continue; }
             int b0 = ++i, d = 1; while (i < n && d) { if (s[i] == '{') d++; else if (s[i] == '}') d--; i++; }
             const char *at = s + a + 1; int al = b0 - 1 - a - 1;
             if (starts(at, al, "font-face")) { font_face(s + b0, i - 1 - b0); continue; }
             if (depth < 4 && starts(at, al, "media")) { if (media_ok(at + 5, al - 5, g_vw)) add_sheet(s + b0, i - 1 - b0, origin, depth + 1); }
-            else if (depth < 4 && (starts(at, al, "supports") || starts(at, al, "layer") || starts(at, al, "container") || starts(at, al, "scope") || starts(at, al, "document"))) {
+            else if (depth < 4 && starts(at, al, "layer")) {
+                int sl = g_lay; u32 sh = g_layh; const char *nm = at + 5; int nl = al - 5;
+                int k = 0; while (k < nl && is_sp(nm[k])) k++;
+                u32 h = k < nl ? lay_hash(nm, nl) : g_layh * 31u + 0x9e3779b9u + (u32)(++lay_anon);
+                g_lay = lay_id(h); g_layh = h;
+                add_sheet(s + b0, i - 1 - b0, origin, depth + 1);
+                g_lay = sl; g_layh = sh;
+            }
+            else if (depth < 4 && starts(at, al, "scope")) {
+                const char *sp = g_scs; int sl2 = g_scl; int k = 5; while (k < al && is_sp(at[k])) k++;
+                if (k < al && at[k] == '(') { int k2 = k + 1; while (k2 < al && at[k2] != ')') k2++; int k1 = k + 1;
+                    int hasc = 0; for (int q = k1; q < k2; q++) if (at[q] == ',') hasc = 1;
+                    if (!hasc && !g_scl) { g_scs = at + k1; g_scl = k2 - k1; } }
+                add_sheet(s + b0, i - 1 - b0, origin, depth + 1);
+                g_scs = sp; g_scl = sl2;
+            }
+            else if (depth < 4 && (starts(at, al, "supports") || starts(at, al, "container") || starts(at, al, "document"))) {
                 int notsup = starts(at, al, "supports") && (al > 13 && starts(at + 9, al - 9, "not"));
                 if (!notsup) add_sheet(s + b0, i - 1 - b0, origin, depth + 1);
             }
@@ -601,7 +670,7 @@ static int match_compound(const struct compound *c, int node) {
         if (c->ps & PS_CHECKED && !(R.n[node].tag == T_INPUT ? web_checked(node) : rh_attr(node, "selected") != 0)) return 0;
         if (c->ps & PS_DISABLED && !rh_attr(node, "disabled")) return 0;
         if (c->ps & PS_LINK && !(R.n[node].tag == T_A && rh_attr(node, "href"))) return 0;
-        if (c->ps & PS_NOT && c->notc >= 0 && match_compound(&CP[c->notc], node)) return 0;
+        if (c->ps & PS_NOT) for (int k = c->notc; k >= 0; k = CP[k].nxt) if (match_compound(&CP[k], node)) return 0;
     }
     return 1;
 }
@@ -630,6 +699,23 @@ static const char *var_get(int list, const char *name, int nl, int *vl) {
 }
 // Sustituye var(--x, reserva) en el valor; el resultado queda en un búfer temporal
 static char vbuf[2][8192];
+// light-dark(a, b): según el color-scheme heredado del elemento
+static int ld_dark(int list) { int l = 0; const char *v = var_get(list, "--bega-cs", 9, &l); if (!v) return 0;
+    for (int i = 0; i + 4 <= l; i++) { if (starts(v + i, l - i, "light")) return 0; if (starts(v + i, l - i, "dark")) return 1; } return 0; }
+static const char *ld_fix(const char *v, int *vl, int list) {
+    int n = *vl, has = 0; for (int i = 0; i + 11 < n; i++) if (v[i] == 'l' && starts(v + i, n - i, "light-dark(")) { has = 1; break; }
+    if (!has || n >= (int)sizeof vbuf[1]) return v;
+    int dark = ld_dark(list), o = 0; char *out = vbuf[1];
+    for (int i = 0; i < n; ) {
+        if (v[i] == 'l' && starts(v + i, n - i, "light-dark(")) {
+            int a0 = i + 11, k = a0, d = 1, cm = -1; while (k < n && d) { if (v[k] == '(') d++; else if (v[k] == ')') d--; else if (v[k] == ',' && d == 1 && cm < 0) cm = k; k++; }
+            if (cm < 0) { out[o++] = v[i++]; continue; }
+            int b0 = dark ? cm + 1 : a0, b1 = dark ? k - 1 : cm;
+            for (int z = b0; z < b1; z++) out[o++] = v[z];
+            i = k; continue; }
+        out[o++] = v[i++]; }
+    *vl = o; return out;
+}
 static int subst_vars(const char *v, int vl, int list, char *out, int max, int depth) {
     int o = 0;
     for (int i = 0; i < vl; ) {
@@ -649,14 +735,16 @@ static int subst_vars(const char *v, int vl, int list, char *out, int max, int d
             if (val) { src = val; sl = fl; }
             else if (a0 < a1) { src = v + a0 + 1; sl = a1 - a0 - 1; }
             else { return -1; }
-            if (depth < 6) { int r = subst_vars(src, sl, list, out + o, max - o, depth + 1); if (r < 0) return -1; o += r; }
+            if (depth < 16) { int r = subst_vars(src, sl, list, out + o, max - o, depth + 1);
+                if (r < 0 && val && a0 < a1) r = subst_vars(v + a0 + 1, a1 - a0 - 1, list, out + o, max - o, depth + 1);   // variable inválida: la reserva
+                if (r < 0) return -1; o += r; }
             i = k; continue;
         }
         if (i + 4 <= vl && lower(v[i]) == 'e' && lower(v[i + 1]) == 'n' && lower(v[i + 2]) == 'v' && v[i + 3] == '(' && (i == 0 || !ident((u8)v[i - 1]))) {
             // env(): en un escritorio las zonas seguras (safe-area-inset-*) y la barra de título valen 0
             int d = 1, k = i + 4; while (k < vl && d) { if (v[k] == '(') d++; else if (v[k] == ')') d--; k++; }
             int a0 = i + 4, a1 = k - 1; while (a0 < a1 && v[a0] != ',') a0++;
-            if (a0 < a1 && depth < 6) { int r = subst_vars(v + a0 + 1, a1 - a0 - 1, list, out + o, max - o, depth + 1); if (r < 0) return -1; o += r; }
+            if (a0 < a1 && depth < 16) { int r = subst_vars(v + a0 + 1, a1 - a0 - 1, list, out + o, max - o, depth + 1); if (r < 0) return -1; o += r; }
             else if (o < max - 4) { out[o++] = '0'; out[o++] = 'p'; out[o++] = 'x'; }
             i = k; continue;
         }
@@ -898,12 +986,16 @@ static int family_of(const char *v, int n) {
     }
     return any ? 0 : -1;
 }
+static void parse_tracks(const char *v, int n, struct track *t, u8 *nt, int maxt);
+static u32 (*ptr_names)[2];                    // dónde apuntar los nombres de las líneas (solo en el primer nivel)
 static void parse_tracks(const char *v, int n, struct track *t, u8 *nt, int maxt) {
-    *nt = 0;
+    *nt = 0; u32 (*names)[2] = ptr_names; ptr_names = 0;
     int ws[24], we[24]; int k = words(v, n, ws, we, 24);
     for (int i = 0; i < k && *nt < maxt; i++) {
         const char *x = v + ws[i]; int xl = we[i] - ws[i];
-        if (xl && x[0] == '[') continue;                    // nombres de líneas
+        if (xl && x[0] == '[') {                           // nombres de líneas: [full-start content-start]
+            if (names && *nt <= 16) { int a = 1, slot = 0; while (a < xl && x[a] != ']') { while (a < xl && is_sp(x[a])) a++; int b = a; while (b < xl && !is_sp(x[b]) && x[b] != ']') b++; if (b > a && slot < 2 && !names[*nt][slot]) names[*nt][slot++] = hashs(x + a, b - a); else if (b > a && slot < 2) slot++; a = b; } }
+            continue; }
         if (starts(x, xl, "repeat(")) {
             int a = 7, cnt = 0; int autofill = 0;
             while (a < xl && is_sp(x[a])) a++;
@@ -939,6 +1031,16 @@ static void parse_tracks(const char *v, int n, struct track *t, u8 *nt, int maxt
             else { tr.k = 0; tr.v = r.px; }
         }
         t[(*nt)++] = tr;
+    }
+}
+static void grid_names(const char *v, int n, u32 *sn, u32 *en) {   // «center-start / center-end»: los nombres de línea
+    *sn = *en = 0; int part = 0;
+    for (int i = 0; i < n; ) {
+        while (i < n && is_sp(v[i])) i++; if (i >= n) break;
+        if (v[i] == '/') { part = 1; i++; continue; }
+        int a = i; while (i < n && !is_sp(v[i]) && v[i] != '/') i++;
+        int id = (v[a] >= 'a' && v[a] <= 'z') || (v[a] >= 'A' && v[a] <= 'Z') || v[a] == '_';
+        if (id && !eqn(v + a, i - a, "span") && !eqn(v + a, i - a, "auto")) { if (part) *en = hashs(v + a, i - a); else *sn = hashs(v + a, i - a); }
     }
 }
 static void grid_line(const char *v, int n, short *start, short *span) {
@@ -1094,12 +1196,13 @@ static void apply(struct cstyle *s, const struct cstyle *ps, int p, const char *
             if (eqn(x, xl, "bold") || eqn(x, xl, "bolder")) s->bold = 1;
             else if (eqn(x, xl, "italic")) s->italic = 1;
             else if (eqn(x, xl, "normal")) { }
-            else if (isnum(x, xl, 0) && xl == 3 && x[1] == '0' && x[2] == '0') { int q = 0; s->bold = num(x, xl, &q) >= 600; }
+            else if (xl >= 1 && xl <= 4 && x[0] >= '1' && x[0] <= '9' && ((x[xl - 1] >= '0' && x[xl - 1] <= '9'))) { int q = 0; s->bold = num(x, xl, &q) >= 600; }   // peso numérico (420, 500…)
             else if (isnum(x, xl, 0) || starts(x, xl, "calc") || starts(x, xl, "var") || starts(x, xl, "clamp") || starts(x, xl, "min(") || starts(x, xl, "max(") ||
                      eqn(x, xl, "small") || eqn(x, xl, "medium") || eqn(x, xl, "large") || eqn(x, xl, "x-large") || eqn(x, xl, "smaller") || eqn(x, xl, "larger")) {
                 int sl = 0, dp = 0; while (sl < xl && (x[sl] != '/' || dp)) { if (x[sl] == '(') dp++; else if (x[sl] == ')') dp--; sl++; }   // la «/» de la altura de línea, fuera de paréntesis
                 apply(s, ps, PR_FONTSIZE, x, sl);
                 if (sl < xl) { const char *lh = x + sl + 1; int ll = xl - sl - 1; if (ll) apply(s, ps, PR_LINEHEIGHT, lh, ll); }
+                else if (i + 2 < k && we[i + 1] - ws[i + 1] == 1 && v[ws[i + 1]] == '/') { apply(s, ps, PR_LINEHEIGHT, v + ws[i + 2], we[i + 2] - ws[i + 2]); i += 2; }
                 else if (i + 1 < k && v[ws[i + 1]] == '/') { apply(s, ps, PR_LINEHEIGHT, v + ws[i + 1] + 1, we[i + 1] - ws[i + 1] - 1); i++; }
                 fam_from = i + 1; break;
             }
@@ -1282,7 +1385,8 @@ static void apply(struct cstyle *s, const struct cstyle *ps, int p, const char *
         if (p == PR_GAP) { s->gap_r = av; s->gap_c = bv; } else if (p == PR_ROWGAP) s->gap_r = av; else s->gap_c = av;
         return; }
     case PR_ORDER: { int q = 0; if (isnum(v, n, 0)) { s->order = (int)num(v, n, &q); s->order_set = 1; } return; }
-    case PR_GRIDCOLS: if (eqn(v, n, "none")) s->ntrack = 0; else if (!starts(v, n, "subgrid") && !starts(v, n, "masonry")) parse_tracks(v, n, s->tracks, &s->ntrack, NTRACK); return;
+    case PR_GRIDCOLS: for (int z = 0; z < 17; z++) s->lnames[z][0] = s->lnames[z][1] = 0;
+        if (eqn(v, n, "none")) s->ntrack = 0; else if (!starts(v, n, "subgrid") && !starts(v, n, "masonry")) { ptr_names = s->lnames; parse_tracks(v, n, s->tracks, &s->ntrack, NTRACK); ptr_names = 0; } return;
     case PR_GRIDROWS: if (eqn(v, n, "none")) s->nrtrack = 0; else parse_tracks(v, n, s->rtracks, &s->nrtrack, 6); return;
     case PR_GRIDAREAS: {
         s->narows = s->nacols = 0;
@@ -1312,7 +1416,7 @@ static void apply(struct cstyle *s, const struct cstyle *ps, int p, const char *
         return; }
     case PR_GRIDROWSTART: { int q = 0; if (isnum(v, n, 0)) s->grow_start = (short)num(v, n, &q); else if (!starts(v, n, "span") && !eqn(v, n, "auto")) s->garea = hashs(v, n); return; }
     case PR_GRIDROWEND: { int q = 0; if (starts(v, n, "span")) { short a, b; grid_line(v, n, &a, &b); s->grow_span = b; } else if (isnum(v, n, 0)) { int e = (int)num(v, n, &q); if (s->grow_start > 0 && e > s->grow_start) s->grow_span = (short)(e - s->grow_start); } return; }
-    case PR_GRIDCOL: grid_line(v, n, &s->gcol_start, &s->gcol_span); return;
+    case PR_GRIDCOL: grid_line(v, n, &s->gcol_start, &s->gcol_span); grid_names(v, n, &s->gcol_sname, &s->gcol_ename); return;
     case PR_GRIDCOLSTART: { int q = 0; if (starts(v, n, "span")) { short a, b; grid_line(v, n, &a, &b); s->gcol_span = b; } else if (isnum(v, n, 0)) s->gcol_start = (short)num(v, n, &q); return; }
     case PR_GRIDCOLEND: { int q = 0; if (starts(v, n, "span")) { short a, b; grid_line(v, n, &a, &b); s->gcol_span = b; }
         else if (isnum(v, n, 0)) { int e = (int)num(v, n, &q); if (e == -1) s->gcol_span = -1; else if (s->gcol_start > 0 && e > s->gcol_start) s->gcol_span = (short)(e - s->gcol_start); } return; }
@@ -1430,7 +1534,7 @@ static void compute(int node, const struct cstyle *ps) {
             struct decl *d = &DE[RU[r].d0 + k];
             long long imp = d->imp ? 1 : 0, org = RU[r].origin;
             long long layer = imp ? (org ? 3 : 4) : (org ? 1 : 0);
-            MD[nmd].key = layer << 56 | (long long)RU[r].spec << 26 | (long long)RU[r].order << 8 | k;
+            MD[nmd].key = layer << 56 | (long long)(imp ? 63 - RU[r].lay : RU[r].lay) << 50 | (long long)RU[r].spec << 26 | (long long)RU[r].order << 8 | k;
             MD[nmd].d = RU[r].d0 + k; nmd++;
         }
     }
@@ -1470,6 +1574,7 @@ static void compute(int node, const struct cstyle *ps) {
             for (int z = 0; z + 3 < vl; z++) if (((v[z] == 'v' && v[z + 1] == 'a' && v[z + 2] == 'r') || (v[z] == 'e' && v[z + 1] == 'n' && v[z + 2] == 'v')) && v[z + 3] == '(') {
                 int r = subst_vars(v, vl, s->vars, vbuf[0], sizeof vbuf[0], 0); if (r < 0) { vl = -1; break; } v = vbuf[0]; vl = r; break; }
             if (vl < 0) continue;
+            v = ld_fix(v, &vl, s->vars);
             apply(s, ps, d->prop, v, vl);
         }
         if (pass == 0) { g_fs = s->fsize; cur_color = s->color; if (node == R.html) g_rootfs = s->fsize; }
@@ -1491,7 +1596,7 @@ static void make_pseudo(int node, const int *rules, int nr) {
         for (int i = 0; i < nr; i++) { const struct rule *r = &RU[rules[i]]; if (r->pse != which) continue;
             for (int k = 0; k < r->nd; k++) { void *g = grow(MD, &mdcap, nmd + 1, sizeof(struct mdecl), 1024); if (!g) break; MD = g;
                 struct decl *d = &DE[r->d0 + k]; long long layer = d->imp ? (r->origin ? 3 : 4) : (r->origin ? 1 : 0);
-                MD[nmd].key = layer << 56 | (long long)r->spec << 26 | (long long)r->order << 8 | k; MD[nmd].d = r->d0 + k; nmd++; } }
+                MD[nmd].key = layer << 56 | (long long)(d->imp ? 63 - r->lay : r->lay) << 50 | (long long)r->spec << 26 | (long long)r->order << 8 | k; MD[nmd].d = r->d0 + k; nmd++; } }
         if (!nmd) continue;
         sort_md(MD, nmd);
         struct cstyle ps = R.cs[R.n[node].st], st;
@@ -1503,6 +1608,7 @@ static void make_pseudo(int node, const int *rules, int nr) {
                 const char *v = TX + d->val; int vl = d->vl;
                 for (int z = 0; z + 3 < vl; z++) if (((v[z] == 'v' && v[z + 1] == 'a' && v[z + 2] == 'r') || (v[z] == 'e' && v[z + 1] == 'n' && v[z + 2] == 'v')) && v[z + 3] == '(') { int rr = subst_vars(v, vl, st.vars, vbuf[0], sizeof vbuf[0], 0); if (rr < 0) { vl = -1; break; } v = vbuf[0]; vl = rr; break; }
                 if (vl < 0) continue;
+                v = ld_fix(v, &vl, st.vars);
                 apply(&st, &ps, d->prop, v, vl); if (pass == 0) { g_fs = st.fsize; cur_color = st.color; } }
         if (st.content < 0 || st.display == D_NONE) continue;
         blockify(&st, &ps);
