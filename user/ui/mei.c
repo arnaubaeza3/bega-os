@@ -376,6 +376,8 @@ static int actions(const char *q, char *out, int max) {
         ui_set_access(c, m, k); return 1;
     }
     if (has(q, "fondo") && (has(q, "dinamico") || has(q, "segun la hora") || has(q, "cielo"))) { extern void ui_set_wallpaper(int); ui_set_wallpaper(6); ustrcpy(out, "Fondo dinámico puesto: cambia de color con la hora del día.", max); return 1; }
+    if (has(q, "novedades") || has(q, "que hay de nuevo") || has(q, "qué hay de nuevo") || has(q, "que hay nuevo")) { extern int welcome_mode; welcome_mode = 1; win_open(APP_WELCOME);
+        ustrcpy(out, "Aquí tienes lo nuevo de Bega 2.0.", max); return 1; }
     if (has(q, "brillo")) { extern int ui_bright; void ui_set_bright(int); int v = -1;
         for (const char *c = q; *c; c++) if (*c >= '0' && *c <= '9') { v = 0; while (*c >= '0' && *c <= '9') v = v * 10 + (*c++ - '0'); break; }
         if (v < 0) v = has(q, "sube") || has(q, "mas") || has(q, "más") || has(q, "aumenta") ? ui_bright + 20 : has(q, "baja") || has(q, "menos") || has(q, "reduce") ? ui_bright - 20 : has(q, "maximo") || has(q, "máximo") ? 100 : -1;

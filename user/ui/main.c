@@ -1375,7 +1375,7 @@ static void session_save(void) {
 }
 static void session_restore(void) {
     if (!cfg_get("recuperar_sesion", 1)) return;
-    for (int a = 0; a < APP_COUNT; a++) if (wins[a].open) return;      // ya hay ventanas (se bloqueó y se vuelve): nada que hacer
+    for (int a = 0; a < APP_COUNT; a++) if (wins[a].open && a != APP_WELCOME) return;      // ya hay ventanas (se bloqueó y se vuelve): nada que hacer
     int f = fs_lookup(fs_home(), ".sesion"); struct fnode *fn = f >= 0 ? fs_node(f) : 0; if (!fn || !fn->data) return;
     extern int app_installed(int);
     const char *d = fn->data; int i = 0, len = fn->size, keep = cur_desk;
@@ -1415,7 +1415,9 @@ static void desktop_enter(void) {
     { extern void snd_volume(int); snd_volume(cc_mute ? 0 : cc_vol); }
     char b[96] = "Bega lista en ", n[16];
     ustrcat(b, itoa_u(n, info.boot_ns / 1000000), 96); ustrcat(b, " ms", 96);
-    { int h = fs_home(); if (fs_lookup(h, ".bienvenida") < 0) { int e; int f = fs_create(h, ".bienvenida", 0, &e); if (f >= 0) { fs_write(f, "vista\n", 6, 0); fs_mark_dirty(); } win_open(APP_WELCOME); } }   // la primera vez: la guía
+    { int h = fs_home(); extern int welcome_mode;
+      if (fs_lookup(h, ".bienvenida") < 0) { int e; int f = fs_create(h, ".bienvenida", 0, &e); if (f >= 0) { fs_write(f, "vista\n", 6, 0); fs_mark_dirty(); } cfg_set("novedades", 200); win_open(APP_WELCOME); }   // la primera vez: la guía
+      else if (cfg_get("novedades", 0) < 200) { cfg_set("novedades", 200); welcome_mode = 1; win_open(APP_WELCOME); } }   // venías de antes: lo nuevo de la 2.0
     char t[96]; mei_answer("hola", t, 96);           // Mei saluda según la hora del día
     for (int i = 0; t[i]; i++) if (t[i] == ',') { t[i] = 0; break; }
     ustrcat(b, " · Ctrl+Espacio para buscar", 96);
