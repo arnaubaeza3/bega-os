@@ -280,7 +280,7 @@ static void report(JSContext *ctx) {
 }
 static void run_jobs(JSRuntime *rt) {
     JSContext *c2;
-    for (int i = 0; i < 10000; i++) { int r = JS_ExecutePendingJob(rt, &c2); if (r <= 0) { if (r < 0) report(c2); break; } }
+    for (int i = 0; i < 10000; i++) { int r = JS_ExecutePendingJob(rt, &c2); if (r < 0) { report(c2); continue; } if (r == 0) break; }   // un trabajo que falla no para los demás
 }
 static JSValue call_global(JSContext *ctx, const char *fn, int argc, JSValueConst *argv) {
     JSValue g = JS_GetGlobalObject(ctx), f = JS_GetPropertyStr(ctx, g, fn), r = JS_UNDEFINED;

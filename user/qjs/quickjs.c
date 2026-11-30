@@ -55144,6 +55144,9 @@ static JSMapRecord *map_find_record(JSContext *ctx, JSMapState *s,
 {
     JSMapRecord *mr;
     uint32_t h;
+    /* Bega: WeakMap.has(1), WeakSet.has("x")... no pueden estar, y mirar si "vive" un número leía memoria al azar */
+    if (s->is_weak && !js_weakref_is_target(key))
+        return NULL;
     h = map_hash_key(key, s->hash_bits);
     for(h = s->hash_table[h]; h != 0; h = mr->hash_next) {
         mr = &s->records[h - 1];

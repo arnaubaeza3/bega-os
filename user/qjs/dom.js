@@ -26,6 +26,9 @@ const escT = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g
 const escA = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 let dirty = false, version = 0;
 function touch() { dirty = true; version++; }
+// Los polyfills (core-js) cambian el Promise global por uno suyo que, a su vez, usa MutationObserver para sus
+// microtareas: si las del observador fueran por ese Promise, se esperarían la una a la otra para siempre
+const NPromise = Promise;
 // ---------------- MutationObserver de verdad (Knockout, Vue 2 y otros lo usan para su cola de tareas) ----------------
 const moRegs = [];                                     // { o, target, opts }
 const moWith = new Set(); let moPending = false;
@@ -45,7 +48,7 @@ function moQueue(rec) {
                 attributeName: rec.attributeName || null, attributeNamespace: null,
                 oldValue: (rec.type === 'attributes' && o.attributeOldValue) || (rec.type === 'characterData' && o.characterDataOldValue) ? (rec.oldValue === undefined ? null : rec.oldValue) : null };
     ob._recs.push(r); moWith.add(ob);
-    if (!moPending) { moPending = true; Promise.resolve().then(moDeliver); }
+    if (!moPending) { moPending = true; NPromise.resolve().then(moDeliver); }
   }
 }
 function moDeliver() {
@@ -182,8 +185,14 @@ class Node_ extends EventTarget_ {
 Node_.ELEMENT_NODE = 1; Node_.TEXT_NODE = 3; Node_.COMMENT_NODE = 8; Node_.DOCUMENT_NODE = 9; Node_.DOCUMENT_FRAGMENT_NODE = 11;
 // .data de los textos: al cambiarlo hay que repintar y avisar a los MutationObserver (Knockout escribe textNode.data = ... directamente)
 function setCData(n, v) { const o = n._data; v = String(v); if (o === v) return; n._data = v; touch(); if (moRegs.length) moQueue({ type: 'characterData', target: n, oldValue: o }); }
-class Text_ extends Node_ { constructor(d) { super(3, '#text'); this._data = d === undefined ? '' : String(d); } get data() { return this._data; } set data(v) { setCData(this, v); } get length() { return this._data.length; } get wholeText() { return this.data; } splitText(i) { const t = new Text_(this.data.slice(i)); this.data = this.data.slice(0, i); this.after(t); return t; } }
-class Comment_ extends Node_ { constructor(d) { super(8, '#comment'); this._data = d === undefined ? '' : String(d); } get data() { return this._data; } set data(v) { setCData(this, v); } get length() { return this._data.length; } }
+class CharacterData_ extends Node_ {
+  get data() { return this._data; } set data(v) { setCData(this, v); } get length() { return this._data.length; }
+  substringData(o, c) { return this._data.substr(o, c); } appendData(d) { this.data = this._data + d; } insertData(o, d) { this.data = this._data.slice(0, o) + d + this._data.slice(o); }
+  deleteData(o, c) { this.data = this._data.slice(0, o) + this._data.slice(o + c); } replaceData(o, c, d) { this.data = this._data.slice(0, o) + d + this._data.slice(o + c); }
+}
+class DocumentType_ extends Node_ { constructor(name, pub, sys) { super(10, String(name)); this.name = String(name); this.publicId = pub || ''; this.systemId = sys || ''; } }
+class Text_ extends CharacterData_ { constructor(d) { super(3, '#text'); this._data = d === undefined ? '' : String(d); } get wholeText() { return this.data; } splitText(i) { const t = new Text_(this.data.slice(i)); this.data = this.data.slice(0, i); this.after(t); return t; } }
+class Comment_ extends CharacterData_ { constructor(d) { super(8, '#comment'); this._data = d === undefined ? '' : String(d); } }
 class Fragment_ extends Node_ { constructor() { super(11, '#document-fragment'); } }
 
 class TokenList_ {
@@ -204,6 +213,13 @@ class TokenList_ {
 }
 function camel(p) { return p.replace(/-([a-z])/g, (m, c) => c.toUpperCase()); }
 function kebab(p) { return p.replace(/[A-Z]/g, c => '-' + c.toLowerCase()); }
+// NodeList/HTMLCollection: las listas de Bega son arrays, pero el constructor no puede ser Array mismo: los
+// polyfills (core-js) les ponen Symbol.toStringTag al prototipo, y entonces todos los arrays decían ser
+// «[object HTMLCollection]» (RequireJS dejaba de verlos como arrays y Moodle no cargaba nada)
+function ListCtor(name) {
+  const C = { [name]: class extends Array { static [Symbol.hasInstance](o) { return Array.isArray(o); } } }[name];
+  return C;
+}
 // Bega no anima con CSS: style.animation* es undefined, así las páginas no esperan un «animationend» que nunca llega
 const NOANIM = /^(webkit|Webkit|Moz|moz|O|ms)?[Aa]nimation/;
 function makeStyle(el) {
@@ -1256,7 +1272,7 @@ const DOMImpl = {
     return d;
   },
   createDocument(ns, qname) { const d = new Document_(); d.readyState = 'complete'; if (qname) d.appendChild(d.createElementNS(ns, qname)); return d; },
-  createDocumentType(name, publicId, systemId) { return { nodeType: 10, nodeName: name, name, publicId: publicId || '', systemId: systemId || '', parentNode: null, remove() {} }; },
+  createDocumentType(name, publicId, systemId) { return new DocumentType_(name, publicId, systemId); },
   hasFeature() { return true; },
 };
 let document = new Document_(), curScript = null;
@@ -1827,7 +1843,7 @@ const props = {
   clearTimeout: clearTimer, clearInterval: clearTimer,
   requestAnimationFrame: f => addTimer(() => f(B.now()), 16, [], false), cancelAnimationFrame: clearTimer,
   requestIdleCallback: f => addTimer(() => f({ didTimeout: false, timeRemaining: () => 10 }), 1, [], false), cancelIdleCallback: clearTimer,
-  queueMicrotask: f => Promise.resolve().then(f),
+  queueMicrotask: f => { NPromise.resolve().then(f); },
   alert: m => B.notify(String(m)), confirm: m => { B.notify(String(m)); return true; }, prompt: () => null, print() {}, open: u => { if (u) B.nav(absURL(u)); return null; }, close() {}, focus() {}, blur() {}, stop() {},
   scrollTo() {}, scrollBy() {}, scroll() {}, moveTo() {}, resizeTo() {},
   getComputedStyle: el => new Proxy({}, { get(t, k) { if (k === 'getPropertyValue') return p => el && el.style ? el.style.getPropertyValue(p) : ''; if (k === 'display') return el && el.hidden ? 'none' : 'block'; if (k === 'visibility') return 'visible'; return el && el.style ? el.style[k] || '' : ''; } }),
@@ -1836,9 +1852,9 @@ const props = {
   performance: perf_,
   fetch: fetch_, XMLHttpRequest: XHR_, Headers: Headers_, Response: Response_, Request: Request_,
   URL: URL_, URLSearchParams: URLSearchParams_, Event: Event_, CustomEvent: CustomEvent_, MouseEvent: MouseEvent_, KeyboardEvent: KeyboardEvent_, FocusEvent: Event_, InputEvent: Event_, PointerEvent: MouseEvent_, TouchEvent: Event_, UIEvent: Event_, ErrorEvent: Event_, PopStateEvent: Event_, HashChangeEvent: Event_, MessageEvent: MessageEvent_, CloseEvent: CloseEvent_, StorageEvent: Event_, AnimationEvent: Event_, TransitionEvent: Event_, PageTransitionEvent: Event_, ProgressEvent: Event_,
-  EventTarget: EventTarget_, Node: Node_, Element: Element_, ...HCLS, ...SCLS, ShadowRoot: ShadowRoot_, Text: Text_, Comment: Comment_, DocumentFragment: Fragment_, Document: Document_, HTMLDocument: Document_,
+  EventTarget: EventTarget_, Node: Node_, Element: Element_, ...HCLS, ...SCLS, ShadowRoot: ShadowRoot_, Text: Text_, Comment: Comment_, CharacterData: CharacterData_, DocumentType: DocumentType_, PromiseRejectionEvent: class PromiseRejectionEvent extends Event_ { constructor(t, i) { super(t, i); this.promise = i && i.promise; this.reason = i && i.reason; } }, DocumentFragment: Fragment_, Document: Document_, HTMLDocument: Document_,
   DOMStringMap: DOMStringMap_, FontFace: class { constructor(f, src, d) { this.family = f; this.status = 'loaded'; this.loaded = Promise.resolve(this); Object.assign(this, d || {}); } load() { return Promise.resolve(this); } },
-  NodeList: Array, HTMLCollection: Array, DOMParser: class { parseFromString(s) { const d = new Document_(); parseInto(d, String(s)); return d; } }, XMLSerializer: class { serializeToString(n) { return ser(n); } },
+  NodeList: ListCtor('NodeList'), HTMLCollection: ListCtor('HTMLCollection'), DOMParser: class { parseFromString(s, type) { const d = new Document_(); s = String(s); if (!/xml/i.test(type || '') && !/<body[\s>]/i.test(s)) s = '<html><head></head><body>' + s.replace(/<\/?(html|body)[^>]*>/gi, '') + '</body></html>'; parseInto(d, s); return d; } }, XMLSerializer: class { serializeToString(n) { return ser(n); } },
   Image: class extends Element_ { constructor(w, h) { super('img'); if (w) this.setAttribute('width', w); if (h) this.setAttribute('height', h); } },
   Audio: class extends Element_ { constructor(u) { super('audio'); if (u) this.setAttribute('src', u); } },
   MutationObserver: MutationObserver_, WebKitMutationObserver: MutationObserver_, MutationRecord: Object, ResizeObserver: ResizeObserver_, Path2D: Path2D_, WebSocket: WebSocket_, Worker: Worker_, SharedWorker: Worker_, CSSStyleSheet: CSSStyleSheet_, CSSRule: CSSRule_, CSSStyleRule: CSSRule_, CSSMediaRule: CSSRule_, StyleSheet: CSSStyleSheet_, Intl: G.Intl, indexedDB: IDB.factory, caches: CacheStorage_, Cache: CacheStorage_.Cache, CacheStorage: CacheStorage_.CacheStorage, IDBKeyRange: IDB.KeyRange, IDBRequest: IDB.Req, IDBOpenDBRequest: IDB.Req, IDBDatabase: IDB.DB, IDBTransaction: IDB.Tx, IDBObjectStore: IDB.Store, IDBIndex: IDB.Index, IDBCursor: IDB.Cursor, IDBCursorWithValue: IDB.Cursor, PerformanceObserver: Object.assign(Observer, { supportedEntryTypes: [] }), IntersectionObserver: IntersectionObserver_,
