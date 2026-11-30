@@ -398,6 +398,10 @@ static int anim_p(struct anim *a) {
 }
 static int ease(int p) { int q = 256 - p; return 256 - q * q / 256 * q / 256; }
 static int anim_vis(struct anim *a) { int e = ease(anim_p(a)); return a->dir < 0 ? 256 - e : e; }
+// Muelle amortiguado (ζ 0,68): llega rápido, se pasa un 5% y se asienta. Como las ventanas de iOS/macOS.
+static const short SPR[65] = { 0, 5, 17, 36, 57, 81, 105, 129, 152, 172, 191, 208, 222, 234, 244, 252, 258, 263, 266, 268, 270, 270, 270, 269, 268, 267, 266, 264, 263, 262, 261, 260, 259, 258, 257, 257, 256, 256, 256, 255, 255, 255, 255, 255, 255, 255, 255, 255, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256 };
+static int spring(int p) { if (p >= 256) return 256; if (p <= 0) return 0; int i = p >> 2, f = p & 3; return (SPR[i] * (4 - f) + SPR[i + 1] * f) >> 2; }
+static int spring_vis(struct anim *a) { int p = anim_p(a); return a->dir < 0 ? 256 - ease(p) : spring(p); }   // entra con muelle, sale suave
 static int anim_running(struct anim *a) { return a->t0 && frame_now - a->t0 < (u64)a->dur; }
 static void anim_start(struct anim *a, int dir, int dur) {
     int p = anim_p(a), np = (a->t0 && a->dir == -dir && p < 256) ? 256 - p : 0;   // invertir a medio camino
@@ -470,6 +474,7 @@ static int vis(struct win *w) { return w->open && !w->minimized && w->desk == cu
 static void work_area(int *x, int *y, int *w, int *h) { *x = 8; *y = 8; *w = screen_w - 16; *h = screen_h - ISLA_H - 14 - 22; }
 static void win_snap(struct win *w, int how) {               // 1 mitad izquierda, 2 derecha, 3 pantalla completa, 0 volver
     damage_win(w);
+    w->ax = w->x; w->ay = w->y; w->aw = w->w; w->ah = w->h; anim_start(&w->gan, 1, 380);   // el cambio de tamaño se anima
     if (how && !w->snap) { w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h; }
     int ax, ay, aw, ah; work_area(&ax, &ay, &aw, &ah);
     if (how == 1) { w->x = ax; w->y = ay; w->w = aw / 2 - 4; w->h = ah; }
@@ -507,8 +512,11 @@ static void refocus(void);
 void ui_dock_changed(void) { damage(isla_x - 80, isla_y - 50, isla_w + 160, ISLA_H + 60); isla_layout(); damage_all(); }
 int win_visible(int a) { return wins[a].open && !wins[a].minimized && wins[a].desk == cur_desk; }
 void ui_close_all(void) { for (int a = 0; a < APP_COUNT; a++) wins[a].open = 0; nz = 0; focus = -1; }
+static struct anim dan; static int desk_prev = -1, desk_dirn;            // cambio de escritorio: se deslizan
+static int desk_anim_on(void) { return desk_prev >= 0 && anim_running(&dan); }
 static void desk_switch(int d) {
     if (d < 0 || d >= NDESK || d == cur_desk) return;
+    desk_prev = cur_desk; desk_dirn = d > cur_desk ? 1 : -1; anim_start(&dan, 1, 420);
     cur_desk = d; desk_osd_t = now_ms() ? now_ms() : 1;
     refocus(); damage_all();
 }
@@ -530,7 +538,7 @@ void win_open(int a) {
         if (w->y < 10) w->y = 10;
         if (apps[a].open) apps[a].open(w);
     }
-    if (w->minimized || w->closing || anim_vis(&w->an) < 256 || !w->an.t0) anim_start(&w->an, 1, 220);   // aparecer
+    if (w->minimized || w->closing || anim_vis(&w->an) < 256 || !w->an.t0) { w->akind = w->minimized || w->closing == 2; anim_start(&w->an, 1, w->akind ? 460 : 400); }   // aparecer (desde el Dock si estaba minimizada)
     w->minimized = 0; w->closing = 0;
     raise(a);
     damage_win(w);
@@ -544,8 +552,8 @@ static void refocus(void) {
 static void win_leave(int a, int how) {
     struct win *w = &wins[a];
     if (!w->open || w->closing || w->minimized) return;
-    w->closing = how; w->show_perms = 0;
-    anim_start(&w->an, -1, 170);
+    w->closing = how; w->show_perms = 0; w->akind = how == 2;
+    anim_start(&w->an, -1, how == 2 ? 300 : 170);
     refocus();
     damage_win(w);
     damage(isla_x, isla_y, isla_w, ISLA_H);
@@ -620,16 +628,78 @@ static void draw_window_raw(Surf *s, struct win *w) {
     }
 }
 
+// ---- Ventanas animadas: se dibujan una vez en una imagen aparte y se escalan ----
+void *malloc(unsigned long n);
+static u32 *wsnap; static long wsnap_cap; static int wsnap_app = -1; static u64 wsnap_t;
+static void win_snapshot(struct win *w) {
+    long need = (long)w->w * w->h; if (need <= 0) return;
+    if (wsnap_app == w->app && wsnap_t == frame_now && need <= wsnap_cap) return;
+    if (need > wsnap_cap) { if (wsnap) free(wsnap); wsnap = malloc((unsigned long)need * 4); wsnap_cap = wsnap ? need : 0; if (!wsnap) return; }
+    for (long i = 0; i < need; i++) wsnap[i] = C_PANEL;
+    Surf o; o.px = wsnap - ((long)w->y * w->w + w->x); o.w = w->x + w->w; o.h = w->y + w->h; o.stride = w->w;
+    o.cx0 = w->x; o.cy0 = w->y; o.cx1 = w->x + w->w; o.cy1 = w->y + w->h;
+    draw_window_raw(&o, w);
+    wsnap_app = w->app; wsnap_t = frame_now;
+}
+static void draw_win_xf(Surf *s, struct win *w, int dx0, int dy0, int dw, int dh, int alpha) {   // la ventana en otro rectángulo
+    if (dw < 4 || dh < 4 || alpha <= 0) return;
+    if (dx0 >= s->cx1 || dx0 + dw + 40 <= s->cx0 || dy0 - 40 >= s->cy1 || dy0 + dh + 60 <= s->cy0) return;
+    win_snapshot(w); if (!wsnap) return;
+    if (alpha > 255) alpha = 255;
+    int r = 12 * dw / (w->w ? w->w : 1); if (r < 3) r = 3; if (r > 12) r = 12;
+    shadow(s, dx0, dy0, dw, dh, r, focus == w->app ? 26 : 16, (focus == w->app ? 130 : 70) * alpha / 255);
+    int x0 = dx0 < s->cx0 ? s->cx0 : dx0, x1 = dx0 + dw > s->cx1 ? s->cx1 : dx0 + dw, y0 = dy0 < s->cy0 ? s->cy0 : dy0, y1 = dy0 + dh > s->cy1 ? s->cy1 : dy0 + dh;
+    for (int y = y0; y < y1; y++) {
+        int ry = y - dy0, sy = (int)((long)ry * w->h / dh); if (sy >= w->h) sy = w->h - 1;
+        int cy = ry < r ? r - ry : ry >= dh - r ? ry - (dh - r - 1) : 0;            // distancia vertical a la esquina
+        const u32 *src = wsnap + (long)sy * w->w; u32 *d = s->px + (long)y * s->stride;
+        for (int x = x0; x < x1; x++) {
+            int rx = x - dx0;
+            if (cy) { int cx = rx < r ? r - rx : rx >= dw - r ? rx - (dw - r - 1) : 0; if (cx && cx * cx + cy * cy > r * r) continue; }   // esquinas redondeadas
+            int sx = (int)((long)rx * w->w / dw); if (sx >= w->w) sx = w->w - 1;
+            d[x] = alpha >= 255 ? src[sx] : mix(d[x], src[sx], alpha);
+        }
+    }
+}
+static void dock_icon_pos(int a, int *x, int *y) {                       // centro del icono de una app en el Dock
+    int slot = 0; for (int i = 0; i < a; i++) slot += dock_shown(i);
+    *x = isla_x + 12 + 54 + slot * 50 + 24; *y = isla_y + ISLA_H / 2;
+}
 static void draw_window(Surf *s, struct win *w) {
     int v = anim_vis(&w->an);
     if (v <= 0) return;
-    if (w->x - 48 >= s->cx1 || w->x + w->w + 48 <= s->cx0 || w->y - 48 >= s->cy1 || w->y + w->h + 100 <= s->cy0) return;   // fuera de la zona a pintar
-    if (v >= 256) { draw_window_raw(s, w); return; }
-    int off = (256 - v) * 16 / 256;                   // sube un poco al aparecer y baja al irse
-    if (fade_begin(s, w->x - 40, w->y - 40, w->w + 80, w->h + 96)) {
-        w->y += off; draw_window_raw(s, w); w->y -= off;
-        fade_end(s, v * 255 / 256);
+    int geo = anim_running(&w->gan), mov = anim_running(&w->an);
+    if (!geo && !mov && v >= 256) {
+        if (w->x - 48 >= s->cx1 || w->x + w->w + 48 <= s->cx0 || w->y - 48 >= s->cy1 || w->y + w->h + 100 <= s->cy0) return;   // fuera de la zona a pintar
+        draw_window_raw(s, w); return;
     }
+    if (geo && !mov) {                                                   // maximizar / encajar: del rectángulo viejo al nuevo, con muelle
+        int k = spring(anim_p(&w->gan));
+        int x = w->ax + (w->x - w->ax) * k / 256, y = w->ay + (w->y - w->ay) * k / 256;
+        int ww = w->aw + (w->w - w->aw) * k / 256, hh = w->ah + (w->h - w->ah) * k / 256;
+        draw_win_xf(s, w, x, y, ww, hh, 255); return;
+    }
+    int p = anim_p(&w->an), in = w->an.dir > 0;
+    int t = in ? spring(p) : 256 - ease(p);                               // 0 escondida … 256 en su sitio (con rebote al entrar)
+    int cx = w->x + w->w / 2, cy = w->y + w->h / 2, sc, al;
+    if (w->akind) {                                                       // hacia el Dock (minimizar) o desde él
+        int ix, iy; dock_icon_pos(w->app, &ix, &iy);
+        int tt = t > 256 ? 256 + (t - 256) / 2 : t;
+        cx = ix + (cx - ix) * tt / 256; cy = iy + (cy - iy) * tt / 256;
+        sc = 14 + (256 - 14) * t / 256; al = 80 + 175 * (t > 256 ? 256 : t) / 256;
+    } else { sc = 236 + 20 * t / 256; al = (in ? ease(p) : 256 - ease(p)) * 255 / 256; }
+    int dw = w->w * sc / 256, dh = w->h * sc / 256;
+    draw_win_xf(s, w, cx - dw / 2, cy - dh / 2, dw, dh, al);
+}
+// zona a redibujar de una ventana que se anima (incluye el camino hasta el Dock)
+static void damage_win_anim(struct win *w) {
+    damage_win(w);
+    if (w->akind) { int ix, iy; dock_icon_pos(w->app, &ix, &iy);
+        int x0 = w->x < ix ? w->x : ix, y0 = w->y < iy ? w->y : iy, x1 = w->x + w->w > ix ? w->x + w->w : ix, y1 = w->y + w->h > iy ? w->y + w->h : iy;
+        damage(x0 - 40, y0 - 40, x1 - x0 + 80, y1 - y0 + 96); }
+    if (w->gan.t0) { int x0 = w->ax < w->x ? w->ax : w->x, y0 = w->ay < w->y ? w->ay : w->y;
+        int x1 = w->ax + w->aw > w->x + w->w ? w->ax + w->aw : w->x + w->w, y1 = w->ay + w->ah > w->y + w->h ? w->ay + w->ah : w->y + w->h;
+        damage(x0 - 40, y0 - 40, x1 - x0 + 80, y1 - y0 + 120); }
 }
 
 static int isla_hover = -9;
@@ -759,7 +829,7 @@ static void launcher_toggle(int on) {
     if (on == launcher) return;
     launcher = on;
     if (on) { lqlen = 0; lq[0] = 0; lsel = 0; launcher_search(); }
-    anim_start(&lan, on ? 1 : -1, on ? 180 : 140);
+    anim_start(&lan, on ? 1 : -1, on ? 380 : 140);
     damage((screen_w - lw()) / 2 - 40, screen_h / 6 - 40, lw() + 80, 64 + 8 * 48 + 100);
 }
 extern void mei_ask_from_launcher(const char *q);
@@ -831,17 +901,17 @@ static void draw_smenu_raw(Surf *s, int dy) {
     }
 }
 static void draw_smenu(Surf *s) {
-    int v = anim_vis(&san);
+    int v = anim_vis(&san), sv = spring_vis(&san);
     if (v <= 0) return;
-    if (v >= 256) { draw_smenu_raw(s, 0); return; }
+    if (v >= 256 && !anim_running(&san)) { draw_smenu_raw(s, 0); return; }
     int x, y, h; sm_rect(&x, &y, &h);
-    if (fade_begin(s, x - 30, y - 30, SM_W + 60, h + 60)) { draw_smenu_raw(s, (256 - v) * 10 / 256); fade_end(s, v * 255 / 256); }
+    if (fade_begin(s, x - 30, y - 30, SM_W + 60, h + 60)) { draw_smenu_raw(s, (256 - sv) * 18 / 256); fade_end(s, v * 255 / 256); }
 }
 static void smenu_damage(void) { int x, y, h; sm_rect(&x, &y, &h); damage(x - 30, y - 30, SM_W + 60, h + 60); }
 static void smenu_toggle(int on) {
     if (on == smenu) return;
     smenu = on; shover = -1;
-    anim_start(&san, on ? 1 : -1, on ? 170 : 130);
+    anim_start(&san, on ? 1 : -1, on ? 360 : 130);
     smenu_damage();
 }
 static void power_now(int reboot);
@@ -892,12 +962,12 @@ static void draw_widget(Surf *s) {
 }
 
 static void draw_launcher_anim(Surf *s) {
-    int v = anim_vis(&lan);
+    int v = anim_vis(&lan), sv = spring_vis(&lan);
     if (v <= 0) return;
-    if (v >= 256) { draw_launcher(s); return; }
+    if (v >= 256 && !anim_running(&lan)) { draw_launcher(s); return; }
     int w = lw(), x = (screen_w - w) / 2, y = screen_h / 6;
     if (fade_begin(s, x - 40, y - 40, w + 80, 64 + 8 * 48 + 100)) {
-        int off = (256 - v) * 12 / 256;
+        int off = (256 - sv) * 24 / 256;
         int oy0 = screen_h; (void)oy0;
         launcher_dy = -off; draw_launcher(s); launcher_dy = 0;
         fade_end(s, v * 255 / 256);
@@ -1039,7 +1109,7 @@ static void draw_desk_osd(Surf *s) {                          // "Escritorio 2" 
 // ¿Tapa esta ventana (opaca, quieta) toda la zona a pintar? Entonces lo de debajo no se ve
 // y no hace falta dibujarlo: ni el fondo, ni los widgets, ni las otras ventanas.
 static int win_covers(struct win *w, Surf *s) {
-    if (w->minimized || w->closing || w->desk != cur_desk || anim_vis(&w->an) < 256) return 0;
+    if (w->minimized || w->closing || w->desk != cur_desk || anim_vis(&w->an) < 256 || anim_running(&w->an) || anim_running(&w->gan) || desk_anim_on()) return 0;
     int x0 = s->cx0, y0 = s->cy0, x1 = s->cx1, y1 = s->cy1;
     if (x0 >= w->x && x1 <= w->x + w->w && y0 >= w->y + 12 && y1 <= w->y + w->h - 12) return 1;   // esquinas redondeadas
     if (x0 >= w->x + 12 && x1 <= w->x + w->w - 12 && y0 >= w->y && y1 <= w->y + w->h) return 1;
@@ -1055,6 +1125,12 @@ static void draw_desktop(Surf *s) {
         blit(s, 0, 0, &wall, 0, 0, screen_w, screen_h);
         if (fade_begin(s, 0, 0, 420, screen_h - ISLA_H - 40)) { draw_widget(s); if (ui_widgets_on) widgets_draw(s); fade_end(s, v * 255 / 256); }
     } else ui_skipped++;
+    if (desk_anim_on()) {                                                 // las ventanas del escritorio de antes salen y las del nuevo entran
+        int k = spring(anim_p(&dan)), on = desk_dirn * screen_w * (256 - k) / 256, oo = -desk_dirn * screen_w * k / 256;
+        for (int i = 0; i < nz; i++) { struct win *w = &wins[zorder[i]]; if (w->minimized || !w->open) continue;
+            int o = w->desk == desk_prev ? oo : w->desk == cur_desk ? on : 0x7FFFFFFF; if (o == 0x7FFFFFFF) continue;
+            w->x += o; if (w->x - 48 < s->cx1 && w->x + w->w + 48 > s->cx0) draw_window_raw(s, w); w->x -= o; }
+    } else
     for (int i = from; i < nz; i++) if (!wins[zorder[i]].minimized && wins[zorder[i]].desk == cur_desk) draw_window(s, &wins[zorder[i]]);
     draw_snap_hint(s);
     draw_desk_osd(s);
@@ -1405,7 +1481,7 @@ static void on_key(int code, int val) {
         }
         if (code >= 2 && code <= 5) { desk_switch(code - 2); return; }   // Ctrl+Alt+1..4
         if (fw && code == K_UP) { win_snap(fw, fw->snap == 3 ? 0 : 3); return; }
-        if (fw && code == K_DOWN) { win_snap(fw, 0); return; }
+        if (fw && code == K_DOWN) { if (fw->snap) win_snap(fw, 0); else win_minimize(fw->app); return; }   // abajo: restaurar o minimizar
         if (fw && (code == 30 || code == 32)) { win_snap(fw, code == 30 ? 1 : 2); return; }   // Ctrl+Alt+A / D: mitades
     }
     if (ctrl && code == 57) { launcher_toggle(!launcher); return; }   // Ctrl+Espacio (la tecla Super, arriba)
@@ -1484,10 +1560,13 @@ static int anims_step(void) {
     int any = 0;
     for (int a = 0; a < APP_COUNT; a++) {
         struct win *w = &wins[a];
-        if (!w->open || !w->an.t0) continue;
-        if (anim_running(&w->an)) { damage_win(w); any = 1; }
-        else if (w->closing) win_finish(w);
-        else if (w->an.dur) { damage_win(w); w->an.dur = 0; }
+        if (!w->open) continue;
+        if (anim_running(&w->gan)) { damage_win_anim(w); any = 1; }
+        else if (w->gan.dur) { damage_win_anim(w); w->gan.dur = 0; w->gan.t0 = 0; }
+        if (!w->an.t0) continue;
+        if (anim_running(&w->an)) { damage_win_anim(w); any = 1; }
+        else if (w->closing) { damage_win_anim(w); win_finish(w); }
+        else if (w->an.dur) { damage_win_anim(w); w->an.dur = 0; }
     }
     if (anim_running(&lan)) { damage((screen_w - lw()) / 2 - 40, screen_h / 6 - 40, lw() + 80, 64 + 8 * 48 + 100); any = 1; }
     else if (lan.dur) { damage((screen_w - lw()) / 2 - 40, screen_h / 6 - 40, lw() + 80, 64 + 8 * 48 + 100); lan.dur = 0; }
@@ -1495,6 +1574,7 @@ static int anims_step(void) {
     else if (tan.dur) { damage(screen_w - 560, 0, 560, 120); tan.dur = 0; }
     if (anim_running(&san)) { smenu_damage(); any = 1; }
     else if (san.dur) { smenu_damage(); san.dur = 0; }
+    if (desk_prev >= 0) { if (anim_running(&dan)) { damage(0, 0, screen_w, isla_y); any = 1; } else { desk_prev = -1; damage_all(); } }
     if (anim_running(&ian)) { damage(0, 0, 420, 170); damage(isla_x - 30, isla_y - 30, isla_w + 60, ISLA_H + 120); any = 1; }
     else if (ian.dur) { damage_all(); ian.dur = 0; }
     return any;

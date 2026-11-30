@@ -115,6 +115,8 @@ struct win {
     int snap, rx, ry, rw, rh;         // snap: 0 libre, 1 izquierda, 2 derecha, 3 maximizada; r*: tamaño antes de encajar
     struct anim an;
     void *state;
+    int akind;                        // animación: 0 escala, 1 hacia/desde el Dock
+    struct anim gan; int ax, ay, aw, ah;   // cambio de tamaño animado (maximizar, encajar): rectángulo de partida
 };
 extern const struct app apps[APP_COUNT];
 void win_open(int app);
