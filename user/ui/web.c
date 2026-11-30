@@ -42,6 +42,8 @@ static void set_cookie(const char *v);
 static void resolve_href(const char *href, char *out);
 
 #define H_NET H_NET_
+#define UMAX     2048           // largo máximo de una dirección (las de los inicios de sesión pasan de 1000)
+#define PMAX     16384          // cuerpo de un formulario POST
 #define RAWMAX   (1536 * 1024)
 #define POOLMAX  (1536 * 1024)
 #define NITEMS   90000
@@ -69,14 +71,14 @@ struct item { int x, y, w; short h; u8 kind, style; int link, off, len; u32 col;
 struct outl { int y, level; char t[64]; };
 
 static struct web {
-    char url[300]; int urllen, editing, ucaret, usel;   // usel: todo seleccionado (al escribir se sustituye)
+    char url[UMAX]; int urllen, editing, ucaret, usel;   // usel: todo seleccionado (al escribir se sustituye)
     char title[120], status[120];
     int home;                                     // página de inicio propia
     int lstate, sock, redirects, https; u64 t0;
-    char host[80]; int port; char path[400];
+    char host[80]; int port; char path[UMAX];
     char *raw; int rawlen;
-    struct tls *tls; char req[3072]; int reqlen;
-    char post[1024]; int postlen;                 // cuerpo de un formulario POST pendiente
+    struct tls *tls; char req[PMAX + UMAX + 4096]; int reqlen;
+    char post[PMAX]; int postlen;                 // cuerpo de un formulario POST pendiente
     char hidden[700]; int form_post;              // campos ocultos del formulario y si va por POST
     int secure_page;                              // la página mostrada llegó cifrada
     char *pool; int poollen;
@@ -87,8 +89,8 @@ static struct web {
     int reader, can_read; u32 page_bg; char *raw_body; int raw_bl, raw_plain;                         // modo lectura: solo el contenido principal
     int words;
     int page_h, scroll, width, vh, hover, starget, sanim;
-    char form_action[300], form_name[40], field[120], fph[80]; int fieldlen, has_field, field_focus;
-    char hist[24][300]; int nhist, fwd;
+    char form_action[UMAX], form_name[40], field[120], fph[80]; int fieldlen, has_field, field_focus;
+    char hist[24][UMAX]; int nhist, fwd;
     char notice[160];
     char jsinfo[40];                              // "JS 3/5": scripts ejecutados / encontrados                             // aviso de Bega sobre la página (p. ej. Google)
     struct win *w;
@@ -485,7 +487,7 @@ static void tag(const char *t, int tl) {
         if (attr(t, tl, "height", v, 16)) for (int i = 0; v[i] >= '0' && v[i] <= '9'; i++) ah = ah * 10 + v[i] - '0';
         if ((aw && aw <= 2) || (ah && ah <= 2)) return;            // píxeles espía
         if (attr(t, tl, "src", src, sizeof src) && src[0] && !pfx(src, "data:")) {
-            char abs[300]; resolve_href(src, abs);
+            char abs[UMAX]; resolve_href(src, abs);
             int id = img_slot(abs, aw, ah);
             int maxw = L.right - L.col0;
             int w = 0, h = 0;
@@ -524,7 +526,7 @@ static void tag(const char *t, int tl) {
         if (!attr(t, tl, "name", nmv, sizeof nmv)) return;
         W->has_field = 1; ustrcpy(W->form_name, nmv, 40);
         if (!attr(t, tl, "placeholder", W->fph, sizeof W->fph)) W->fph[0] = 0;
-        if (!W->form_action[0]) ustrcpy(W->form_action, "?", 300);
+        if (!W->form_action[0]) ustrcpy(W->form_action, "?", UMAX);
         char val[120]; if (attr(t, tl, "value", val, sizeof val)) { ustrcpy(W->field, val, 120); W->fieldlen = ustrlen(W->field); }
         int fw = L.right - L.col0 < 420 ? L.right - L.col0 : 420;
         if (L.x + fw > L.right) newline();
@@ -537,8 +539,8 @@ static void scan_form(const char *h, int n) {
     for (int i = 0; i + 5 < n; i++) {
         if (h[i] == '<' && ieq(h + i + 1, "form", 4)) {
             int j = i; while (j < n && h[j] != '>') j++;
-            char act[300], meth[12]; attr(h + i + 1, j - i - 1, "action", act, sizeof act);
-            ustrcpy(W->form_action, act[0] ? act : "?", 300);
+            char act[UMAX], meth[12]; attr(h + i + 1, j - i - 1, "action", act, sizeof act);
+            ustrcpy(W->form_action, act[0] ? act : "?", UMAX);
             W->form_post = attr(h + i + 1, j - i - 1, "method", meth, 12) && (meth[0] == 'p' || meth[0] == 'P');
             W->hidden[0] = 0;                                         // campos ocultos de ese formulario
             int e = j; while (e + 6 < n && !(h[e] == '<' && h[e + 1] == '/' && ieq(h + e + 2, "form", 4))) e++;
@@ -661,7 +663,7 @@ static void css_collect(char *h, int n) {               // <style> de la página
         char rel[40], href[400];
         if (!attr(h + a + 1, b - a - 1, "rel", rel, 40) || !has_sub(rel, "stylesheet")) continue;
         if (!attr(h + a + 1, b - a - 1, "href", href, 400) || !href[0]) continue;
-        char abs[300]; resolve_href(href, abs);
+        char abs[UMAX]; resolve_href(href, abs);
         int dup = 0; for (int i = 0; i < nsheets; i++) if (!ustrcmp_(sheets[i].url, abs)) dup = 1;
         if (!dup) { ustrcpy(sheets[nsheets].url, abs, 300); sheets[nsheets].state = 0; sheets[nsheets].tries = 0; nsheets++; }
     }
@@ -731,21 +733,21 @@ static int parse_url(const char *u) {
     while (u[i] && u[i] != '/' && u[i] != '?' && u[i] != '#') i++;
     int k = 0;
     if (u[i] != '/') W->path[k++] = '/';
-    while (u[i] && u[i] != '#' && k < 396) { char c = u[i++]; if (c == ' ') { W->path[k++] = '%'; W->path[k++] = '2'; c = '0'; } W->path[k++] = c; }
+    while (u[i] && u[i] != '#' && k < UMAX - 4) { char c = u[i++]; if (c == ' ') { W->path[k++] = '%'; W->path[k++] = '2'; c = '0'; } W->path[k++] = c; }
     W->path[k] = 0;
     return W->host[0] ? 1 : 0;
 }
 static void origin(char *out) {
-    ustrcpy(out, W->https ? "https://" : "http://", 300); ustrcat(out, W->host, 300);
-    if (W->port != (W->https ? 443 : 80)) { char b[8]; ustrcat(out, ":", 300); ustrcat(out, itoa_u(b, (u64)W->port), 300); }
+    ustrcpy(out, W->https ? "https://" : "http://", UMAX); ustrcat(out, W->host, UMAX);
+    if (W->port != (W->https ? 443 : 80)) { char b[8]; ustrcat(out, ":", UMAX); ustrcat(out, itoa_u(b, (u64)W->port), UMAX); }
 }
-static void current_url(char *out) { origin(out); ustrcat(out, W->path, 300); }
+static void current_url(char *out) { origin(out); ustrcat(out, W->path, UMAX); }
 static void resolve_href_n(const char *href, char *out, int max) {
     if (pfx(href, "http://") || pfx(href, "https://") || pfx(href, "bega:")) { ustrcpy(out, href, max); return; }
     if (href[0] == '/' && href[1] == '/') { ustrcpy(out, W->https ? "https:" : "http:", max); ustrcat(out, href, max); return; }
     origin(out);
     if (href[0] == '/') { ustrcat(out, href, max); return; }
-    char dir[400]; ustrcpy(dir, W->path, 400);
+    char dir[UMAX]; ustrcpy(dir, W->path, UMAX);
     for (int i = 0; dir[i]; i++) if (dir[i] == '?') { dir[i] = 0; break; }
     if (href[0] == '?') { ustrcat(out, dir, max); ustrcat(out, href, max); return; }
     int e = ustrlen(dir); while (e > 0 && dir[e - 1] != '/') e--; dir[e] = 0;
@@ -753,7 +755,7 @@ static void resolve_href_n(const char *href, char *out, int max) {
     while (pfx(href, "../")) { href += 3; if (e > 1) { e--; while (e > 0 && dir[e - 1] != '/') e--; dir[e] = 0; } }
     ustrcat(out, dir, max); ustrcat(out, href, max);
 }
-static void resolve_href(const char *href, char *out) { resolve_href_n(href, out, 300); }
+static void resolve_href(const char *href, char *out) { resolve_href_n(href, out, UMAX); }
 static void urlenc(char *dst, int max, const char *src) {
     int k = ustrlen(dst);
     for (int i = 0; src[i] && k < max - 4; i++) {
@@ -825,7 +827,7 @@ static void js_status(void) {
 }
 static void js_begin(const char *body, int bl) {
     js_stop();
-    char url[300]; current_url(url);
+    char url[UMAX]; current_url(url);
     bjs_set_referrer(yt_embed(W->host, W->path) ? BEGA_APP_REFERER : "");
     if (W->w) bjs_set_viewport(W->w->w - 2, W->w->h - 38 - TOOL_H);
     int n = bjs_page_begin(body, bl, url);
@@ -984,7 +986,7 @@ static int js_poll(void) {
     // 2) temporizadores y promesas
     if (J.ready) bjs_tick();
     { int bjs_canvas_dirty(void); static u64 cvt; if (now - cvt >= 6 && W && W->w && bjs_canvas_dirty()) { cvt = now; damage(W->w->x, W->w->y + 38 + TOOL_H, W->w->w, W->w->h - 38 - TOOL_H); } }   // <canvas> que se ha dibujado
-    { static char ln[300]; static int nl; while (bjs_take_log(ln, sizeof ln)) { con_add(ln); if (nl++ < 400) { logmsg("js: "); logmsg(ln); logmsg("\n"); } } }   // al registro del sistema y a la consola
+    { static char ln[UMAX]; static int nl; while (bjs_take_log(ln, sizeof ln)) { con_add(ln); if (nl++ < 400) { logmsg("js: "); logmsg(ln); logmsg("\n"); } } }   // al registro del sistema y a la consola
     // 3) peticiones de red de la página (fetch / XMLHttpRequest), de una en una
     for (int si = 0; si < NRQ; si++) {
         struct jrq *q = &J.rq[si];
@@ -1036,8 +1038,14 @@ static int js_poll(void) {
         if (ws_count()) { ws_poll(bjs_ws_event); busy = 1; }
     }
     // 4) lo que pide la página: navegar, avisos
-    char nav[300];
-    if (bjs_take_nav(nav, sizeof nav)) { char u[300]; ustrcpy(u, nav, 300); go(u, 1); return 1; }
+    static char nav[UMAX + PMAX + 4];
+    if (bjs_take_nav(nav, sizeof nav)) {
+        if (nav[0] == 1) {                                  // form.submit() con method=post: la dirección y el cuerpo
+            char u[UMAX]; int k = 1, j = 0; while (nav[k] && nav[k] != 2 && j < UMAX - 1) u[j++] = nav[k++]; u[j] = 0;
+            const char *body = nav[k] == 2 ? nav + k + 1 : "";
+            go(u, 1); ustrcpy(W->post, body, PMAX); W->postlen = ustrlen(W->post); return 1;
+        }
+        char u[UMAX]; ustrcpy(u, nav, UMAX); go(u, 1); return 1; }
     char msg[160];
     if (bjs_take_notify(msg, sizeof msg)) {
         if (msg[0] == 1 && msg[1] == 'f' && msg[2] == 's') {            // pantalla completa: la ventana entera para el vídeo
@@ -1143,11 +1151,11 @@ int web_new_link(const char *href) { return new_link(href); }
 void web_resolve(const char *href, char *out) { resolve_href(href, out); }
 void web_resolve_base(const char *href, const char *base, char *out) {
     if (!base || !base[0] || pfx(href, "http://") || pfx(href, "https://")) { resolve_href(href, out); return; }
-    if (href[0] == '/' && href[1] == '/') { ustrcpy(out, pfx(base, "https:") ? "https:" : "http:", 300); ustrcat(out, href, 300); return; }
-    char b[300]; ustrcpy(b, base, 300);
+    if (href[0] == '/' && href[1] == '/') { ustrcpy(out, pfx(base, "https:") ? "https:" : "http:", UMAX); ustrcat(out, href, UMAX); return; }
+    char b[UMAX]; ustrcpy(b, base, UMAX);
     int q = 0; while (b[q] && b[q] != '?' && b[q] != '#') q++; b[q] = 0;
     int hs = 0; { const char *p = b; int sl = 0; for (int i = 0; p[i]; i++) if (p[i] == '/') { sl++; if (sl == 3) { hs = i; break; } } if (!hs) hs = ustrlen(b); }
-    if (href[0] == '/') { b[hs] = 0; ustrcpy(out, b, 300); ustrcat(out, href, 300); return; }
+    if (href[0] == '/') { b[hs] = 0; ustrcpy(out, b, UMAX); ustrcat(out, href, UMAX); return; }
     int ls = ustrlen(b); while (ls > hs && b[ls - 1] != '/') ls--; if (ls <= hs) { b[hs] = '/'; ls = hs + 1; } b[ls] = 0;   // carpeta de la hoja
     const char *h = href;
     for (;;) {
@@ -1155,7 +1163,7 @@ void web_resolve_base(const char *href, const char *base, char *out) {
         if (h[0] == '.' && h[1] == '.' && h[2] == '/') { h += 3; int l = ustrlen(b) - 1; while (l > hs && b[l - 1] != '/') l--; if (l > hs) b[l] = 0; continue; }
         break;
     }
-    ustrcpy(out, b, 300); ustrcat(out, h, 300);
+    ustrcpy(out, b, UMAX); ustrcat(out, h, UMAX);
 }
 // ---- Letras de la página (@font-face): se bajan de una en una y se vuelve a maquetar ----
 static struct fetch FF; static int ff_idx = -1;
@@ -1213,7 +1221,7 @@ static int sizes_px(const char *sz, int vw) {
 }
 // De un srcset ("a.webp 480w, b.webp 960w, c.webp 1600w" o "a.jpg 1x, b.jpg 2x") la más pequeña que llegue a need px
 static int srcset_pick(const char *ss, int need, char *out, int max) {
-    int best_w = 0, have = 0; char cand[300];
+    int best_w = 0, have = 0; char cand[UMAX];
     int fall_w = 0;                                                  // si ninguna llega: la mayor
     while (ss && *ss) {
         while (*ss == ' ' || *ss == ',' || *ss == '\n') ss++;
@@ -1236,7 +1244,7 @@ static int pick_src(int n, char *out) {
     static const char *A[] = { "src", "data-src", "data-lazy-src", "data-original", "data-lazy", "data-url", 0 };
     const char *best = 0;
     for (int i = 0; A[i]; i++) { const char *v = rh_attr(n, A[i]); if (v && v[0] && !pfx(v, "data:") && !has_sub(v, "blank.gif") && !has_sub(v, "spacer.gif")) { best = v; break; } }
-    char tmp[300];
+    char tmp[UMAX];
     const char *ss = rh_attr(n, "srcset"); if (!ss) ss = rh_attr(n, "data-srcset");
     if (!ss && R.n[n].parent >= 0 && R.n[R.n[n].parent].tag == T_PICTURE)
         for (int c = R.n[R.n[n].parent].first; c >= 0; c = R.n[c].next) if (R.n[c].type == N_ELEM && R.n[c].tag == T_SOURCE) {
@@ -1270,20 +1278,20 @@ static void rm_assign(void) {
                 int f = r->parent; while (f >= 0 && R.n[f].tag != T_FORM) f = R.n[f].parent;
                 if (f >= 0) { char h[32] = "bega-submit:"; char b[12]; ustrcat(h, itoa_u(b, (u64)i), 32); own = new_link(h); }
             }
-            if (t == T_IMG) { char u[300]; const char *sv = rh_attr(i, "src");
+            if (t == T_IMG) { char u[UMAX]; const char *sv = rh_attr(i, "src");
                 if (sv && pfx(sv, "data:image/") && !rh_attr(i, "data-src") && !rh_attr(i, "srcset")) { r->img = img_slot_data(sv, ustrlen(sv), 0, 0); }
                 else if (pick_src(i, u)) { const char *wa = rh_attr(i, "width"), *ha = rh_attr(i, "height"); int aw = 0, ah = 0;
                 if (wa) for (int k = 0; wa[k] >= '0' && wa[k] <= '9'; k++) aw = aw * 10 + wa[k] - '0';
                 if (ha) for (int k = 0; ha[k] >= '0' && ha[k] <= '9'; k++) ah = ah * 10 + ha[k] - '0';
                 if (!((aw && aw <= 2) || (ah && ah <= 2))) r->img = img_slot(u, aw, ah); } }
-            if (t == T_VIDEO) { const char *p = rh_attr(i, "poster"); if (p && p[0]) { char u[300]; resolve_href(p, u); r->img = img_slot(u, 0, 0); } }
+            if (t == T_VIDEO) { const char *p = rh_attr(i, "poster"); if (p && p[0]) { char u[UMAX]; resolve_href(p, u); r->img = img_slot(u, 0, 0); } }
             if (t == T_IFRAME) {
                 const char *src = rh_attr(i, "src"); if (!src) src = rh_attr(i, "data-src");
                 if (src && has_sub(src, "youtube") && has_sub(src, "/embed/")) {
                     const char *id = src; for (const char *q = src; *q; q++) if (q[0] == '/' && q[1] == 'e' && pfx(q, "/embed/")) id = q + 7;
-                    char u[300] = "https://www.youtube.com/watch?v="; int k = ustrlen(u); while (*id && *id != '?' && *id != '&' && k < 298) u[k++] = *id++; u[k] = 0;
+                    char u[UMAX] = "https://www.youtube.com/watch?v="; int k = ustrlen(u); while (*id && *id != '?' && *id != '&' && k < 298) u[k++] = *id++; u[k] = 0;
                     own = new_link(u);
-                    char th[300] = "https://i.ytimg.com/vi/"; int z = ustrlen(th); for (int q = 32; u[q] && z < 280; q++) th[z++] = u[q]; th[z] = 0; ustrcat(th, "/hqdefault.jpg", 300);
+                    char th[UMAX] = "https://i.ytimg.com/vi/"; int z = ustrlen(th); for (int q = 32; u[q] && z < 280; q++) th[z++] = u[q]; th[z] = 0; ustrcat(th, "/hqdefault.jpg", UMAX);
                     r->img = img_slot(th, 0, 0);
                 }
             }
@@ -1387,10 +1395,10 @@ static void rm_submit(int node, int submitter) {
     int f = node; while (f >= 0 && !(R.n[f].type == N_ELEM && R.n[f].tag == T_FORM)) f = R.n[f].parent;
     if (f < 0) return;
     const char *a = rh_attr(f, "action"), *m = rh_attr(f, "method");
-    char act[300]; resolve_href(a && a[0] ? a : W->path, act);
+    char act[UMAX]; resolve_href(a && a[0] ? a : W->path, act);
     int post = m && (m[0] == 'p' || m[0] == 'P');
     if (!post) for (int i = 0; act[i]; i++) if (act[i] == '?') { act[i] = 0; break; }
-    char data[1024]; data[0] = 0;
+    static char data[PMAX]; data[0] = 0;
     for (int i = f + 1; i < R.nn; i++) {
         int p = i; while (p >= 0 && p != f) p = R.n[p].parent; if (p != f) break;
         struct rnode *r = &R.n[i]; if (r->type != N_ELEM) continue;
@@ -1409,12 +1417,12 @@ static void rm_submit(int node, int submitter) {
         } else if (r->tag == T_BUTTON) { if (i != submitter) continue; val = rh_attr(i, "value"); if (!val) val = ""; }
         else continue;
         if (!val) val = "";
-        if (ustrlen(data) + ustrlen(nm) + ustrlen(val) * 3 + 4 >= 1020) break;
-        if (data[0]) ustrcat(data, "&", 1024);
-        urlenc(data, 1024, nm); ustrcat(data, "=", 1024); urlenc(data, 1024, val);
+        if (ustrlen(data) + ustrlen(nm) + ustrlen(val) * 3 + 4 >= PMAX - 4) break;
+        if (data[0]) ustrcat(data, "&", PMAX);
+        urlenc(data, PMAX, nm); ustrcat(data, "=", PMAX); urlenc(data, PMAX, val);
     }
-    if (post) { go(act, 1); ustrcpy(W->post, data, 1024); W->postlen = ustrlen(W->post); }
-    else { ustrcat(act, "?", 300); ustrcat(act, data, 300); go(act, 1); }
+    if (post) { go(act, 1); ustrcpy(W->post, data, PMAX); W->postlen = ustrlen(W->post); }
+    else { ustrcat(act, "?", UMAX); ustrcat(act, data, UMAX); go(act, 1); }
 }
 
 // ---------------- Vídeo (MP4 H.264) ----------------
@@ -1467,7 +1475,7 @@ static void vid_click(int node) {
     vid_stop(); V.node = node; V.aud = R.n[node].tag == T_AUDIO;
     if (V.aud) snd_stop();                                    // por si suena la app Música (comparten el decodificador)
     if (V.aud && !snd_present()) { V.state = V_ERR; ustrcpy(V.msg, "Este equipo no tiene una tarjeta de sonido que Bega conozca.", 110); return; }
-    char url[300];
+    char url[UMAX];
     if (!vid_src(node, url)) { V.state = V_ERR; ustrcpy(V.msg, "Este vídeo no tiene una dirección que Bega pueda abrir (usa streaming).", 110); return; }
     if (!V.f.buf) { V.f.buf = ui_alloc((u64)VMAX + 16); V.f.cap = VMAX; }
     if (!V.f.buf || fetch_start(&V.f, url)) { V.state = V_ERR; ustrcpy(V.msg, "No se pudo empezar la descarga del vídeo.", 110); return; }
@@ -1667,8 +1675,8 @@ static void start_load(void) {
 }
 static void hist_push(const char *u) {
     if (W->nhist && !ustrcmp_(W->hist[W->nhist - 1], u)) return;
-    if (W->nhist == 24) { for (int i = 1; i < 24; i++) ustrcpy(W->hist[i - 1], W->hist[i], 300); W->nhist--; }
-    ustrcpy(W->hist[W->nhist++], u, 300); W->fwd = 0;
+    if (W->nhist == 24) { for (int i = 1; i < 24; i++) ustrcpy(W->hist[i - 1], W->hist[i], UMAX); W->nhist--; }
+    ustrcpy(W->hist[W->nhist++], u, UMAX); W->fwd = 0;
 }
 
 // Los buscadores envuelven sus resultados en una página intermedia que salta con JavaScript
@@ -1676,12 +1684,12 @@ static void hist_push(const char *u) {
 static int str_has(const char *s, const char *t) { int n = ustrlen(t); for (; *s; s++) if (ieq(s, t, n)) return 1; return 0; }
 static void unwrap_redirect(char *u) {
     for (int round = 0; round < 3; round++) {
-        char t[300]; t[0] = 0;
-        if (str_has(u, "duckduckgo.com/l/")) query_param(u, "uddg", t, 300);
-        else if (str_has(u, "bing.com/ck/a")) site_unwrap_bing(u, t, 300);
-        else if (str_has(u, "google.") && str_has(u, "/url?")) { if (!query_param(u, "q", t, 300)) query_param(u, "url", t, 300); }
+        char t[UMAX]; t[0] = 0;
+        if (str_has(u, "duckduckgo.com/l/")) query_param(u, "uddg", t, UMAX);
+        else if (str_has(u, "bing.com/ck/a")) site_unwrap_bing(u, t, UMAX);
+        else if (str_has(u, "google.") && str_has(u, "/url?")) { if (!query_param(u, "q", t, UMAX)) query_param(u, "url", t, UMAX); }
         if (!(pfx(t, "http://") || pfx(t, "https://"))) return;
-        ustrcpy(u, t, 300);
+        ustrcpy(u, t, UMAX);
     }
 }
 // <meta http-equiv="refresh" content="0; url=..."> en las primeras líneas de la página.
@@ -1700,11 +1708,11 @@ static int meta_refresh(const char *b, int n, char *out) {
         }
         if (!ieq(b + i + 1, "meta", 4)) continue;
         int e = i; while (e < n && b[e] != '>') e++;
-        char he[24], ct[300];
-        if (attr(b + i + 1, e - i - 1, "http-equiv", he, 24) && ieq(he, "refresh", 7) && attr(b + i + 1, e - i - 1, "content", ct, 300)) {
+        char he[24], ct[UMAX];
+        if (attr(b + i + 1, e - i - 1, "http-equiv", he, 24) && ieq(he, "refresh", 7) && attr(b + i + 1, e - i - 1, "content", ct, UMAX)) {
             for (int k = 0; ct[k]; k++) if (ieq(ct + k, "url=", 4)) {
                 const char *v = ct + k + 4; while (*v == '\'' || *v == '"' || *v == ' ') v++;
-                ustrcpy(out, v, 300); int l = ustrlen(out); while (l && (out[l - 1] == '\'' || out[l - 1] == '"' || out[l - 1] == ' ')) out[--l] = 0;
+                ustrcpy(out, v, UMAX); int l = ustrlen(out); while (l && (out[l - 1] == '\'' || out[l - 1] == '"' || out[l - 1] == ' ')) out[--l] = 0;
                 return l > 0;
             }
         }
@@ -1718,7 +1726,7 @@ static int meta_refresh(const char *b, int n, char *out) {
 // tiene la página montada en memoria; al volver a otra, se vuelve a cargar (como hace Chrome
 // con las pestañas "dormidas") y se recupera la posición.
 #define NTABS 10
-struct tab { char title[64]; int scroll, nhist, fwd; char hist[24][300]; };
+struct tab { char title[64]; int scroll, nhist, fwd; char hist[24][UMAX]; };
 static struct tab *tabs; static int ntabs, ctab, pend_scroll = -1;
 #define NHIS 300
 #define NMARK 60
@@ -1771,7 +1779,7 @@ static void his_add(const char *url, const char *title) {   // lo más nuevo, pr
 static int mark_find(const char *url) { for (int i = 0; i < nmarks; i++) if (!ustrcmp_(marks[i].url, url)) return i; return -1; }
 static int mark_toggle(void) {                                 // 1 guardado, 0 quitado, -1 no se puede
     if (W->home || pfx(W->url, "bega:")) return -1;
-    char cu[300]; current_url(cu);
+    char cu[UMAX]; current_url(cu);
     int i = mark_find(cu);
     if (i >= 0) { for (; i + 1 < nmarks; i++) marks[i] = marks[i + 1]; nmarks--; list_save(".marcadores-web", marks, nmarks); return 0; }
     if (nmarks == NMARK) return -1;
@@ -1808,14 +1816,14 @@ static void tab_save(void) {
     struct tab *t = &tabs[ctab];
     copy_title(t->title, W->home ? "Nueva pestaña" : W->title[0] ? W->title : W->url);
     t->scroll = W->scroll; t->nhist = W->nhist; t->fwd = W->fwd;
-    for (int i = 0; i < W->nhist + W->fwd && i < 24; i++) ustrcpy(t->hist[i], W->hist[i], 300);
+    for (int i = 0; i < W->nhist + W->fwd && i < 24; i++) ustrcpy(t->hist[i], W->hist[i], UMAX);
 }
 static void tab_show(int i) {
     ctab = i; struct tab *t = &tabs[i];
     W->nhist = t->nhist; W->fwd = t->fwd;
-    for (int k = 0; k < t->nhist + t->fwd && k < 24; k++) ustrcpy(W->hist[k], t->hist[k], 300);
+    for (int k = 0; k < t->nhist + t->fwd && k < 24; k++) ustrcpy(W->hist[k], t->hist[k], UMAX);
     if (!W->nhist) { go("bega:inicio", 1); W->editing = 1; W->url[0] = 0; W->urllen = 0; }
-    else { int f = W->fwd; char u[300]; ustrcpy(u, W->hist[W->nhist - 1], 300); go(u, 0); W->fwd = f; pend_scroll = t->scroll; }
+    else { int f = W->fwd; char u[UMAX]; ustrcpy(u, W->hist[W->nhist - 1], UMAX); go(u, 0); W->fwd = f; pend_scroll = t->scroll; }
     wdamage();
 }
 static void tab_new(void) {
@@ -1882,7 +1890,7 @@ static void start_edit(void);
 static void host_except(const char *h);
 static void go(const char *u0, int push) {
     vid_stop();
-    char u[300]; ustrcpy(u, u0, 300);
+    char u[UMAX]; ustrcpy(u, u0, UMAX);
     int n = ustrlen(u); while (n && is_sp(u[n - 1])) u[--n] = 0;
     unwrap_redirect(u);                                   // enlaces de buscador que solo redirigen
     const char *p = u; while (is_sp(*p)) p++;
@@ -1894,28 +1902,28 @@ static void go(const char *u0, int push) {
     }
     if (pfx(p, "bega:historial") || pfx(p, "bega:marcadores")) {           // páginas propias
         stop_load(); reset_page(); W->home = 0; W->secure_page = 0; W->can_read = 0; W->scroll = 0;
-        ustrcpy(W->url, p[5] == 'h' ? "bega:historial" : "bega:marcadores", 300); W->urllen = ustrlen(W->url); W->host[0] = 0;
+        ustrcpy(W->url, p[5] == 'h' ? "bega:historial" : "bega:marcadores", UMAX); W->urllen = ustrlen(W->url); W->host[0] = 0;
         if (push) hist_push(W->url);
         list_page(p[5] == 'h'); set_status(""); wdamage(); return;
     }
     if (!*p || pfx(p, "bega:")) {
         stop_load(); reset_page(); W->home = 1; W->secure_page = 0; W->can_read = 0;
-        ustrcpy(W->url, "bega:inicio", 300); W->urllen = ustrlen(W->url); W->host[0] = 0;
+        ustrcpy(W->url, "bega:inicio", UMAX); W->urllen = ustrlen(W->url); W->host[0] = 0;
         ustrcpy(W->title, "Inicio", 120); set_status("");
         if (push) hist_push(W->url);
         wdamage(); return;
     }
-    char q[300];
+    char q[UMAX];
     int dot = 0, space = 0;
     for (int i = 0; p[i]; i++) { if (p[i] == '.' || p[i] == ':' || p[i] == '/') dot = 1; if (p[i] == ' ') space = 1; }
-    if (!dot || space) { ustrcpy(q, SEARCH, 300); urlenc(q, 300, p); p = q; }      // palabras: buscar
-    else if (!pfx(p, "http://") && !pfx(p, "https://")) { ustrcpy(q, "https://", 300); ustrcat(q, p, 300); p = q; }
+    if (!dot || space) { ustrcpy(q, SEARCH, UMAX); urlenc(q, UMAX, p); p = q; }      // palabras: buscar
+    else if (!pfx(p, "http://") && !pfx(p, "https://")) { ustrcpy(q, "https://", UMAX); ustrcat(q, p, UMAX); p = q; }
     if (!parse_url(p)) { show_error("Dirección no válida", "No entiendo esa dirección.", 0, 0); wdamage(); return; }
     // La búsqueda de Google ya solo da resultados con JavaScript: se hace la misma en DuckDuckGo
     if (has_sub(W->host, "google.") && pfx(W->path, "/search")) {
         char term[200];
         if (query_param(W->path, "q", term, sizeof term)) {
-            ustrcpy(q, SEARCH, 300); urlenc(q, 300, term); parse_url(q);
+            ustrcpy(q, SEARCH, UMAX); urlenc(q, UMAX, term); parse_url(q);
         }
     }
     stop_load(); W->redirects = 0;
@@ -1930,13 +1938,13 @@ static void go(const char *u0, int push) {
 static void back(void) {
     if (W->nhist < 2) return;
     W->nhist--;
-    char u[300]; ustrcpy(u, W->hist[W->nhist - 1], 300);
+    char u[UMAX]; ustrcpy(u, W->hist[W->nhist - 1], UMAX);
     int f = W->fwd + 1; go(u, 0); W->fwd = f;
 }
 static void forward(void) {
     if (!W->fwd || W->nhist >= 24) return;
     W->nhist++;
-    char u[300]; ustrcpy(u, W->hist[W->nhist - 1], 300);
+    char u[UMAX]; ustrcpy(u, W->hist[W->nhist - 1], UMAX);
     int f = W->fwd - 1; go(u, 0); W->fwd = f;
 }
 
@@ -1966,7 +1974,7 @@ static void finish(void) {
     char *r = W->raw; int n = W->rawlen, he = header_end();
     if (he < 0 || !pfx(r, "HTTP/")) { show_error("Respuesta no válida", "El servidor no ha respondido con HTTP.", 0, 0); set_status("Error"); return; }
     int code = 0; { int i = 5; while (i < he && r[i] != ' ') i++; while (i < he && r[i] == ' ') i++; while (i < he && r[i] >= '0' && r[i] <= '9') code = code * 10 + r[i++] - '0'; }
-    int chunked = 0, plain = 0, html = 1, gz = 0; char loc[300]; loc[0] = 0; char ctype[60]; ctype[0] = 0;
+    int chunked = 0, plain = 0, html = 1, gz = 0; char loc[UMAX]; loc[0] = 0; char ctype[60]; ctype[0] = 0;
     int attach = 0; char dname[64]; dname[0] = 0;
     for (int i = 0; i < he; i++) {
         if (r[i] != '\n') continue;
@@ -1987,11 +1995,11 @@ static void finish(void) {
     }
     if (code >= 300 && code < 400 && loc[0]) {
         if (++W->redirects > 8) { show_error("Demasiadas redirecciones", "La web redirige en bucle.", 0, 0); set_status("Error"); return; }
-        char abs[300]; resolve_href(loc, abs);
+        char abs[UMAX]; resolve_href(loc, abs);
         int rd = W->redirects; char nt[160]; ustrcpy(nt, W->notice, 160);
         W->postlen = 0; W->post[0] = 0;                        // tras un POST, la redirección es un GET
         parse_url(abs); current_url(W->url); W->urllen = ustrlen(W->url);
-        if (W->nhist) ustrcpy(W->hist[W->nhist - 1], W->url, 300);
+        if (W->nhist) ustrcpy(W->hist[W->nhist - 1], W->url, UMAX);
         start_load(); W->redirects = rd; ustrcpy(W->notice, nt, 160);
         return;
     }
@@ -2023,7 +2031,7 @@ static void finish(void) {
         int m = dst ? site_transform(W->host, W->path, body, bl, dst, cap) : -1;
         if (m > 0) {
             body = dst; bl = m; own_view = 1;
-            if (has_sub(W->path, "bega=inicio")) { ustrcpy(W->path, "/", sizeof W->path); current_url(W->url); W->urllen = ustrlen(W->url); if (W->nhist) ustrcpy(W->hist[W->nhist - 1], W->url, 300); }
+            if (has_sub(W->path, "bega=inicio")) { ustrcpy(W->path, "/", sizeof W->path); current_url(W->url); W->urllen = ustrlen(W->url); if (W->nhist) ustrcpy(W->hist[W->nhist - 1], W->url, UMAX); }
             if (has_sub(W->host, "youtube.com") && (pfx(W->path, "/watch") || pfx(W->path, "/shorts/"))) {   // guardar lo visto
                 static char yb[16000]; int n = sites_yt_save(yb, sizeof yb);
                 int f = data_file(".youtube-bega", 1); if (f >= 0 && n > 0) { fs_write(f, yb, n, 0); fs_mark_dirty(); }
@@ -2031,13 +2039,13 @@ static void finish(void) {
         }
     }
     if (html && bl > 0 && W->redirects < 8) {              // redirección con <meta refresh>
-        char mr[300];
+        char mr[UMAX];
         if (meta_refresh(body, bl, mr)) {
-            char abs[300], cur[300]; resolve_href(mr, abs); unwrap_redirect(abs); current_url(cur);
+            char abs[UMAX], cur[UMAX]; resolve_href(mr, abs); unwrap_redirect(abs); current_url(cur);
             if (!ustrcmp_(abs, cur)) goto no_refresh;
             int rd = ++W->redirects; char nt[160]; ustrcpy(nt, W->notice, 160);
             parse_url(abs); current_url(W->url); W->urllen = ustrlen(W->url);
-            if (W->nhist) ustrcpy(W->hist[W->nhist - 1], W->url, 300);
+            if (W->nhist) ustrcpy(W->hist[W->nhist - 1], W->url, UMAX);
             start_load(); W->redirects = rd; ustrcpy(W->notice, nt, 160);
             return;
         }
@@ -2054,7 +2062,7 @@ no_refresh:
     int is_video = (pfx(ctype, "video/mp4") || pfx(ctype, "video/quicktime")) && !attach;
     int is_audio = (pfx(ctype, "audio/mpeg") || pfx(ctype, "audio/mp3")) && !attach;
     if (is_audio) {
-        char cur[300]; current_url(cur);
+        char cur[UMAX]; current_url(cur);
         static char ap[1400]; char *name = cur; for (char *q = cur; *q; q++) if (*q == '/') name = q + 1;
         ustrcpy(ap, "<html><head><title>", 1400); ustrcat(ap, name, 1400);
         ustrcat(ap, "</title></head><body style=\"margin:0;background:linear-gradient(160deg,#101826,#1d1030);height:100vh;font-family:sans-serif;color:#fff\">"
@@ -2067,7 +2075,7 @@ no_refresh:
         for (int i = 0; i < R.nn; i++) if (R.n[i].type == N_ELEM && R.n[i].tag == T_AUDIO && rh_attr(i, "data-bega-auto")) { vid_click(i); break; }
     } else
     if (is_video) {
-        char cur[300]; current_url(cur);
+        char cur[UMAX]; current_url(cur);
         static char vp[900]; char *name = cur; for (char *q = cur; *q; q++) if (*q == '/') name = q + 1;
         ustrcpy(vp, "<html><head><title>", 900); ustrcat(vp, name, 900);
         ustrcat(vp, "</title></head><body style=\"margin:0;background:#000\"><video data-bega-auto style=\"display:block;width:100%;height:100vh;object-fit:contain\" src=\"", 900);
@@ -2076,7 +2084,7 @@ no_refresh:
         for (int i = 0; i < R.nn; i++) if (R.n[i].type == N_ELEM && R.n[i].tag == T_VIDEO && rh_attr(i, "data-bega-auto")) { vid_click(i); break; }
     } else
     if (pfx(ctype, "image/") && !attach) {                     // visor de imágenes
-        char cur[300]; current_url(cur);
+        char cur[UMAX]; current_url(cur);
         static char ip[1400]; char *name = cur; for (char *q = cur; *q; q++) if (*q == '/') name = q + 1;
         ustrcpy(ip, "<html><head><title>", 1400); html_esc(ip, 1400, name);
         ustrcat(ip, "</title></head><body style=\"margin:0;background:#0e0e10;min-height:100vh;display:flex;align-items:center;justify-content:center\">"
@@ -2085,7 +2093,7 @@ no_refresh:
         W->raw_body = ip; W->raw_bl = ustrlen(ip); W->raw_plain = 0; layout_page(ip, W->raw_bl, 0);
     } else
     if (attach || (!html && !plain && ctype[0])) {             // descarga: a la carpeta Descargas
-        char cur[300]; current_url(cur);
+        char cur[UMAX]; current_url(cur);
         if (!dname[0]) { const char *nm = cur; for (const char *q = cur; *q && *q != '?' && *q != '#'; q++) if (*q == '/') nm = q + 1;
             int m = 0; while (nm[m] && nm[m] != '?' && nm[m] != '#' && m < 62) { dname[m] = nm[m]; m++; } dname[m] = 0; }
         if (!dname[0]) ustrcpy(dname, "descarga", 64);
@@ -2094,7 +2102,7 @@ no_refresh:
         dl_page();
     } else { W->title[0] = 0; W->raw_body = body; W->raw_bl = bl; W->raw_plain = plain; layout_page(body, bl, plain); }   // (el título de la página anterior no se queda)
     if (!W->title[0]) ustrcpy(W->title, W->host, 120);
-    { char cu[300]; current_url(cu); if (code < 400) his_add(cu, W->title); }
+    { char cu[UMAX]; current_url(cu); if (code < 400) his_add(cu, W->title); }
     char s[120], b[24]; u64 ms = bega_time() / 1000000 - W->t0;
     if (code >= 400) { ustrcpy(s, "Error ", 120); ustrcat(s, itoa_u(b, (u64)code), 120); }
     else {
@@ -2109,6 +2117,18 @@ no_refresh:
     wdamage();
 }
 
+// Enviar todo (el núcleo acepta como mucho 2 KB por llamada y lo que quepa en su búfer): sin esto, los POST
+// largos por http:// se quedaban a medias y el servidor esperaba el resto para siempre
+static int send_all(int sock, const char *p, int n) {
+    unsigned long long t0 = bega_time();
+    while (n > 0) {
+        i64 r = bega_net_send(H_NET, sock, p, (u64)(n > 2048 ? 2048 : n));
+        if (r < 0) return -1;
+        if (r == 0) { if (bega_time() - t0 > 8000000000ull) return -1; bega_yield(); continue; }
+        p += r; n -= (int)r;
+    }
+    return 0;
+}
 static int flush_out(void) {                         // enviar lo que TLS tenga pendiente
     while (W->tls->outlen) {
         i64 r = bega_net_send(H_NET, W->sock, W->tls->out, (u64)(W->tls->outlen > 2048 ? 2048 : W->tls->outlen));
@@ -2684,7 +2704,7 @@ static int webi_poll(void) {
             flush_out();
             return 1;
         }
-        bega_net_send(H_NET, W->sock, W->req, (u64)W->reqlen);
+        if (send_all(W->sock, W->req, W->reqlen) < 0) return fail_load("Conexión cortada", "No se pudo enviar la petición al servidor.");
         W->lstate = L_RECV; set_status("Descargando...");
         return 1;
     }
@@ -2802,9 +2822,9 @@ static void ac_update(void) {
 static void ac_clear(void) { acn = 0; acsel = -1; ac_comp[0] = 0; ac_supp = 0; }
 // Lo que hay que abrir al pulsar Intro: la sugerencia elegida, lo completado o lo escrito
 static void ac_target(char *u) {
-    if (acsel >= 0 && acsel < acn) { ustrcpy(u, acl[acsel].url, 300); return; }
-    if (ac_comp[0] && acn) { ustrcpy(u, acl[0].url, 300); return; }
-    ustrcpy(u, W->url, 300);
+    if (acsel >= 0 && acsel < acn) { ustrcpy(u, acl[acsel].url, UMAX); return; }
+    if (ac_comp[0] && acn) { ustrcpy(u, acl[0].url, UMAX); return; }
+    ustrcpy(u, W->url, UMAX);
 }
 static void ac_draw(Surf *s, int x, int y) {
     if (!W || !W->editing || !acn) return;
@@ -3051,12 +3071,12 @@ static void webi_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     if (W->editing && !W->home) {
         // si no cabe, se desplaza para que se vea el cursor
         int cpos = W->ucaret > W->urllen ? W->urllen : W->ucaret; const char *sh = W->url;
-        char pre[300]; for (;;) { int k = (int)(W->url + cpos - sh); if (k < 0) k = 0; mcpy(pre, sh, k); pre[k] = 0; if (text_w(&F16, pre) <= maxw - 4 || !*sh) break; sh++; while (((u8)*sh & 0xC0) == 0x80) sh++; }
-        char vis[300]; int vl = 0; for (const char *q = sh; *q && vl < 298; q++) vis[vl++] = *q; vis[vl] = 0; while (vl > 0 && text_w(&F16, vis) > maxw) vis[--vl] = 0;
+        char pre[UMAX]; for (;;) { int k = (int)(W->url + cpos - sh); if (k < 0) k = 0; mcpy(pre, sh, k); pre[k] = 0; if (text_w(&F16, pre) <= maxw - 4 || !*sh) break; sh++; while (((u8)*sh & 0xC0) == 0x80) sh++; }
+        char vis[UMAX]; int vl = 0; for (const char *q = sh; *q && vl < 298; q++) vis[vl++] = *q; vis[vl] = 0; while (vl > 0 && text_w(&F16, vis) > maxw) vis[--vl] = 0;
         if (!W->urllen) text(s, &F16, tx, y + 19, "Busca o escribe una dirección", C_TXT3);
         else { if (W->usel) rrect(s, tx - 2, y + 17, text_w(&F16, vis) + 4, 22, 4, 0x3B6FD4, 255); text(s, &F16, tx, y + 19, vis, C_TXT); }
         if (ac_comp[0] && !W->usel && sh == W->url) {               // lo que se completaría, seleccionado
-            int vw0 = text_w(&F16, vis); char cv[300]; ustrcpy(cv, ac_comp, 300); int k = ustrlen(cv);
+            int vw0 = text_w(&F16, vis); char cv[UMAX]; ustrcpy(cv, ac_comp, UMAX); int k = ustrlen(cv);
             while (k > 0 && vw0 + text_w(&F16, cv) > maxw) cv[--k] = 0;
             if (k) { rrect(s, tx + vw0, y + 17, text_w(&F16, cv) + 2, 22, 4, 0x3B6FD4, 255); text(s, &F16, tx + vw0 + 1, y + 19, cv, C_TXT); }
         } else
@@ -3069,7 +3089,7 @@ static void webi_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         char host[90]; ustrcpy(host, pfx(W->host, "www.") ? W->host + 4 : W->host, 90);
         int hw = text_w(&F16, host);
         text(s, &F16, tx, y + 19, host, C_TXT);
-        char rest[300]; ustrcpy(rest, W->path, 300);
+        char rest[UMAX]; ustrcpy(rest, W->path, UMAX);
         if (!ustrcmp_(rest, "/")) rest[0] = 0;
         int k = ustrlen(rest); while (k > 3 && text_w(&F16, rest) > maxw - hw - 4) { rest[--k] = 0; rest[k - 1] = rest[k - 2] = rest[k - 3] = '.'; }
         text(s, &F16, tx + hw, y + 19, rest, C_TXT3);
@@ -3168,21 +3188,21 @@ static int scroll_anim(void) {                        // un paso por fotograma, 
     return 1;
 }
 static void submit_field(void) {
-    char act[300]; resolve_href(W->form_action[0] && W->form_action[0] != '?' ? W->form_action : W->path, act);
+    char act[UMAX]; resolve_href(W->form_action[0] && W->form_action[0] != '?' ? W->form_action : W->path, act);
     for (int i = 0; act[i]; i++) if (act[i] == '?') { act[i] = 0; break; }
-    char data[1024]; data[0] = 0;
+    static char data[PMAX]; data[0] = 0;
     if (W->hidden[0]) { ustrcpy(data, W->hidden, 1024); ustrcat(data, "&", 1024); }
     ustrcat(data, W->form_name, 1024); ustrcat(data, "=", 1024); urlenc(data, 1024, W->field);
     if (W->form_post) {                                     // POST: los datos van en el cuerpo
         go(act, 1);
-        ustrcpy(W->post, data, 1024); W->postlen = ustrlen(W->post);
-    } else { ustrcat(act, "?", 300); ustrcat(act, data, 300); go(act, 1); }
+        ustrcpy(W->post, data, PMAX); W->postlen = ustrlen(W->post);
+    } else { ustrcat(act, "?", UMAX); ustrcat(act, data, UMAX); go(act, 1); }
 }
 static void start_edit(void) { W->editing = 1; W->url[0] = 0; W->urllen = 0; W->field_focus = 0; W->ucaret = 0; W->usel = 0; ac_clear(); }
 // Clic en la barra: se puede editar la dirección actual (seleccionada entera, como en Chrome)
 static void start_edit_keep(void) {
     W->editing = 1; W->field_focus = 0;
-    if (W->nhist && !W->home) ustrcpy(W->url, W->hist[W->nhist - 1], 300); else W->url[0] = 0;
+    if (W->nhist && !W->home) ustrcpy(W->url, W->hist[W->nhist - 1], UMAX); else W->url[0] = 0;
     W->urllen = ustrlen(W->url); W->ucaret = W->urllen; W->usel = W->urllen > 0; ac_clear();
 }
 static void url_key(int cp, int code) {
@@ -3192,7 +3212,7 @@ static void url_key(int cp, int code) {
         return;
     }
     if (ac_comp[0] && (code == K_RIGHT || code == 107)) {        // aceptar lo completado
-        ustrcpy(b, W->url, 300); char full[300]; ustrcpy(full, acl[0].url, 300); ustrcpy(b, full, 300);
+        ustrcpy(b, W->url, UMAX); char full[UMAX]; ustrcpy(full, acl[0].url, UMAX); ustrcpy(b, full, UMAX);
         W->urllen = ustrlen(b); W->ucaret = W->urllen; W->usel = 0; ac_supp = 1; ac_update(); return;
     }
     if (ac_comp[0] && (code == K_BACKSPACE || code == 111)) { ac_comp[0] = 0; ac_supp = 1; return; }   // como Chrome: borra solo lo sugerido
@@ -3245,10 +3265,10 @@ static void webi_key(struct win *w, int cp, int code) {
     if (W->editing || W->field_focus) {
         char *b = W->editing ? W->url : W->field; int *len = W->editing ? &W->urllen : &W->fieldlen;
         int max = W->editing ? 290 : 110;
-        if (code == K_ENTER) { if (W->editing) { char u[300]; ac_target(u); ac_clear(); go(u, 1); } else submit_field(); }
+        if (code == K_ENTER) { if (W->editing) { char u[UMAX]; ac_target(u); ac_clear(); go(u, 1); } else submit_field(); }
         else if (code == K_ESC) {
             W->editing = 0; W->field_focus = 0; ac_clear();
-            if (W->nhist) { ustrcpy(W->url, W->hist[W->nhist - 1], 300); W->urllen = ustrlen(W->url); }
+            if (W->nhist) { ustrcpy(W->url, W->hist[W->nhist - 1], UMAX); W->urllen = ustrlen(W->url); }
         }
         else if (code == K_BACKSPACE) utf8_backspace(b, len);
         else if (cp >= 32) utf8_put(b, len, max, cp);
@@ -3278,7 +3298,7 @@ static void webi_click(struct win *w, int x, int y) {
     if (!W) return;
     if (con_panel && !(y < TOOL_H && x >= st_x0 && x < st_x1)) { con_panel = 0; wdamage(); if (y >= TOOL_H) return; }
     if (cert_panel && !(y < TOOL_H && x >= 126 && x < 158)) { cert_panel = 0; wdamage(); if (y >= TOOL_H) return; }
-    { int ah = ac_hit(x, y); if (ah >= 0) { char u[300]; ustrcpy(u, acl[ah].url, 300); ac_clear(); go(u, 1); damage_win(w); return; } }
+    { int ah = ac_hit(x, y); if (ah >= 0) { char u[UMAX]; ustrcpy(u, acl[ah].url, UMAX); ac_clear(); go(u, 1); damage_win(w); return; } }
     if (y < TOOL_H) {
         int outw = W->nout >= 3 && !W->home ? 78 : 0, rdw = W->can_read && !W->home ? 86 : 0, smw = W->words >= 120 && !W->home ? 96 : 0;
         int bw = W->width - 118 - 12 - (outw ? outw + 8 : 0) - (rdw ? rdw + 8 : 0) - (smw ? smw + 8 : 0);
@@ -3287,7 +3307,7 @@ static void webi_click(struct win *w, int x, int y) {
         else if (x >= 44 && x < 76) forward();
         else if (x >= 78 && x < 110) {
             if (W->lstate != L_IDLE) { stop_load(); set_status("Detenida"); }
-            else if (W->nhist) { char u[300]; ustrcpy(u, W->hist[W->nhist - 1], 300); go(u, 0); }
+            else if (W->nhist) { char u[UMAX]; ustrcpy(u, W->hist[W->nhist - 1], UMAX); go(u, 0); }
         }
         else if (rdw && x >= 118 + bw + 8 && x < 118 + bw + 8 + rdw) {       // alternar modo lectura
             W->reader = !W->reader;
@@ -3308,7 +3328,7 @@ static void webi_click(struct win *w, int x, int y) {
         else W->editing = 0;
         damage_win(w); return;
     }
-    if (W->editing) { W->editing = 0; if (W->nhist) { ustrcpy(W->url, W->hist[W->nhist - 1], 300); W->urllen = ustrlen(W->url); } }
+    if (W->editing) { W->editing = 0; if (W->nhist) { ustrcpy(W->url, W->hist[W->nhist - 1], UMAX); W->urllen = ustrlen(W->url); } }
     if (W->show_out && W->nout && x >= 12 && x < 252 && y >= TOOL_H + 12) {   // índice
         int i = (y - TOOL_H - 12 - 44) / 28;
         if (i >= 0 && i < W->nout) { W->scroll = W->out[i].y - TOOL_H - 24; clamp_scroll(); }
@@ -3345,7 +3365,7 @@ static void webi_click(struct win *w, int x, int y) {
         }
         if (node >= 0 && (R.n[node].tag == T_VIDEO || R.n[node].tag == T_AUDIO)) {
             // vídeos que lleva la propia página (streaming, MediaSource): el clic es para su JavaScript
-            char vu[300]; int own = !is_mse_node(node) && vid_src(node, vu);
+            char vu[UMAX]; int own = !is_mse_node(node) && vid_src(node, vu);
             if (js_done && !own) { damage_win(w); return; }                // el reproductor de la página ya lo ha recibido
             if (own || l < 0) { if (own || is_mse_node(node)) vid_click(node); damage_win(w); return; }
         }
@@ -3361,14 +3381,14 @@ static void webi_click(struct win *w, int x, int y) {
                 float yy = 0; if (tgt >= 0) for (int p = tgt; p >= 0 && p != R.root; p = R.n[p].parent) yy += R.n[p].y;
                 W->scroll = (int)yy; clamp_scroll(); damage_win(w); return;
             }
-            char abs[300]; resolve_href(href, abs); go(abs, 1);
+            char abs[UMAX]; resolve_href(href, abs); go(abs, 1);
         }
         damage_win(w); return;
     }
     int i = hit_item(x, y);
     W->field_focus = i >= 0 && W->it[i].kind == IT_FIELD;
     if (i >= 0 && W->it[i].link >= 0) {
-        char abs[300]; const char *href = W->hrefs + W->link_off[W->it[i].link];
+        char abs[UMAX]; const char *href = W->hrefs + W->link_off[W->it[i].link];
         if (pfx(href, "bega-click:")) {                           // elemento con JavaScript: se lo decimos a la página
             int id = 0; for (const char *q = href + 11; *q >= '0' && *q <= '9'; q++) id = id * 10 + *q - '0';
             bjs_click(id); J.relayout = 1; J.last_layout = 0; damage_win(w); return;

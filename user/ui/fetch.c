@@ -62,6 +62,19 @@ void (*fetch_cookies)(const char *host, char *out, int max);
 void (*fetch_setcookie)(const char *host, const char *v);
 #define REQMAX 12288
 static char reqbuf[REQMAX];
+// Enviar todo (el núcleo acepta como mucho 2 KB por llamada y lo que quepa en su búfer): sin esto, los POST
+// largos por http:// se quedaban a medias y el servidor esperaba el resto para siempre
+static int send_all(int sock, const char *p, int n) {
+    unsigned long long t0 = bega_time();
+    while (n > 0) {
+        i64 r = bega_net_send(H_NET, sock, p, (u64)(n > 2048 ? 2048 : n));
+        if (r < 0) return -1;
+        if (r == 0) { if (bega_time() - t0 > 8000000000ull) return -1; bega_yield(); continue; }
+        p += r; n -= (int)r;
+    }
+    return 0;
+}
+
 // Agente de usuario. Bega Web se presenta como Bega; para el reproductor de YouTube (que solo sirve
 // su JavaScript moderno a navegadores que lo anuncian) usa el mismo texto que navigator.userAgent,
 // como hacen otros navegadores con sus listas de compatibilidad por web.
@@ -100,7 +113,7 @@ static int unpark(struct fetch *f) {                 // ¿hay una conexión abie
         f->sock = p->sock; p->sock = -1;
         char *req = reqbuf; int rl; build(f, req, &rl);
         if (f->https) { tls_write(f->tls, req, rl); if (flush(f) < 0) { close_sock(f); return 0; } }
-        else if (bega_net_send(H_NET, f->sock, req, (u64)rl) < 0) { close_sock(f); return 0; }
+        else if (send_all(f->sock, req, rl) < 0) { close_sock(f); return 0; }
         f->state = F_RECV; f->reused = 1;
         return 1;
     }
@@ -259,7 +272,7 @@ int fetch_poll(struct fetch *f) {
         if (st == 0) return 1;
         if (st < 0) { fail(f); return 0; }
         if (f->https) { u8 rnd[64]; bega_net_random(H_NET, rnd, 64); { extern u64 ui_wall_secs(void); f->tls->now = (i64)ui_wall_secs(); } tls_start(f->tls, f->host, rnd); f->state = F_TLS; flush(f); return 1; }
-        build(f, req, &rl); bega_net_send(H_NET, f->sock, req, (u64)rl); f->state = F_RECV; return 1;
+        build(f, req, &rl); if (send_all(f->sock, req, rl) < 0) { fail(f); return 0; } f->state = F_RECV; return 1;
     }
     u8 b[4096];
     for (int k = 0; k < 64; k++) {
