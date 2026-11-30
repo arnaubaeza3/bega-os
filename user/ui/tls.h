@@ -19,7 +19,7 @@ struct tls {
     int state, closed, cert_seen, suite;
     char host[128];                               // a quién queríamos hablar
     struct certinfo cert;                         // el certificado que presentó el servidor
-    u8 chain[16384]; int coff[4], clen[4], ncert; // la cadena tal cual llegó (hasta 4 certificados)
+    u8 chain[24576]; int coff[8], clen[8], ncert; // la cadena tal cual llegó (hasta 8 certificados)
     int cv_ok;                                    // 1: el servidor demostró tener la clave del certificado
     i64 now;                                      // hora real (para las fechas de la cadena; 0 si no se sabe)
     char err[96];

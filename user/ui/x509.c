@@ -224,28 +224,40 @@ static int by_root(const struct x509 *c) {
     }
     return -1;
 }
-// La cadena que mandó el servidor, de la web hacia arriba: cada certificado firmado por el siguiente
-// (los de en medio, autoridades) hasta llegar a uno que firma una raíz de confianza. Lo que el servidor
-// mande de más por encima de ese punto (raíces viejas, firmas cruzadas caducadas) no cuenta.
+// La cadena que mandó el servidor, de la web hacia arriba. Como hacen los navegadores, no se fía del orden:
+// para cada certificado busca entre los demás el que tiene por nombre su emisor y lo firmó de verdad (hay
+// servidores que mandan el suyo dos veces, o las intermedias desordenadas). Sube así hasta uno que firma
+// una raíz de confianza. Lo que sobre (raíces viejas, firmas cruzadas caducadas, repetidos) no cuenta.
 void x509_chain(const u8 *buf, const int *off, const int *len, int n, i64 now, struct certinfo *ci) {
-    static struct x509 c[4]; ci->nchain = 0; ci->chain_ok = 1; ci->chain_err[0] = 0; ci->trusted = 0; ci->root[0] = 0;
-    for (int i = 0; i < n && i < 4; i++) {
-        if (!x509_parse(buf + off[i], len[i], &c[i])) break;      // uno ilegible: la cadena acaba aquí
-        x509_who(&c[i], ci->chain[i], 48); ci->nchain = i + 1;
-    }
-    if (!ci->nchain) { ci->chain_ok = -1; sset(ci->chain_err, 80, "No se puede leer el certificado"); return; }
-    for (int i = 0; i < ci->nchain; i++) {
-        if (i > 0 && now > 1700000000) {                         // fechas de los de arriba (el de la web lo mira web.c)
-            i64 a = cert_time(buf + off[i], len[i], 0), b = cert_time(buf + off[i], len[i], 1);
-            if ((b && now > b) || (a && now + 86400 < a)) { if (i >= 1) { ci->nchain = i; } break; }   // caducado: no se sigue subiendo
+    static struct x509 c[8]; int ok[8], np = 0, used[8] = {0}, path[8];
+    ci->nchain = 0; ci->chain_ok = 1; ci->chain_err[0] = 0; ci->trusted = 0; ci->root[0] = 0;
+    for (int i = 0; i < n && i < 8; i++) { ok[i] = x509_parse(buf + off[i], len[i], &c[i]); np = i + 1; }
+    if (!np || !ok[0]) { ci->chain_ok = -1; sset(ci->chain_err, 80, "No se puede leer el certificado"); return; }
+    int cur = 0; used[0] = 1; path[0] = 0; int k = 1;
+    for (;;) {
+        int r = by_root(&c[cur]);
+        if (r >= 0) { ci->trusted = 1; sset(ci->root, 48, r < NROOTS ? ROOTS[r].name : uroots[r - NROOTS].name); break; }
+        if (k >= 8) break;
+        int nxt = -1, named = 0;
+        for (int j = 0; j < np && nxt < 0; j++) {
+            if (used[j] || !ok[j]) continue;
+            if (c[j].subjectlen != c[cur].issuerlen) continue;
+            { int d = 0; for (int q = 0; q < c[j].subjectlen; q++) d |= c[j].subject[q] ^ c[cur].issuer[q]; if (d) continue; }
+            named = 1;
+            if (now > 1700000000) {                               // caducada o aún no válida: se busca otra
+                i64 a = cert_time(buf + off[j], len[j], 0), b = cert_time(buf + off[j], len[j], 1);
+                if ((b && now > b) || (a && now + 86400 < a)) continue;
+            }
+            if (!x509_signed_by(&c[cur], &c[j])) continue;
+            nxt = j;
         }
-        int r = by_root(&c[i]);
-        if (r >= 0) { ci->trusted = 1; ci->nchain = i + 1; sset(ci->root, 48, r < NROOTS ? ROOTS[r].name : uroots[r - NROOTS].name); return; }
-        if (i + 1 >= ci->nchain) break;
-        if (!x509_signed_by(&c[i], &c[i + 1])) {                 // el de arriba no firmó a este
-            if (i == 0) { ci->chain_ok = -1; sset(ci->chain_err, 80, "La firma de la cadena no cuadra"); return; }
-            ci->nchain = i + 1; break;                            // (por encima de la intermedia: certificados de más)
+        if (nxt < 0) {
+            if (cur == 0 && named) { ci->chain_ok = -1; sset(ci->chain_err, 80, "La firma de la cadena no cuadra"); }
+            break;
         }
-        if (!c[i + 1].is_ca) { ci->chain_ok = -2; sset(ci->chain_err, 80, "Un certificado intermedio no es una autoridad"); return; }
+        if (!c[nxt].is_ca) { ci->chain_ok = -2; sset(ci->chain_err, 80, "Un certificado intermedio no es una autoridad"); break; }
+        used[nxt] = 1; path[k++] = nxt; cur = nxt;
     }
+    for (int i = 0; i < k; i++) x509_who(&c[path[i]], ci->chain[i], 48);
+    ci->nchain = k;
 }

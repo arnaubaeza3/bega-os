@@ -495,7 +495,7 @@ static void handshake12(struct tls *t, const u8 *m, int n) {
     int type = m[0];
     if (type == 11 && !t->cert_seen) {                                  // Certificate (formato 1.2: sin extensiones)
         t->cert_seen = 1; t->ncert = 0; int used = 0, p = 7;
-        while (p + 3 <= n && t->ncert < 4) {
+        while (p + 3 <= n && t->ncert < 8) {
             int l = m[p] << 16 | m[p + 1] << 8 | m[p + 2]; if (p + 3 + l > n) break;
             if (used + l <= (int)sizeof t->chain) { tcpy(t->chain + used, m + p + 3, l); t->coff[t->ncert] = used; t->clen[t->ncert] = l; t->ncert++; used += l; }
             if (t->ncert == 1) x509_leaf(m + p + 3, l, &t->cert);
@@ -625,7 +625,7 @@ static void handshake_msg(struct tls *t, const u8 *m, int n) {
         if (type == 11 && !t->cert_seen) {                     // Certificate: guardar la cadena y leer el de la web
             t->cert_seen = 1; t->ncert = 0; int used = 0;
             if (n > 8) { int cl = m[4], p = 5 + cl + 3;
-                while (p + 3 <= n && t->ncert < 4) {
+                while (p + 3 <= n && t->ncert < 8) {
                     int l = m[p] << 16 | m[p + 1] << 8 | m[p + 2]; if (p + 3 + l > n) break;
                     if (used + l <= (int)sizeof t->chain) { tcpy(t->chain + used, m + p + 3, l); t->coff[t->ncert] = used; t->clen[t->ncert] = l; t->ncert++; used += l; }
                     if (t->ncert == 1) x509_leaf(m + p + 3, l, &t->cert);

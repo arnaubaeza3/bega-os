@@ -15,7 +15,7 @@ struct certinfo {
     int sanlen;
     i64 not_before, not_after;           // segundos desde 1970 (UTC)
     int nchain, chain_ok;                // cadena: cuántos certificados y si cuadra (1 sí, <0 no, 0 sin comprobar)
-    char chain[4][48];                   // quién es cada uno (CN u organización)
+    char chain[8][48];                   // quién es cada uno (CN u organización)
     char chain_err[80];
     int trusted;                         // 1: la cadena acaba en una autoridad raíz de confianza
     char keydesc[24];                    // «ECDSA P-256», «RSA 2048»...
