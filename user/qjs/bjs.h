@@ -22,6 +22,9 @@ void  bjs_set_url(const char *url);
 void  bjs_set_referrer(const char *r);
 void  bjs_set_viewport(int w, int h);           // tamaño de la ventana para innerWidth/innerHeight          // document.referrer de la próxima página
 int   bjs_active(void);
+void  bjs_set_boxes(const float *f, int n, int scroll);          // cajas reales para getBoundingClientRect y compañía
+int   bjs_pointer(const char *kind, int nid, int x, int y, int cid);   // ratón: "click", "move", "leave"
+void  bjs_exit_fs(void);
 void  bjs_page_end(void);                     // libera el JavaScript de la página
 // Lo que pide la página: navegar, avisos, peticiones de red, mensajes de la consola
 int   bjs_take_nav(char *url, int max);

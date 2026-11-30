@@ -26,6 +26,8 @@ const escA = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 let dirty = false, version = 0;
 function touch() { dirty = true; version++; }
 let clickId = 1; const clickMap = new Map();
+// Cajas reales: Bega maqueta la página y le devuelve al JS dónde ha quedado cada elemento (data-bega-n)
+let nidc = 0, nidMap = new Map(), boxes = new Map(), boxScroll = 0, fsEl = null;
 
 // ---------------- Eventos ----------------
 class Event_ {
@@ -207,7 +209,9 @@ class Element_ extends Node_ {
   closest(s) { const g = parseSel(s); for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (g.some(sel => matchSel(n, sel))) return n; return null; }
   // Tamaño aproximado (el JS no ve la maquetación de Bega): anchura del padre o la del estilo, altura del
   // estilo; html/body ocupan la ventana y un hijo único hereda la altura de su padre (los reproductores lo miden).
+  _rb() { return this._nid ? boxes.get(this._nid) : undefined; }
   _box() {
+    const rb = this._rb(); if (rb) return [rb[2], rb[3]];
     const vw = G.innerWidth || 1280, vh = G.innerHeight || 800;
     if (this === document.documentElement || this === document.body) return [vw, vh];
     const p = this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode._box() : [vw, vh];
@@ -219,11 +223,15 @@ class Element_ extends Node_ {
     if (h == null) { const kids = this.parentNode ? this.parentNode.childNodes.filter(c => c.nodeType === 1 && c.localName !== 'script' && c.localName !== 'style') : []; h = attrh > 0 ? attrh : kids.length === 1 && kids[0] === this ? p[1] : 20; }
     void st; return [Math.round(w), Math.round(h)];
   }
-  getBoundingClientRect() { const [w, h] = this._box(); return { x: 0, y: 0, top: 0, left: 0, right: w, bottom: h, width: w, height: h }; }
+  getBoundingClientRect() { const rb = this._rb(); if (rb) { const x = rb[0], y = rb[1] - boxScroll; return { x, y, top: y, left: x, right: x + rb[2], bottom: y + rb[3], width: rb[2], height: rb[3], toJSON() { return this; } }; }
+    const [w, h] = this._box(); return { x: 0, y: 0, top: 0, left: 0, right: w, bottom: h, width: w, height: h, toJSON() { return this; } }; }
   getClientRects() { return [this.getBoundingClientRect()]; }
   get offsetWidth() { return this._box()[0]; } get offsetHeight() { return this._box()[1]; } get clientWidth() { return this._box()[0]; } get clientHeight() { return this._box()[1]; }
-  get offsetTop() { return 0; } get offsetLeft() { return 0; } get offsetParent() { return this.parentElement; }
-  get scrollWidth() { return 800; } get scrollHeight() { return 20; } scrollTop = 0; scrollLeft = 0;
+  get offsetTop() { const a = this._rb(), p = this.parentElement && this.parentElement._rb && this.parentElement._rb(); return a ? Math.round(a[1] - (p ? p[1] : 0)) : 0; }
+  get offsetLeft() { const a = this._rb(), p = this.parentElement && this.parentElement._rb && this.parentElement._rb(); return a ? Math.round(a[0] - (p ? p[0] : 0)) : 0; }
+  get offsetParent() { return this.parentElement; }
+  get scrollWidth() { const b = this._box(); return b[0]; } get scrollHeight() { const b = this._box(); return b[1]; } scrollTop = 0; scrollLeft = 0;
+  requestFullscreen() { return enterFs(this); } webkitRequestFullscreen() { return enterFs(this); } webkitRequestFullScreen() { return enterFs(this); }
   scrollIntoView() {} scrollTo() {} scroll() {} focus() { document.activeElement = this; } blur() {}
   click() { const ev = new MouseEvent_('click', { bubbles: true, cancelable: true }); const ok = this.dispatchEvent(ev); if (ok) defaultAction(this); }
   animate() { return { finished: Promise.resolve(), cancel() {}, play() {}, pause() {}, onfinish: null }; }
@@ -424,6 +432,8 @@ function ser(n) {
   let s = '<' + n.localName;
   for (const a of n._attrs) s += ' ' + a[0] + '="' + escA(a[1]) + '"';
   if (n._cid) s += ' data-bega-click="' + n._cid + '"';
+  if (!n._nid) n._nid = ++nidc; nidMap.set(n._nid, n); s += ' data-bega-n="' + n._nid + '"';
+  if (n === fsEl) s += ' data-bega-fs=""';
   if (n.localName === 'input' && n._value !== undefined && !n.hasAttribute('value')) s += ' value="' + escA(n._value) + '"';
   s += '>';
   if (VOID.has(n.localName)) return s;
@@ -433,9 +443,12 @@ function ser(n) {
 
 // ---------------- document ----------------
 class Document_ extends Node_ {
-  constructor() { super(9, '#document'); this.readyState = 'loading'; this.activeElement = null; this._cookie = ''; this.visibilityState = 'visible'; this.hidden = false; this.characterSet = 'UTF-8'; this.compatMode = 'CSS1Compat'; this.referrer = B.referrer || ''; }
+  constructor() { super(9, '#document'); this.readyState = 'loading'; this.activeElement = null; this._cookie = ''; this.visibilityState = 'visible'; this.hidden = false; this.characterSet = 'UTF-8'; this.compatMode = 'CSS1Compat'; this.referrer = B.referrer || ''; this.fullscreenElement = null; this.webkitFullscreenElement = null; this.fullscreenEnabled = true; this.webkitFullscreenEnabled = true; }
+  exitFullscreen() { return exitFs(); } webkitExitFullscreen() { return exitFs(); } webkitCancelFullScreen() { return exitFs(); }
+  elementFromPoint(x, y) { let best = null, ba = 1e18; for (const [id, b] of boxes) { if (x >= b[0] && x < b[0] + b[2] && y + boxScroll >= b[1] && y + boxScroll < b[1] + b[3]) { const a = b[2] * b[3]; if (a <= ba) { const el = nidMap.get(id); if (el) { best = el; ba = a; } } } } return best || this.body; }
+  elementsFromPoint(x, y) { const e = this.elementFromPoint(x, y); const r = []; for (let n = e; n && n.nodeType === 1; n = n.parentNode) r.push(n); return r; }
   get documentElement() { return this.childNodes.find(c => c.nodeType === 1) || null; }
-  get head() { return this._find('head'); } get body() { return this._find('body'); }
+  get head() { return this._find('head'); } get body() { return this._fb || this._find('body'); }   // en un marco unido, el <body> del marco es su caja
   _find(t) { const h = this.documentElement; return h ? h.childNodes.find(c => c.localName === t) || null : null; }
   get title() { const t = this.querySelector('title'); return t ? t.textContent.trim() : ''; }
   set title(v) { let t = this.querySelector('title'); if (!t && this.head) { t = this.createElement('title'); this.head.appendChild(t); } if (t) t.textContent = v; }
@@ -462,7 +475,6 @@ class Document_ extends Node_ {
   writeln(...a) { this.write(...a, '\n'); }
   open() {} close() {}
   hasFocus() { return true; } execCommand() { return false; }
-  elementFromPoint() { return this.body; }
 }
 let document = new Document_(), curScript = null;
 
@@ -1026,6 +1038,7 @@ G.__bega_load = function (html) {
   if (!h || h.localName !== 'html') { const nh = new Element_('html'); const kids = document.childNodes.slice(); document.childNodes = []; for (const k of kids) { k.parentNode = null; nh.appendChild(k); } document.appendChild(nh); h = nh; }
   if (!document.head) { const hd = new Element_('head'); h.insertBefore(hd, h.firstChild); }
   if (!document.body) { const bd = new Element_('body'); for (const k of h.childNodes.slice()) if (k !== document.head) bd.appendChild(k); h.appendChild(bd); }
+  { const fb = document.querySelector('[data-bega-frame]'); if (fb) document._fb = fb; }   // página de Bega con un marco: el JS ve el marco como su página
   dirty = false;
   const scripts = [];
   for (const s of walk(document)) if (s.localName === 'script') {
@@ -1067,7 +1080,63 @@ G.__bega_tick = function (now) {
 };
 G.__bega_next = function () { let m = 1e15; for (const t of timers) if (t.at < m) m = t.at; return m; };
 G.__bega_dirty = function () { const d = dirty; dirty = false; return d; };
-G.__bega_html = function () { try { return ser(document); } catch (e) { try { console.error('No se pudo pasar la página a HTML: ' + e + (e && e.stack ? '\n' + e.stack : '')); } catch (e2) {} return undefined; } };
+G.__bega_html = function () { nidMap = new Map(); try { return ser(document); } catch (e) { try { console.error('No se pudo pasar la página a HTML: ' + e + (e && e.stack ? '\n' + e.stack : '')); } catch (e2) {} return undefined; } };
+G.__bega_boxes = function (ab, sy) {
+  const f = new Float32Array(ab); const m = new Map();
+  for (let i = 0; i + 4 < f.length; i += 5) m.set(f[i], [f[i + 1], f[i + 2], f[i + 3], f[i + 4]]);
+  boxes = m; boxScroll = sy || 0; G.scrollY = G.pageYOffset = boxScroll;
+  const fb = document._fb, b = fb && fb._nid && m.get(fb._nid);           // en un marco, la «ventana» es el marco
+  if (b && b[2] > 0 && (Math.round(b[2]) !== G.innerWidth || Math.round(b[3]) !== G.innerHeight)) {
+    G.innerWidth = G.outerWidth = B.vw = Math.round(b[2]); G.innerHeight = B.vh = Math.round(b[3]); G.outerHeight = G.innerHeight + 80;
+    addTimer(() => G.dispatchEvent(new Event_('resize')), 1, [], false);
+  }
+};
+// Ratón de verdad: el evento va al elemento más profundo bajo el puntero y sube por sus padres (como en Chrome)
+let hoverEl = null;
+function mev(type, el, x, y, extra) {
+  const E = type.startsWith('pointer') && G.PointerEvent ? G.PointerEvent : MouseEvent_;
+  const ev = new E(type, Object.assign({ bubbles: !(type === 'mouseenter' || type === 'mouseleave' || type === 'pointerenter' || type === 'pointerleave'), cancelable: true, clientX: x, clientY: y }, extra || {}));
+  ev.isTrusted = true; ev.pageX = x; ev.pageY = y + boxScroll; ev.screenX = x; ev.screenY = y; ev.offsetX = x; ev.offsetY = y; ev.buttons = extra && extra.buttons || 0; ev.view = G; ev.relatedTarget = extra && extra.relatedTarget || null;
+  if (type.startsWith('pointer')) { ev.pointerId = 1; ev.pointerType = 'mouse'; ev.isPrimary = true; }
+  el.dispatchEvent(ev); return ev;
+}
+function hoverTo(el, x, y) {
+  if (el === hoverEl) return;
+  const old = hoverEl; hoverEl = el;
+  const chain = n => { const a = []; for (; n && n.nodeType === 1; n = n.parentNode) a.push(n); return a; };
+  const oa = chain(old), na = chain(el);
+  if (old) { mev('pointerout', old, x, y, { relatedTarget: el }); mev('mouseout', old, x, y, { relatedTarget: el }); for (const n of oa) if (!na.includes(n)) { mev('pointerleave', n, x, y); mev('mouseleave', n, x, y); } }
+  if (el) { mev('pointerover', el, x, y, { relatedTarget: old }); mev('mouseover', el, x, y, { relatedTarget: old }); for (const n of na.slice().reverse()) if (!oa.includes(n)) { mev('pointerenter', n, x, y); mev('mouseenter', n, x, y); } }
+}
+G.__bega_pointer = function (kind, nid, x, y, cid) {
+  if (kind === 'leave') { hoverTo(null, x, y); return 0; }
+  let el = nidMap.get(nid) || (cid ? clickMap.get(cid) : null); if (!el) return 0;
+  if (kind === 'move') { hoverTo(el, x, y); mev('pointermove', el, x, y); mev('mousemove', el, x, y); return 0; }
+  hoverTo(el, x, y);
+  const pd = mev('pointerdown', el, x, y, { buttons: 1 }); const md = pd.defaultPrevented ? pd : mev('mousedown', el, x, y, { buttons: 1 });
+  if (!md.defaultPrevented && el.focus) { let f = el; while (f && f.nodeType === 1 && !/^(a|button|input|select|textarea)$/.test(f.localName) && !f.hasAttribute('tabindex')) f = f.parentNode; if (f && f.nodeType === 1) document.activeElement = f; }
+  mev('pointerup', el, x, y); mev('mouseup', el, x, y);
+  const ck = mev('click', el, x, y, { detail: 1 });
+  if (ck.defaultPrevented) return 1;
+  defaultAction(el); return 2;
+};
+// Pantalla completa: el elemento ocupa toda la ventana y Bega maximiza la ventana
+function fsEv(el) {                       // fullscreenchange: en el elemento y sube hasta document (una vez)
+  const t = el && el.parentNode ? el : document;
+  t.dispatchEvent(new Event_('fullscreenchange', { bubbles: true })); t.dispatchEvent(new Event_('webkitfullscreenchange', { bubbles: true }));
+}
+function enterFs(el) {
+  if (fsEl === el) return Promise.resolve();
+  fsEl = el; document.fullscreenElement = document.webkitFullscreenElement = document.webkitCurrentFullScreenElement = el; touch(); B.notify('\u0001fs:1');
+  addTimer(() => fsEv(el), 1, [], false); return Promise.resolve();
+}
+function exitFs() {
+  const el = fsEl; if (!el) return Promise.resolve();
+  fsEl = null; document.fullscreenElement = document.webkitFullscreenElement = document.webkitCurrentFullScreenElement = null; touch(); B.notify('\u0001fs:0');
+  addTimer(() => fsEv(el), 1, [], false);
+  return Promise.resolve();
+}
+G.__bega_exit_fs = function () { exitFs(); };
 G.__bega_click = function (id) {
   const el = clickMap.get(+id); if (!el) return;
   const ev = new MouseEvent_('click', { bubbles: true, cancelable: true });

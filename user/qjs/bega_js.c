@@ -350,6 +350,22 @@ void bjs_click(int id) {
     JSValue r = call_global(pctx, "__bega_click", 1, &a); JS_FreeValue(pctx, r);
     run_jobs(prt); deadline = 0;
 }
+void bjs_set_boxes(const float *f, int n, int scroll) {        // dónde ha quedado cada elemento (nid, x, y, w, h)
+    if (!pctx) return;
+    JSValue a[2] = { JS_NewArrayBufferCopy(pctx, (const uint8_t *)f, (size_t)n * sizeof(float)), JS_NewInt32(pctx, scroll) };
+    deadline = ui_mono_ns() + 2000000000ull;
+    JSValue r = call_global(pctx, "__bega_boxes", 2, a); JS_FreeValue(pctx, r); JS_FreeValue(pctx, a[0]);
+    deadline = 0;
+}
+int bjs_pointer(const char *kind, int nid, int x, int y, int cid) {   // 0 nada, 1 la página lo ha cancelado, 2 hecho
+    if (!pctx) return 0;
+    JSValue a[5] = { JS_NewString(pctx, kind), JS_NewInt32(pctx, nid), JS_NewInt32(pctx, x), JS_NewInt32(pctx, y), JS_NewInt32(pctx, cid) };
+    deadline = ui_mono_ns() + 2000000000ull;
+    JSValue r = call_global(pctx, "__bega_pointer", 5, a); int32_t v = 0; JS_ToInt32(pctx, &v, r); JS_FreeValue(pctx, r); JS_FreeValue(pctx, a[0]);
+    run_jobs(prt); deadline = 0;
+    return v;
+}
+void bjs_exit_fs(void) { if (!pctx) return; deadline = ui_mono_ns() + 2000000000ull; JSValue r = call_global(pctx, "__bega_exit_fs", 0, 0); JS_FreeValue(pctx, r); run_jobs(prt); deadline = 0; }
 void bjs_set_url(const char *url) {
     if (!pctx) return;
     JSValue g = JS_GetGlobalObject(pctx), b = JS_GetPropertyStr(pctx, g, "__bega");
