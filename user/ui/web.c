@@ -791,6 +791,7 @@ static void con_add(const char *s) {
     for (; s[k] && k < 178; k++) d[k] = s[k] == '\n' ? ' ' : s[k]; d[k] = 0;
     if (con_n < NCON) con_n++; else con_h = (con_h + 1) % NCON;
 }
+static int data_file(const char *name, int create);
 static int js_gen;                                  // cambia con cada página (descargas de scripts por adelantado)
 static void js_stop(void) {
     con_n = con_h = 0; js_gen++;
@@ -1715,6 +1716,7 @@ static void lists_init(void) {
     his = ui_alloc(sizeof(struct hent) * NHIS); marks = ui_alloc(sizeof(struct hent) * NMARK);
     tabs = ui_alloc(sizeof(struct tab) * NTABS); ntabs = 1; ctab = 0;
     list_load(".historial-web", his, &nhis, NHIS); list_load(".marcadores-web", marks, &nmarks, NMARK);
+    { int f = data_file(".youtube-bega", 0); struct fnode *n = f >= 0 ? fs_node(f) : 0; if (n && n->data && n->size) sites_yt_load(n->data, n->size); }   // lo visto en YouTube
 }
 static void copy_title(char *dst, const char *t) { int k = 0; for (; t[k] && k < 63; k++) dst[k] = (t[k] == '\t' || t[k] == '\n') ? ' ' : t[k]; dst[k] = 0; if (k == 63) { int c = 60; while (c > 0 && (dst[c] & 0xC0) == 0x80) c--; dst[c] = 0; ustrcat(dst, "...", 64); } }
 static void his_add(const char *url, const char *title) {   // lo más nuevo, primero; sin repetidos
@@ -1878,6 +1880,9 @@ static void go(const char *u0, int push) {
     stop_load(); W->redirects = 0;
     current_url(W->url); W->urllen = ustrlen(W->url);
     if (push) hist_push(W->url);
+    // YouTube sin historial: su portada viene vacía; Bega pide las tendencias y las enseña como inicio
+    if ((!ustrcmp_(W->host, "www.youtube.com") || !ustrcmp_(W->host, "youtube.com") || !ustrcmp_(W->host, "m.youtube.com")) && (!W->path[0] || !ustrcmp_(W->path, "/")) && !sites_yt_has())
+        ustrcpy(W->path, "/results?search_query=m%C3%BAsica&bega=inicio", sizeof W->path);
     start_load();
     wdamage();
 }
@@ -1975,7 +1980,14 @@ static void finish(void) {
     if (html && bl > 0) {                                    // vistas propias de Bega (buscador, YouTube)
         int cap = 768 * 1024; char *dst = (char *)img_arena_alloc((u64)cap);
         int m = dst ? site_transform(W->host, W->path, body, bl, dst, cap) : -1;
-        if (m > 0) { body = dst; bl = m; own_view = 1; }
+        if (m > 0) {
+            body = dst; bl = m; own_view = 1;
+            if (has_sub(W->path, "bega=inicio")) { ustrcpy(W->path, "/", sizeof W->path); current_url(W->url); W->urllen = ustrlen(W->url); if (W->nhist) ustrcpy(W->hist[W->nhist - 1], W->url, 300); }
+            if (has_sub(W->host, "youtube.com") && (pfx(W->path, "/watch") || pfx(W->path, "/shorts/"))) {   // guardar lo visto
+                static char yb[16000]; int n = sites_yt_save(yb, sizeof yb);
+                int f = data_file(".youtube-bega", 1); if (f >= 0 && n > 0) { fs_write(f, yb, n, 0); fs_mark_dirty(); }
+            }
+        }
     }
     if (html && bl > 0 && W->redirects < 8) {              // redirección con <meta refresh>
         char mr[300];
@@ -2821,6 +2833,8 @@ static void tb_button(Surf *s, int x, int y, int kind, int enabled) {
            fill(s, x + 18, y + 7, 7, 6, C_PANEL); fill(s, x + 19, y + 8, 6, 2, c); fill(s, x + 23, y + 8, 2, 6, c); }
 }
 
+static void vbar_draw(Surf *s, int x, int vy0);
+static int vbar_click(int x, int y);
 static void webi_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     (void)w;
     if (!W) return;
@@ -2835,7 +2849,7 @@ static void webi_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         else {
             if (RM) {
                 if (rm_laid_w && ww != rm_laid_w && !rm_hold) { int sc = W->scroll; rm_render(0, 0, 1); W->scroll = sc; clamp_scroll(); }   // ventana con otro ancho
-                if (!rm_hold) rp_draw(s, x, vy0, W->scroll, hh - TOOL_H, W->hover, rm_focus, (bega_time() / 500000000) & 1 ? 1 : 1);
+                if (!rm_hold) { rp_draw(s, x, vy0, W->scroll, hh - TOOL_H, W->hover, rm_focus, (bega_time() / 500000000) & 1 ? 1 : 1); vbar_draw(s, x, vy0); }
                 dd_draw(s, x, y);
                 dl_draw(s, x, y, ww, hh);
             } else {
@@ -3216,6 +3230,7 @@ static void webi_click(struct win *w, int x, int y) {
         if (dd_click(x, y)) return;
         int node = -1; int l = rp_hit(x, y - TOOL_H, W->scroll, &node);
         int js_done = 0;
+        if (J.active && J.ready && vbar_click(x, y - TOOL_H)) { damage_win(w); return; }   // controles de Bega del vídeo
         if (J.active && J.ready) {                                      // el ratón, para el JavaScript de la página
             int jn = js_node_at(x, y - TOOL_H);
             if (jn >= 0) {
@@ -3279,6 +3294,65 @@ static void webi_click(struct win *w, int x, int y) {
 // ---- Lo que hay bajo el ratón: cajas que se desplazan, :hover y desplegables ----
 #define S(x_) (&R.cs[R.n[x_].st])
 static int mouse_x = -1, mouse_y = -1, hover_node = -1; static u64 hover_t;
+// ---- Controles de Bega para los vídeos por streaming (por si los de la web no se ven) ----
+// Al pasar el ratón por encima de un vídeo MSE (YouTube...), abajo aparece una barra: reproducir/pausa,
+// tiempo, barra de progreso (se puede pulsar para saltar) y pantalla completa. Todo se le pide al
+// JavaScript de la página (video.play(), currentTime...), así la web se entera y pide los datos que falten.
+static int vbar_on, vbar_x, vbar_y, vbar_w, vbar_h;     // rectángulo del vídeo en la ventana (sin la barra de herramientas)
+#define VBAR_H 44
+static void vbar_draw(Surf *s, int x, int vy0) {
+    if (!vbar_on || !M.on) return;
+    int bx = x + vbar_x, by = vy0 + vbar_y + vbar_h - VBAR_H, bw = vbar_w;
+    for (int i = 0; i < VBAR_H; i++) rrect(s, bx, by + i, bw, 1, 0, 0x000000, 40 + i * 140 / VBAR_H);
+    double o[10]; web_media_state(o);
+    int paused = o[1] > 0, cx = bx + 14, cy = by + VBAR_H / 2 + 2;
+    if (paused) { for (int k = 0; k < 14; k++) { int h = 16 - k * 16 / 14; fill(s, cx + k, cy - h / 2, 1, h, 0xFFFFFF); } }
+    else { fill(s, cx + 1, cy - 8, 5, 16, 0xFFFFFF); fill(s, cx + 10, cy - 8, 5, 16, 0xFFFFFF); }
+    char b[48], nb[16]; int a = (int)o[0], z = (int)o[6]; b[0] = 0;
+    ustrcat(b, itoa_u(nb, (u64)(a / 60)), 48); ustrcat(b, a % 60 < 10 ? ":0" : ":", 48); ustrcat(b, itoa_u(nb, (u64)(a % 60)), 48);
+    if (z > 0 && z < 2000000) { ustrcat(b, " / ", 48); ustrcat(b, itoa_u(nb, (u64)(z / 60)), 48); ustrcat(b, z % 60 < 10 ? ":0" : ":", 48); ustrcat(b, itoa_u(nb, (u64)(z % 60)), 48); }
+    text(s, &F16, cx + 28, cy - 9, b, 0xFFFFFF);
+    int p0 = cx + 36 + text_w(&F16, b) + 12, p1 = bx + bw - 54;
+    if (p1 - p0 > 40 && z > 0) {
+        rrect(s, p0, cy - 2, p1 - p0, 4, 2, 0xFFFFFF, 90);
+        int f = (int)((long)(p1 - p0) * (a > z ? z : a) / z);
+        rrect(s, p0, cy - 2, f > 2 ? f : 2, 4, 2, 0xFF0033, 255);
+        rrect(s, p0 + f - 6, cy - 6, 12, 12, 6, 0xFF0033, 255);
+    }
+    int fx = bx + bw - 36;                                           // pantalla completa: cuatro esquinas
+    fill(s, fx, cy - 8, 6, 2, 0xFFFFFF); fill(s, fx, cy - 8, 2, 6, 0xFFFFFF); fill(s, fx + 12, cy - 8, 6, 2, 0xFFFFFF); fill(s, fx + 16, cy - 8, 2, 6, 0xFFFFFF);
+    fill(s, fx, cy + 6, 6, 2, 0xFFFFFF); fill(s, fx, cy + 2, 2, 6, 0xFFFFFF); fill(s, fx + 12, cy + 6, 6, 2, 0xFFFFFF); fill(s, fx + 16, cy + 2, 2, 6, 0xFFFFFF);
+}
+static void vbar_hover(int x, int y) {                // y sin la barra de herramientas
+    int on = 0;
+    if (M.on) {
+        int nd = M.node; if (nd < 0 || nd >= R.nn || !is_mse_node(nd)) { nd = -1; for (int i = 0; i < R.nn; i++) if (is_mse_node(i)) { nd = i; break; } M.node = nd; }
+        int rx, ry, rw, rh;
+        if (nd >= 0 && web_node_rect(nd, &rx, &ry, &rw, &rh) && rw > 160 && rh > 90 && x >= rx && x < rx + rw && y >= ry && y < ry + rh) { on = 1; vbar_x = rx; vbar_y = ry; vbar_w = rw; vbar_h = rh; }
+    }
+    if (on != vbar_on && W && W->w) { vbar_on = on; damage(W->w->x + vbar_x, W->w->y + 38 + TOOL_H + vbar_y + vbar_h - VBAR_H - 2, vbar_w + 2, VBAR_H + 4); }
+    vbar_on = on;
+}
+static int vbar_click(int x, int y) {                 // 1 si el clic era de la barra
+    if (!vbar_on || !M.on || y < vbar_y + vbar_h - VBAR_H || y >= vbar_y + vbar_h || x < vbar_x || x >= vbar_x + vbar_w) return 0;
+    char o[64]; int cx = vbar_x + 14;
+    const char *pick = "(document.querySelector('video[src^=\"blob:bega-mse\"]')||document.querySelector('video'))";
+    char js[600];
+    if (x < cx + 24) { ustrcpy(js, "(function(v){if(!v)return;if(v.paused)v.play();else v.pause();})", 600); ustrcat(js, "(", 600); ustrcat(js, pick, 600); ustrcat(js, ")", 600); }
+    else if (x >= vbar_x + vbar_w - 44) { ustrcpy(js, "(function(v){if(!v)return;if(document.fullscreenElement){document.exitFullscreen();return;}var p=v.closest('.html5-video-player')||v.parentNode;(p||v).requestFullscreen();})(", 600); ustrcat(js, pick, 600); ustrcat(js, ")", 600); }
+    else {                                             // saltar en la barra de progreso
+        double st[10]; web_media_state(st); int z = (int)st[6]; if (z <= 0) return 1;
+        char b[48], nb[16]; int a = (int)st[0]; b[0] = 0;
+        ustrcat(b, itoa_u(nb, (u64)(a / 60)), 48); ustrcat(b, a % 60 < 10 ? ":0" : ":", 48); ustrcat(b, itoa_u(nb, (u64)(a % 60)), 48);
+        ustrcat(b, " / ", 48); ustrcat(b, itoa_u(nb, (u64)(z / 60)), 48); ustrcat(b, z % 60 < 10 ? ":0" : ":", 48); ustrcat(b, itoa_u(nb, (u64)(z % 60)), 48);
+        int p0 = cx + 36 + text_w(&F16, b) + 12, p1 = vbar_x + vbar_w - 54; if (p1 <= p0) return 1;
+        int t = (int)((long)z * (x - p0) / (p1 - p0)); if (t < 0) t = 0; if (t > z - 1) t = z - 1;
+        ustrcpy(js, "(function(v){if(v)v.currentTime=", 600); ustrcat(js, itoa_u(nb, (u64)t), 600); ustrcat(js, ";})(", 600); ustrcat(js, pick, 600); ustrcat(js, ")", 600);
+    }
+    bjs_page_eval(js, o, sizeof o); J.relayout = 1; J.last_layout = 0; wdamage();
+    return 1;
+}
+
 static void node_abs(int n, float *ax, float *ay) {           // posición en la página
     float x = 0, y = 0;
     for (int p = n; p >= 0; p = R.n[p].parent) { x += R.n[p].x; y += R.n[p].y; int q = R.n[p].parent; if (q >= 0 && R.n[q].st >= 0 && S(q)->ovf == O_SCROLL) y -= R.n[q].scy; }
@@ -3374,6 +3448,7 @@ static void webi_hover(struct win *w, int x, int y) {
     mouse_x = x; mouse_y = y;
     if (dd_node >= 0) { int dx, dy, dw, dh; dd_geom(&dx, &dy, &dw, &dh); int hl = x >= dx && x < dx + dw && y >= dy + 4 ? (y - dy - 4) / 28 : -1; if (hl >= dd_n) hl = -1; if (hl != dd_hl) { dd_hl = hl; wdamage(); } return; }
     if (RM && !W->home) hover_update();
+    if (RM && !W->home && y >= TOOL_H) vbar_hover(x, y - TOOL_H);
     if (RM && !W->home && J.active && J.ready && y >= TOOL_H) {            // mousemove para la página (como mucho ~12 veces por segundo)
         static u64 last_mv; static int last_n = -2; u64 t = bega_time() / 1000000;
         int jn = js_node_at(x, y - TOOL_H);

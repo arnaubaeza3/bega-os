@@ -240,8 +240,37 @@ static void yt_initial(struct sb *b, const char *name) {          // la letra de
     if (name[0]) { c[k++] = name[0]; if ((unsigned char)name[0] >= 0xC0) while (k < 4 && ((unsigned char)name[k] & 0xC0) == 0x80) { c[k] = name[k]; k++; } c[k] = 0; }
     put_esc(b, c);
 }
+// Vídeos relacionados (columna de la derecha): formato nuevo (lockupViewModel) y antiguo (compactVideoRenderer)
+#define NREL 40
+static char last_watch[16], last_rel[NREL][16]; static int last_watch_n;
+static struct { char id[16], title[200], ch[80], meta[80]; } wl[12]; static int nwl;     // vistos recientemente
+static void mcpy_(void *d, const void *s, int n) { char *a = d; const char *c = s; while (n-- > 0) *a++ = *c++; }
+static void wl_add(const char *id, const char *t, const char *c, const char *m) {
+    int j = 0; for (int i = 0; i < nwl; i++) if (!(has(wl[i].id, id) && slen_(wl[i].id) == slen_(id))) { if (j != i) mcpy_(&wl[j], &wl[i], sizeof wl[0]); j++; }
+    nwl = j; if (nwl == 12) nwl--;
+    for (int i = nwl; i > 0; i--) mcpy_(&wl[i], &wl[i - 1], sizeof wl[0]);
+    struct sb a = { wl[0].id, 0, 16 }; put(&a, id); struct sb bt = { wl[0].title, 0, 200 }; put(&bt, t); struct sb c2 = { wl[0].ch, 0, 80 }; put(&c2, c); struct sb d = { wl[0].meta, 0, 80 }; put(&d, m); nwl++;
+}
+static struct { char id[16], title[200], ch[80], meta[80], len[16]; } rel[NREL]; static int nrel;
+static int yt_collect(const char *h, int n, const char *key, int keyl);
+static void yt_related(const char *h, int n);
+static void yt_card(struct sb *b, const char *id, const char *title, const char *ch, const char *meta, const char *len, int small);
 static int yt_results(const char *path, const char *h, int n, struct sb *b) {
     char q[200]; qparam(path, "search_query", q, sizeof q);
+    char bh[16] = ""; qparam(path, "bega", bh, sizeof bh);
+    int as_home = bh[0] == 'i';                                    // inicio sin historial: tendencias
+    if (as_home) {
+        head(b, "YouTube", YT_CSS); yt_header(b, ""); yt_chips(b, "");
+        put(b, "<div class=\"sec\">Para empezar</div><div class=\"grid\">");
+        static char saved[sizeof rel]; int savedn = nrel; mcpy_(saved, rel, sizeof rel); nrel = 0;
+        yt_collect(h, n, "\"videoRenderer\":{\"videoId\":\"", 28); yt_related(h, n);
+        for (int j = 0; j < nrel; j++) { yt_card(b, rel[j].id, rel[j].title, rel[j].ch, rel[j].meta, rel[j].len, 0); yt_remember(rel[j].id, rel[j].title, rel[j].ch, rel[j].meta); }
+        int got = nrel; mcpy_(rel, saved, sizeof rel); nrel = savedn;
+        put(b, "</div>");
+        if (!got) put(b, "<div class=\"empty\"><div class=\"hello\">Busca algo para empezar</div>Escribe arriba o toca un tema.</div>");
+        put(b, "<p class=\"foot\">Vista de YouTube de Bega: sin anuncios ni rastreadores.</p></body></html>");
+        return b->n;
+    }
     char t[220]; t[0] = 0; { struct sb tb = { t, 0, 220 }; put(&tb, q); put(&tb, " - YouTube"); }
     head(b, t, YT_CSS); yt_header(b, q); yt_chips(b, q); put(b, "<div class=\"grid\">");
     int i = 0, cnt = 0;
@@ -268,23 +297,17 @@ static int yt_results(const char *path, const char *h, int n, struct sb *b) {
         char meta[120]; struct sb mb = { meta, 0, 120 }; put(&mb, views); if (when[0]) { put(&mb, " · "); put(&mb, when); } if (len[0]) { put(&mb, " · "); put(&mb, len); }
         yt_remember(id, title, ch, meta);
     }
+    if (cnt < 6) {                                               // formato nuevo (lockupViewModel)
+        static char saved[sizeof rel]; int savedn = nrel; mcpy_(saved, rel, sizeof rel);
+        nrel = 0; yt_related(h, n);
+        for (int j = 0; j < nrel; j++) { yt_card(b, rel[j].id, rel[j].title, rel[j].ch, rel[j].meta, rel[j].len, 0); yt_remember(rel[j].id, rel[j].title, rel[j].ch, rel[j].meta); cnt++; }
+        mcpy_(rel, saved, sizeof rel); nrel = savedn;
+    }
     put(b, "</div>");
     if (!cnt) put(b, "<div class=\"empty\">YouTube no ha devuelto vídeos para esta búsqueda.</div>");
     put(b, "<p class=\"foot\">Vista de YouTube de Bega: sin anuncios ni rastreadores.</p></body></html>");
     return b->n;
 }
-// Vídeos relacionados (columna de la derecha): formato nuevo (lockupViewModel) y antiguo (compactVideoRenderer)
-#define NREL 20
-static char last_watch[16], last_rel[20][16]; static int last_watch_n;
-static struct { char id[16], title[200], ch[80], meta[80]; } wl[12]; static int nwl;     // vistos recientemente
-static void mcpy_(void *d, const void *s, int n) { char *a = d; const char *c = s; while (n-- > 0) *a++ = *c++; }
-static void wl_add(const char *id, const char *t, const char *c, const char *m) {
-    int j = 0; for (int i = 0; i < nwl; i++) if (!(has(wl[i].id, id) && slen_(wl[i].id) == slen_(id))) { if (j != i) mcpy_(&wl[j], &wl[i], sizeof wl[0]); j++; }
-    nwl = j; if (nwl == 12) nwl--;
-    for (int i = nwl; i > 0; i--) mcpy_(&wl[i], &wl[i - 1], sizeof wl[0]);
-    struct sb a = { wl[0].id, 0, 16 }; put(&a, id); struct sb bt = { wl[0].title, 0, 200 }; put(&bt, t); struct sb c2 = { wl[0].ch, 0, 80 }; put(&c2, c); struct sb d = { wl[0].meta, 0, 80 }; put(&d, m); nwl++;
-}
-static struct { char id[16], title[200], ch[80], meta[80], len[16]; } rel[NREL]; static int nrel;
 static void rel_add(const char *id, const char *t, const char *c, const char *m, const char *l) {
     if (nrel >= NREL || !id[0] || !t[0]) return;
     for (int i = 0; i < nrel; i++) if (has(rel[i].id, id) && slen_(rel[i].id) == slen_(id)) return;
@@ -292,8 +315,7 @@ static void rel_add(const char *id, const char *t, const char *c, const char *m,
     struct sb c2 = { rel[nrel].ch, 0, 80 }; put(&c2, c); struct sb d = { rel[nrel].meta, 0, 80 }; put(&d, m); struct sb e = { rel[nrel].len, 0, 16 }; put(&e, l);
     nrel++;
 }
-static void yt_related(const char *h, int n) {
-    nrel = 0;
+static void yt_related(const char *h, int n) {                       // añade a rel[] (no lo vacía)
     int i = 0;
     while (nrel < NREL && (i = find(h, n, i, "\"lockupViewModel\":{")) >= 0) {
         int end = find(h, n, i + 18, "\"lockupViewModel\":{"); if (end < 0) end = i + 30000 < n ? i + 30000 : n;
@@ -363,7 +385,7 @@ static int yt_watch(const char *path, const char *h, int n, struct sb *b) {
         if (a >= 0 && e > a) strip_tags(h + a + 7, e - a - 7, title, sizeof title);
         if (!title[0]) { struct sb tb = { title, 0, 300 }; put(&tb, "Vídeo de YouTube"); }
     }
-    yt_related(h, n);
+    nrel = 0; yt_related(h, n);
     head(b, title, YT_CSS); yt_header(b, ""); put(b, "<div class=\"wp\"><div class=\"main\">");
     // El reproductor oficial de YouTube (la página /embed) va en un marco: Bega lo une con esta página y
     // ejecuta su JavaScript. Mientras llega (o si no se puede), se ve la miniatura y se puede abrir aparte.
@@ -405,6 +427,68 @@ static int yt_watch(const char *path, const char *h, int n, struct sb *b) {
     if (id[0]) { last_watch_n = 0; for (int i = 0; i < nrel && i < NREL; i++) { struct sb x = { last_rel[i], 0, 16 }; put(&x, rel[i].id); last_watch_n++; } struct sb y = { last_watch, 0, 16 }; put(&y, id); }
     return b->n;
 }
+// Cualquier otra página de YouTube (canales, listas, vídeos de un canal, shorts...): una cuadrícula con los vídeos que traiga
+static int yt_collect(const char *h, int n, const char *key, int keyl) {   // videoRenderer y parecidos -> rel[]
+    int i = 0;
+    while (nrel < NREL && (i = find(h, n, i, key)) >= 0) {
+        char id[16] = "", t[200] = "", c[80] = "", v[60] = "", w[40] = "", l[16] = "", m[80] = "";
+        int p = json_str(h, n, i + keyl, id, sizeof id);
+        int end = find(h, n, p, key); if (end < 0) end = p + 20000 < n ? p + 20000 : n;
+        json_text_after(h, n, p, end, "\"title\":{", t, sizeof t);
+        if (!t[0]) json_text_after(h, n, p, end, "\"headline\":{", t, sizeof t);
+        json_text_after(h, n, p, end, "\"ownerText\":{", c, sizeof c);
+        if (!c[0]) json_text_after(h, n, p, end, "\"shortBylineText\":{", c, sizeof c);
+        json_text_after(h, n, p, end, "\"viewCountText\":{", v, sizeof v);
+        if (!v[0]) json_text_after(h, n, p, end, "\"shortViewCountText\":{", v, sizeof v);
+        json_text_after(h, n, p, end, "\"publishedTimeText\":{", w, sizeof w);
+        json_text_after(h, n, p, end, "\"lengthText\":{", l, sizeof l);
+        { struct sb x = { m, 0, 80 }; put(&x, v); if (w[0]) { if (v[0]) put(&x, " · "); put(&x, w); } }
+        rel_add(id, t, c, m, l); i = p;
+    }
+    return nrel;
+}
+static int yt_list(const char *path, const char *h, int n, struct sb *b) {
+    char title[200] = "";
+    int k = find(h, n, 0, "\"channelMetadataRenderer\":{\"title\":\"");
+    if (k >= 0) json_str(h, n, k + 36, title, sizeof title);
+    if (!title[0] && (k = find(h, n, 0, "<title>")) >= 0) { int e = find(h, n, k, "</title>"); if (e > k) strip_tags(h + k + 7, e - k - 7, title, sizeof title); }
+    if (!title[0]) { struct sb tb = { title, 0, 200 }; put(&tb, "YouTube"); }
+    static char saved[sizeof rel]; int savedn = nrel; mcpy_(saved, rel, sizeof rel);
+    nrel = 0;
+    yt_collect(h, n, "\"videoRenderer\":{\"videoId\":\"", 28);
+    yt_collect(h, n, "\"gridVideoRenderer\":{\"videoId\":\"", 32);
+    yt_collect(h, n, "\"playlistVideoRenderer\":{\"videoId\":\"", 36);
+    yt_collect(h, n, "\"reelItemRenderer\":{\"videoId\":\"", 31);
+    yt_related(h, n);                      // (añade también los «lockup» del formato nuevo)
+    head(b, title, YT_CSS); yt_header(b, ""); 
+    put(b, "<div class=\"sec\">"); put_esc(b, title); put(b, "</div><div class=\"grid\">");
+    for (int i = 0; i < nrel; i++) { yt_card(b, rel[i].id, rel[i].title, rel[i].ch, rel[i].meta, rel[i].len, 0); yt_remember(rel[i].id, rel[i].title, rel[i].ch, rel[i].meta); }
+    put(b, "</div>");
+    if (!nrel) put(b, "<div class=\"empty\">Esta página de YouTube no trae vídeos que Bega sepa leer.</div>");
+    put(b, "<p class=\"foot\">Vista de YouTube de Bega: sin anuncios ni rastreadores.</p></body></html>");
+    mcpy_(rel, saved, sizeof rel); nrel = savedn;
+    (void)path;
+    return b->n;
+}
+// Lo visto y los recomendados se guardan (web.c los escribe en un archivo) para que el inicio no salga vacío
+int sites_yt_save(char *out, int max) {
+    struct sb b = { out, 0, max }; out[0] = 0;
+    for (int i = 0; i < nwl; i++) { put(&b, "W\t"); put(&b, wl[i].id); put(&b, "\t"); put(&b, wl[i].title); put(&b, "\t"); put(&b, wl[i].ch); put(&b, "\n"); }
+    for (int i = 0; i < nrel; i++) { put(&b, "R\t"); put(&b, rel[i].id); put(&b, "\t"); put(&b, rel[i].title); put(&b, "\t"); put(&b, rel[i].ch); put(&b, "\t"); put(&b, rel[i].meta); put(&b, "\t"); put(&b, rel[i].len); put(&b, "\n"); }
+    return b.n;
+}
+void sites_yt_load(const char *s, int n) {
+    int i = 0; nwl = 0; int nr = 0;
+    while (i < n) {
+        char f[6][200]; int nf = 0, k = 0; f[0][0] = 0;
+        while (i < n && s[i] != '\n') { if (s[i] == '\t') { f[nf][k] = 0; if (nf < 5) nf++; k = 0; } else if (k < 198) f[nf][k++] = s[i]; i++; }
+        f[nf][k] = 0; i++;
+        if (f[0][0] == 'W' && nf >= 3 && nwl < 12) { struct sb a = { wl[nwl].id, 0, 16 }; put(&a, f[1]); struct sb c = { wl[nwl].title, 0, 200 }; put(&c, f[2]); struct sb d = { wl[nwl].ch, 0, 80 }; put(&d, f[3]); wl[nwl].meta[0] = 0; nwl++; }
+        if (f[0][0] == 'R' && nf >= 5 && nr < NREL) { nrel = nr; rel_add(f[1], f[2], f[3], f[4], f[5]); nr = nrel; }
+    }
+    nrel = nr;
+}
+int sites_yt_has(void) { return nwl > 0 || nrel > 0; }
 static int yt_home(const char *h, int n, struct sb *b) {
     head(b, "YouTube", YT_CSS); yt_header(b, ""); yt_chips(b, "");
     int any = 0;
@@ -471,6 +555,12 @@ int site_transform(const char *host, const char *path, const char *body, int bl,
         if (pfx_(path, "/results")) return yt_results(path, body, bl, &b);
         if (pfx_(path, "/watch")) return yt_watch(path, body, bl, &b);
         if (path[0] == 0 || !slen_(path) || (path[0] == '/' && (path[1] == 0 || path[1] == '?'))) return yt_home(body, bl, &b);
+        if (pfx_(path, "/shorts/")) {                               // un short: como un vídeo normal
+            char w[60] = "/watch?v="; int k = 9; for (int i = 8; path[i] && path[i] != '?' && path[i] != '/' && k < 40; i++) w[k++] = path[i]; w[k] = 0;
+            return yt_watch(w, body, bl, &b);
+        }
+        if (pfx_(path, "/@") || pfx_(path, "/channel/") || pfx_(path, "/c/") || pfx_(path, "/user/") || pfx_(path, "/playlist") || pfx_(path, "/feed/") || pfx_(path, "/hashtag/"))
+            return yt_list(path, body, bl, &b);
     }
     return -1;
 }
