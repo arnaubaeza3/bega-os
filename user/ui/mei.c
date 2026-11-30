@@ -376,6 +376,10 @@ static int actions(const char *q, char *out, int max) {
         ui_set_access(c, m, k); return 1;
     }
     if (has(q, "fondo") && (has(q, "dinamico") || has(q, "segun la hora") || has(q, "cielo"))) { extern void ui_set_wallpaper(int); ui_set_wallpaper(6); ustrcpy(out, "Fondo dinámico puesto: cambia de color con la hora del día.", max); return 1; }
+    if (has(q, "brillo")) { extern int ui_bright; void ui_set_bright(int); int v = -1;
+        for (const char *c = q; *c; c++) if (*c >= '0' && *c <= '9') { v = 0; while (*c >= '0' && *c <= '9') v = v * 10 + (*c++ - '0'); break; }
+        if (v < 0) v = has(q, "sube") || has(q, "mas") || has(q, "más") || has(q, "aumenta") ? ui_bright + 20 : has(q, "baja") || has(q, "menos") || has(q, "reduce") ? ui_bright - 20 : has(q, "maximo") || has(q, "máximo") ? 100 : -1;
+        if (v >= 0) { ui_set_bright(v); char n[8]; ustrcpy(out, "Brillo al ", max); ustrcat(out, itoa_u(n, (u64)ui_bright), max); ustrcat(out, " %.", max); return 1; } }
     if ((has(q, "copia de seguridad") || has(q, "copia de mis archivos") || has(q, "haz una copia")) && !has(q, "restaura")) {
         if (!fs_backup_slots()) { ustrcpy(out, "Para hacer copias hace falta un disco en Bega.", max); return 1; }
         ustrcpy(out, fs_backup_make(-1) ? "No he podido hacer la copia." : "Copia de seguridad hecha. Las tienes en «Copias».", max); return 1; }

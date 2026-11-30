@@ -1067,9 +1067,29 @@ static void night_tint(Surf *s, int x0, int y0, int x1, int y1) {
 }
 // ---- Centro de control (clic en el reloj del dock) ----
 static int ccen, cc_vol = 80, cc_mute, cc_drag;
-#define CC_W 380
+#define CC_W 400
+int ui_bright = 100;                                          // brillo (atenuado por programa): 20-100
+void ui_set_bright(int v) { if (v < 20) v = 20; if (v > 100) v = 100; ui_bright = v; if (state == ST_DESKTOP) cfg_set("brillo", v); damage_all(); }
+static char cc_open[64];                                      // grupo de avisos desplegado
+#define CC_TOP 432                                            // donde empiezan los avisos
+// Avisos agrupados por su título (la app que avisa): los grupos van del más nuevo al más viejo
+#define CC_NG 8
+static int cc_ng, cc_gn[CC_NG], cc_gi[CC_NG][NNOT];
+static void cc_groups(void) {
+    cc_ng = 0;
+    for (int i = 0; i < nnot && i < NNOT; i++) {
+        int g = 0; while (g < cc_ng && ustrcmp_(nots[cc_gi[g][0]].t, nots[i].t)) g++;
+        if (g == cc_ng) { if (cc_ng == CC_NG) continue; cc_gn[cc_ng++] = 0; }
+        cc_gi[g][cc_gn[g]++] = i;
+    }
+}
+static int cc_gh(int g) { int open = cc_gn[g] > 1 && !ustrcmp_(cc_open, nots[cc_gi[g][0]].t); return open ? 40 + cc_gn[g] * 50 : 62 + (cc_gn[g] > 1 ? 8 : 0); }
 static void cc_rect(int *x, int *y, int *h) {
-    *h = 370 + (nnot ? (nnot < 5 ? nnot : 5) * 58 : 46);
+    cc_groups();
+    int nh = 0; for (int g = 0; g < cc_ng; g++) nh += cc_gh(g) + 8;
+    if (!cc_ng) nh = 40;
+    *h = CC_TOP + nh + 8;
+    if (*h > screen_h - ISLA_H - 60) *h = screen_h - ISLA_H - 60;
     *x = isla_x + isla_w - CC_W; if (*x + CC_W > screen_w - 10) *x = screen_w - 10 - CC_W; if (*x < 10) *x = 10;
     *y = isla_y - 12 - *h;
 }
@@ -1118,53 +1138,124 @@ static int sw_step(int mod, int back) {                       // otra pulsación
     sw_damage(); return 1;
 }
 static void sw_finish(int go) { if (!sw_on) return; sw_damage(); sw_on = 0; if (go && sw_sel < sw_n) win_open(sw_list[sw_sel]); }
+static void cc_tile(Surf *s, int x, int y, int w, const char *t, const char *sub, int on);
+static void cc_round(Surf *s, int cx, int cy, int kind, int on, const char *label) {   // botón redondo con su dibujo
+    u32 bg = on ? C_TXT : C_PANEL2, fg = on ? C_BG : C_TXT;
+    rrect(s, cx - 24, cy - 24, 48, 48, 24, bg, 255);
+    switch (kind) {
+    case 0: for (int i = 0; i < 4; i++) rrect(s, cx - 10 + (i & 1) * 11, cy - 10 + (i >> 1) * 11, 9, 9, 2, fg, 255); break;        // escritorios
+    case 1: rrect(s, cx - 11, cy - 10, 10, 20, 3, fg, 255); rrect(s, cx + 1, cy - 10, 10, 9, 3, fg, 255); rrect(s, cx + 1, cy + 1, 10, 9, 3, fg, 255); break;   // widgets
+    case 2: rrect_line(s, cx - 10, cy - 10, 20, 20, 10, fg, 255); for (int k = 0; k < 20; k++) { int hw = k < 10 ? k : 19 - k; int r2 = 100 - (k - 10) * (k - 10); int w2 = 0; while ((w2 + 1) * (w2 + 1) <= r2) w2++; (void)hw; if (w2) fill(s, cx, cy - 10 + k, w2, 1, fg); } break;   // tema: medio círculo
+    case 3: { int L = 6; fill(s, cx - 12, cy - 10, L, 2, fg); fill(s, cx - 12, cy - 10, 2, L, fg); fill(s, cx + 12 - L, cy - 10, L, 2, fg); fill(s, cx + 10, cy - 10, 2, L, fg);
+              fill(s, cx - 12, cy + 8, L, 2, fg); fill(s, cx - 12, cy + 10 - L, 2, L, fg); fill(s, cx + 12 - L, cy + 8, L, 2, fg); fill(s, cx + 10, cy + 10 - L, 2, L, fg);
+              rrect(s, cx - 4, cy - 4, 8, 8, 4, fg, 255); } break;                                                                    // captura
+    case 4: rrect(s, cx - 9, cy - 2, 18, 13, 3, fg, 255); rrect_line(s, cx - 6, cy - 11, 12, 16, 6, fg, 255); rrect_line(s, cx - 5, cy - 10, 10, 14, 5, fg, 255); break;   // candado
+    }
+    text_c(s, &F16, cx, cy + 30, label, C_TXT2);
+}
+static void cc_slider(Surf *s, int x, int y, int w, int v, const char *name, int dim) {
+    char b[24], n[8]; text(s, &F16, x, y, name, C_TXT2);
+    ustrcpy(b, itoa_u(n, (u64)v), 24); ustrcat(b, " %", 24); text(s, &F16, x + w - text_w(&F16, b), y, b, C_TXT3);
+    int sy = y + 28; rrect(s, x, sy, w, 8, 4, C_PANEL2, 255);
+    int f = w * v / 100; if (f > 0) rrect(s, x, sy, f, 8, 4, dim ? C_TXT3 : C_TXT, 255);
+    rrect(s, x + f - 9, sy - 5, 18, 18, 9, 0xFFFFFF, 255); rrect_line(s, x + f - 9, sy - 5, 18, 18, 9, 0x000000, 40);
+}
+static void cc_ellip(char *bb, int max, int w) {
+    while (ustrlen(bb) > 4 && text_w(&F16, bb) > w) { int l = ustrlen(bb); int c = l - 4; while (c > 0 && (bb[c] & 0xC0) == 0x80) c--; bb[c] = 0; ustrcat(bb, "…", max); }
+}
 static void draw_ccen(Surf *s) {
     if (!ccen) return;
     int x, y, h; cc_rect(&x, &y, &h);
     shadow(s, x, y, CC_W, h, 18, 26, 130);
     glass_panel(s, x, y, CC_W, h, 18, 1);
+    Surf c = *s; if (c.cx0 < x) c.cx0 = x; if (c.cx1 > x + CC_W) c.cx1 = x + CC_W; if (c.cy0 < y) c.cy0 = y; if (c.cy1 > y + h - 6) c.cy1 = y + h - 6; s = &c;
     text(s, &B16, x + 18, y + 16, "Centro de control", C_TXT);
     int tw = (CC_W - 36 - 10) / 2;
-    cc_tile(s, x + 18, y + 48, tw, "No molestar", dnd ? "Activado" : "Desactivado", dnd);
-    cc_tile(s, x + 28 + tw, y + 48, tw, "Sonido", cc_mute ? "Silenciado" : "Activado", !cc_mute);
-    char b[40], n[16]; ustrcpy(b, "Escritorio ", 40); ustrcat(b, itoa_u(n, (u64)(cur_desk + 1)), 40); ustrcat(b, " de 4", 40);
-    cc_tile(s, x + 18, y + 118, tw, "Escritorios", b, 0);
-    cc_tile(s, x + 28 + tw, y + 118, tw, "Widgets", ui_widgets_on ? "Visibles" : "Ocultos", ui_widgets_on);
-    cc_tile(s, x + 18, y + 188, tw, "Luz nocturna", ui_night_mode == 1 ? "Activada" : ui_night_mode == 2 ? "Automática (21-7 h)" : "Desactivada", ui_night_mode != 0);
-    cc_tile(s, x + 28 + tw, y + 188, tw, "Captura", "Guardar la pantalla", 0);
-    // volumen
-    int vy = y + 266;
-    text(s, &F16, x + 18, vy, "Volumen", C_TXT2);
-    ustrcpy(b, itoa_u(n, (u64)cc_vol), 40); ustrcat(b, " %", 40); text(s, &F16, x + CC_W - 18 - text_w(&F16, b), vy, b, C_TXT3);
-    int sx = x + 18, sw = CC_W - 36, sy = vy + 30;
-    rrect(s, sx, sy, sw, 8, 4, C_PANEL2, 255);
-    int f = sw * cc_vol / 100; if (f > 0) rrect(s, sx, sy, f, 8, 4, cc_mute ? C_TXT3 : C_TXT, 255);
-    rrect(s, sx + f - 9, sy - 5, 18, 18, 9, 0xFFFFFF, 255);
-    // notificaciones
-    int ny = y + 328;
-    fill(s, x + 18, ny - 8, CC_W - 36, 1, C_LINE);
-    text(s, &B16, x + 18, ny + 4, "Notificaciones", C_TXT);
-    if (nnot) text(s, &F16, x + CC_W - 18 - text_w(&F16, "Borrar todo"), ny + 4, "Borrar todo", accent);
-    ny += 34;
-    if (!nnot) text(s, &F16, x + 18, ny + 4, "No hay notificaciones.", C_TXT3);
-    for (int i = 0; i < nnot && i < 5; i++, ny += 58) {
-        rrect(s, x + 14, ny, CC_W - 28, 52, 12, C_PANEL2, 255);
-        char t2[64]; ustrcpy(t2, nots[i].t, 64); text(s, &B16, x + 28, ny + 7, t2, C_TXT);
-        char a[24]; ago(a, nots[i].at); text(s, &F16, x + CC_W - 28 - text_w(&F16, a), ny + 7, a, C_TXT3);
-        char bb[96]; ustrcpy(bb, nots[i].b, 96);
-        while (ustrlen(bb) > 4 && text_w(&F16, bb) > CC_W - 60) { int l = ustrlen(bb); int c = l - 4; while (c > 0 && (bb[c] & 0xC0) == 0x80) c--; bb[c] = 0; ustrcat(bb, "...", 96); }
-        text(s, &F16, x + 28, ny + 28, bb, C_TXT2);
+    struct bega_net_status st; char net[40], ip[32], k[8]; int on = bega_net_status(H_NET_, &st) >= 0 && st.nic[0] != 'n';
+    if (!on) { ustrcpy(net, "Sin conexión", 40); ip[0] = 0; }
+    else if (!st.have_ip) ustrcpy(net, "Conectando…", 40);
+    else { ip[0] = 0; for (int i = 3; i >= 0; i--) { ustrcat(ip, itoa_u(k, st.ip >> (i * 8) & 255), 32); if (i) ustrcat(ip, ".", 32); } ustrcpy(net, ip, 40); }
+    cc_tile(s, x + 18, y + 48, tw, "Red", net, on && st.have_ip);
+    cc_tile(s, x + 28 + tw, y + 48, tw, "No molestar", dnd ? "Activado" : "Desactivado", dnd);
+    cc_tile(s, x + 18, y + 118, tw, "Sonido", cc_mute ? "Silenciado" : "Activado", !cc_mute);
+    cc_tile(s, x + 28 + tw, y + 118, tw, "Luz nocturna", ui_night_mode == 1 ? "Activada" : ui_night_mode == 2 ? "Auto (21-7 h)" : "Desactivada", ui_night_mode != 0);
+    // botones redondos
+    extern int ui_theme_auto; int by = y + 222, step = (CC_W - 36) / 5;
+    char d[16]; ustrcpy(d, "Escr. ", 16); ustrcat(d, itoa_u(k, (u64)(cur_desk + 1)), 16);
+    cc_round(s, x + 18 + step / 2, by, 0, 0, d);
+    cc_round(s, x + 18 + step * 3 / 2, by, 1, ui_widgets_on, "Widgets");
+    cc_round(s, x + 18 + step * 5 / 2, by, 2, 0, ui_theme_auto ? "Auto" : ui_theme ? "Claro" : "Oscuro");
+    cc_round(s, x + 18 + step * 7 / 2, by, 3, 0, "Captura");
+    cc_round(s, x + 18 + step * 9 / 2, by, 4, 0, "Bloquear");
+    // deslizadores
+    cc_slider(s, x + 18, y + 290, CC_W - 36, ui_bright, "Brillo", 0);
+    cc_slider(s, x + 18, y + 348, CC_W - 36, cc_vol, "Volumen", cc_mute);
+    // notificaciones agrupadas
+    int ny = y + CC_TOP - 34;
+    fill(s, x + 18, ny - 10, CC_W - 36, 1, C_LINE);
+    text(s, &B16, x + 18, ny + 2, "Notificaciones", C_TXT);
+    if (nnot) text(s, &F16, x + CC_W - 18 - text_w(&F16, "Borrar todo"), ny + 2, "Borrar todo", accent == C_TXT ? C_TXT2 : accent);
+    ny = y + CC_TOP;
+    if (!cc_ng) text(s, &F16, x + 18, ny + 4, "No hay notificaciones.", C_TXT3);
+    for (int g = 0; g < cc_ng && ny < y + h; g++) {
+        int n0 = cc_gi[g][0], cnt = cc_gn[g], gh = cc_gh(g), open = gh > 70 + 1 && cnt > 1 && !ustrcmp_(cc_open, nots[n0].t);
+        char a[24], bb[96], nb[8];
+        if (!open) {
+            if (cnt > 1) rrect(s, x + 24, ny + 10, CC_W - 48, 60, 12, C_PANEL2, 150);          // la pila de debajo
+            rrect(s, x + 14, ny, CC_W - 28, 62, 12, C_PANEL2, 255);
+            text(s, &B16, x + 28, ny + 9, nots[n0].t, C_TXT);
+            if (cnt > 1) { int tw2 = text_w(&B16, nots[n0].t); ustrcpy(bb, itoa_u(nb, (u64)cnt), 8); rrect(s, x + 36 + tw2, ny + 9, 26, 20, 10, C_HOVER, 255); text_c(s, &F16, x + 49 + tw2, ny + 10, bb, C_TXT2); }
+            ago(a, nots[n0].at); text(s, &F16, x + CC_W - 52 - text_w(&F16, a), ny + 9, a, C_TXT3);
+            text(s, &F16, x + CC_W - 40, ny + 8, "×", C_TXT3);
+            ustrcpy(bb, nots[n0].b, 96); cc_ellip(bb, 96, CC_W - 60); text(s, &F16, x + 28, ny + 33, bb, C_TXT2);
+        } else {
+            text(s, &B16, x + 22, ny + 8, nots[n0].t, C_TXT);
+            text(s, &F16, x + CC_W - 18 - text_w(&F16, "Mostrar menos"), ny + 8, "Mostrar menos", C_TXT3);
+            for (int i = 0; i < cnt; i++) {
+                int iy = ny + 40 + i * 50, ni = cc_gi[g][i];
+                rrect(s, x + 14, iy, CC_W - 28, 44, 12, C_PANEL2, 255);
+                ustrcpy(bb, nots[ni].b[0] ? nots[ni].b : nots[ni].t, 96); ago(a, nots[ni].at);
+                cc_ellip(bb, 96, CC_W - 80 - text_w(&F16, a)); text(s, &F16, x + 28, iy + 13, bb, C_TXT);
+                text(s, &F16, x + CC_W - 28 - text_w(&F16, a), iy + 13, a, C_TXT3);
+            }
+        }
+        ny += gh + 8;
     }
+}
+static void nots_remove_title(const char *t) {
+    int j = 0; for (int i = 0; i < nnot; i++) if (ustrcmp_(nots[i].t, t)) nots[j++] = nots[i]; nnot = j;
 }
 static int cc_click(int px, int py) {                          // 1 si el clic era del panel
     int x, y, h; cc_rect(&x, &y, &h);
     if (px < x || px >= x + CC_W || py < y || py >= y + h) return 0;
-    int tw = (CC_W - 36 - 10) / 2, rx = px - x, ry = py - y;
-    if (ry >= 48 && ry < 108) { if (rx < 18 + tw) { dnd = !dnd; cc_apply_volume(); } else { cc_mute = !cc_mute; cc_apply_volume(); } }
-    else if (ry >= 118 && ry < 178) { if (rx < 18 + tw) desk_switch((cur_desk + 1) % NDESK); else ui_set_widgets(!ui_widgets_on); }
-    else if (ry >= 188 && ry < 248) { if (rx < 18 + tw) ui_set_night((ui_night_mode + 1) % 3); else { cc_toggle(0); screenshot(); return 1; } }
-    else if (ry >= 284 && ry < 316) { int v = (rx - 18) * 100 / (CC_W - 36); if (v < 0) v = 0; if (v > 100) v = 100; cc_vol = v; cc_mute = 0; cc_apply_volume(); cc_drag = 1; }
-    else if (ry >= 328 && ry < 360 && nnot && rx > CC_W - 18 - text_w(&F16, "Borrar todo")) { nnot = 0; unread = 0; }
+    int tw = (CC_W - 36 - 10) / 2, rx = px - x, ry = py - y, step = (CC_W - 36) / 5;
+    if (ry >= 48 && ry < 108) { if (rx < 18 + tw) { cc_toggle(0); win_open(APP_SETTINGS); return 1; } else { dnd = !dnd; cc_apply_volume(); } }
+    else if (ry >= 118 && ry < 178) { if (rx < 18 + tw) { cc_mute = !cc_mute; cc_apply_volume(); } else ui_set_night((ui_night_mode + 1) % 3); }
+    else if (ry >= 196 && ry < 270 && rx >= 18) {
+        int b = (rx - 18) / step;
+        if (b == 0) desk_switch((cur_desk + 1) % NDESK);
+        else if (b == 1) ui_set_widgets(!ui_widgets_on);
+        else if (b == 2) { extern int ui_theme_auto, ui_dark_from, ui_dark_to; void ui_set_theme_auto(int, int, int);   // oscuro → claro → automático
+            if (ui_theme_auto) { ui_set_theme_auto(0, ui_dark_from, ui_dark_to); ui_set_theme_fade(0, ui_accent); }
+            else if (ui_theme == 0) ui_set_theme_fade(1, ui_accent); else ui_set_theme_auto(1, ui_dark_from, ui_dark_to); }
+        else if (b == 3) { cc_toggle(0); screenshot(); return 1; }
+        else if (b == 4) { cc_toggle(0); sys_action(0); return 1; }
+    }
+    else if (ry >= 308 && ry < 338) { int v = (rx - 18) * 100 / (CC_W - 36); if (v < 20) v = 20; if (v > 100) v = 100; ui_bright = v; cc_drag = 2; damage_all(); }
+    else if (ry >= 366 && ry < 396) { int v = (rx - 18) * 100 / (CC_W - 36); if (v < 0) v = 0; if (v > 100) v = 100; cc_vol = v; cc_mute = 0; cc_apply_volume(); cc_drag = 1; }
+    else if (ry >= CC_TOP - 40 && ry < CC_TOP - 6 && nnot && rx > CC_W - 18 - text_w(&F16, "Borrar todo")) { nnot = 0; unread = 0; cc_open[0] = 0; damage_all(); }
+    else if (ry >= CC_TOP) {
+        cc_groups(); int ny = CC_TOP;
+        for (int g = 0; g < cc_ng; g++) { int gh = cc_gh(g);
+            if (ry >= ny && ry < ny + gh) {
+                const char *t = nots[cc_gi[g][0]].t; int open = cc_gn[g] > 1 && !ustrcmp_(cc_open, t);
+                if (!open && rx >= CC_W - 48 && ry < ny + 32) { cc_damage(); char tt[64]; ustrcpy(tt, t, 64); nots_remove_title(tt); damage_all(); return 1; }   // ×: quitar el grupo
+                if (open) { if (ry < ny + 36) cc_open[0] = 0; }
+                else if (cc_gn[g] > 1) ustrcpy(cc_open, t, 64);
+                damage_all(); return 1;
+            }
+            ny += gh + 8; }
+    }
     cc_damage(); return 1;
 }
 static int snap_hint;
@@ -1254,6 +1345,7 @@ static void desktop_enter(void) {
     if (fs_set[2] > 0 && fs_set[2] <= 101) cc_vol = fs_set[2] - 1;
     ui_contrast = cfg_get("contraste", 0); ui_reduce_motion = cfg_get("sin_animaciones", 0); ui_big_cursor = cfg_get("cursor_grande", 0);
     if (fs_set[4] > 0) ui_set_theme((fs_set[4] - 1) & 1, (fs_set[4] - 1) >> 1); else ui_set_theme(ui_theme, ui_accent);
+    ui_bright = cfg_get("brillo", 100); if (ui_bright < 20 || ui_bright > 100) ui_bright = 100;
     ui_theme_auto = cfg_get("tema_auto", 0); ui_dark_from = cfg_get("tema_desde", 20); ui_dark_to = cfg_get("tema_hasta", 8);
     if (ui_theme_auto && theme_want() != ui_theme) ui_set_theme(theme_want(), ui_accent);
     isla_layout();                                       // apps instaladas desde la Tienda
@@ -1300,6 +1392,11 @@ void present(void) {
             else draw_off(&back, state == ST_OFF);
             s_noclip(&back);
             if (night_on) night_tint(&back, x0, y0, x1, y1);
+            if (ui_bright < 100 && state != ST_OFF) {            // brillo: atenuar lo que se va a enseñar
+                u32 f = 77 + (u32)(179 * ui_bright / 100);
+                for (int yy = y0; yy < y1; yy++) { u32 *p = back.px + (long)yy * back.stride + x0;
+                    for (int xx = x0; xx < x1; xx++, p++) { u32 q = *p; *p = ((q & 0xFF00FF) * f >> 8 & 0xFF00FF) | ((q & 0xFF00) * f >> 8 & 0xFF00); } }
+            }
             u64 t1 = bega_time();
             s_clip(&fb, x0, y0, x1, y1);
             blit(&fb, x0, y0, &back, x0, y0, x1 - x0, y1 - y0);   // solo la zona cambiada
@@ -1758,10 +1855,12 @@ int main(void) {
             struct win *ww = win_at(mx, my);
             if (ww && ww->app == APP_WEB) web_hover(ww, mx - ww->x - 1, my - ww->y - TITLE_H - 1);
         }
-        if (ccen && cc_drag && buttons) {                  // arrastrar el volumen
+        if (ccen && cc_drag && buttons) {                  // arrastrar el volumen o el brillo
             int x, y, h; cc_rect(&x, &y, &h); int v = (mx - x - 18) * 100 / (CC_W - 36); if (v < 0) v = 0; if (v > 100) v = 100;
-            if (v != cc_vol) { cc_vol = v; cc_apply_volume(); cc_damage(); }
+            if (cc_drag == 2) { if (v < 20) v = 20; if (v != ui_bright) { ui_bright = v; damage_all(); } }
+            else if (v != cc_vol) { cc_vol = v; cc_apply_volume(); cc_damage(); }
         }
+        if (!buttons && cc_drag == 2 && state == ST_DESKTOP) cfg_set("brillo", ui_bright);
         if (!buttons) cc_drag = 0;
         if (!buttons) app_press = -1;
         if (app_press >= 0 && buttons && (mx != omx || my != omy) && apps[app_press].drag && wins[app_press].open) {   // dibujar, arrastrar dentro de una app
