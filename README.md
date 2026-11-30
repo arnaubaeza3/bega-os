@@ -1181,6 +1181,16 @@ Tercera versión de **pulido**, a partir de un fallo de las pruebas de la 0.97:
 - **Botón de maximizar** en todas las ventanas, entre minimizar y cerrar. Con la ventana maximizada cambia a «restaurar». El doble clic en la barra sigue funcionando.
 - Texto de la página más robusto: nodos de texto creados sin contenido (`new Text()`) ya no rompen nada.
 
+### Versión 1.7 — Bega OS 1.7 — YouTube con reproductor en la página, ratón de verdad y autocompletar ✅
+
+- **YouTube como en YouTube**: la página del vídeo lleva el reproductor oficial dentro, en pequeño, con el título, el canal, la descripción y una columna de **vídeos relacionados** a la derecha. Para verlo en grande, el botón de pantalla completa del propio reproductor (Esc para salir).
+- **Inicio de YouTube con contenido**: «Vistos recientemente» y «Recomendados» a partir de lo último que has visto (y lo que traiga la portada de YouTube, si trae algo).
+- **Marcos (iframes) en las vistas de Bega**: Bega une la página del marco con la de fuera y su JavaScript la ve como si fuera su propia ventana.
+- **El JavaScript ve la maquetación real**: `getBoundingClientRect`, `offsetWidth`, `ResizeObserver`, `elementFromPoint`... devuelven las medidas que Bega ha calculado (antes eran estimaciones). Esto ayuda a todas las webs, no solo a YouTube.
+- **Ratón de verdad para las webs**: el clic va al elemento exacto bajo el puntero y sube por sus padres; hay `mousemove`, `mouseover`, `mouseenter`/`mouseleave` y `pointer*`. Los controles del reproductor aparecen al mover el ratón por encima.
+- **Pantalla completa** (`requestFullscreen`): el elemento ocupa toda la ventana y la ventana se maximiza; Esc para salir.
+- **Autocompletar en la barra de direcciones**, como Chrome: completa lo que ya has visitado (seleccionado, → o Intro para aceptarlo, ⌫ para quitarlo) y muestra hasta 6 sugerencias de tu historial y tus marcadores (↑/↓ para elegir).
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
