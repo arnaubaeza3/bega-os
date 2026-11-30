@@ -1503,6 +1503,18 @@ Resumen de la 1.1 a la 2.0: navegador con WebAssembly, WebSocket, canvas 2D y CS
 - Aunque la página cancele el clic, el campo recibe el foco, como en Chrome.
 - Probado en Bega con la página real de inicio de sesión de la UAB: se ve el formulario, se escribe el correo y «Siguiente» consulta la cuenta a Microsoft.
 
+### Versión 2.0.8 — Caronte (Moodle) y certificados desordenados ✅
+
+- **Caronte (el Moodle de Enginyeria) ya abre.** Su servidor manda su propio certificado dos veces seguidas, y Bega comprobaba la cadena en el orden en que llegaba: «la firma de la cadena no cuadra». Ahora, como los navegadores, busca entre lo que manda el servidor el certificado que de verdad firmó a cada uno, sin fiarse del orden, y se salta repetidos y sobrantes. Admite hasta 8 certificados (antes 4).
+- **Moodle funciona con JavaScript.** Tres fallos que lo rompían:
+  - Los polyfills de Moodle (core-js) etiquetaban todos los arrays como `HTMLCollection`, porque en Bega `NodeList` y `HTMLCollection` eran el mismo `Array`. RequireJS dejaba de reconocer las listas de módulos y no se cargaba ninguno. Ahora tienen su propio prototipo.
+  - Las microtareas del `MutationObserver` usaban el `Promise` global; si un polyfill lo cambia por uno que, a su vez, usa `MutationObserver`, se esperaban el uno al otro para siempre. Ahora van siempre con el `Promise` propio de Bega. También hay `PromiseRejectionEvent`, así core-js no cambia el `Promise`.
+  - `DOMParser` con un trozo de HTML devolvía un documento sin `<body>`. Ahora lo mete dentro de `<body>`, como Chrome.
+- Nuevas clases `CharacterData` (con `appendData`, `insertData`, `deleteData`…) y `DocumentType`.
+- **Arreglado un cierre inesperado del motor de JavaScript**: `WeakMap.has()` o `WeakSet.has()` con un número u otro valor que no es un objeto leía memoria al azar.
+- Si una tarea de JavaScript falla, las que vienen detrás se siguen ejecutando.
+- Probado en Bega: Caronte se carga entero, con 72 módulos de Moodle y ningún error de JavaScript.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
