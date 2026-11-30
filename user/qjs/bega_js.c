@@ -40,6 +40,7 @@ static int q_pop_bin(struct q *q, int *id, char *out, int max, int *len) {
     free(m->s); return 1;
 }
 void wasm_js_init(JSContext *c, JSValue b, int (*stop)(void)); void wasm_js_reset(void);
+void canvas_js_init(JSContext *c, JSValue b); void canvas_reset(void);
 static int deadline_passed(void);
 static struct q q_nav, q_notify, q_req, q_log, q_ws;
 static int nerrors;
@@ -245,7 +246,7 @@ static void add_native(JSContext *ctx, const char *url) {
     JS_SetPropertyStr(ctx, b, "media", JS_NewCFunction(ctx, n_media, "media", 2));
     JS_SetPropertyStr(ctx, b, "run", JS_NewCFunction(ctx, n_run, "run", 2));
     JS_SetPropertyStr(ctx, b, "ws", JS_NewCFunction(ctx, n_ws, "ws", 4));
-    wasm_js_init(ctx, b, deadline_passed);
+    wasm_js_init(ctx, b, deadline_passed); canvas_js_init(ctx, b);
     JS_SetPropertyStr(ctx, b, "mod_put", JS_NewCFunction(ctx, n_mod_put, "mod_put", 2));
     JS_SetPropertyStr(ctx, b, "mod_load", JS_NewCFunction(ctx, n_mod_load, "mod_load", 2));
     JS_SetPropertyStr(ctx, b, "url", JS_NewString(ctx, url));
@@ -343,7 +344,7 @@ void bjs_term_eval(const char *code, char *out, int max) {
 static JSRuntime *prt; static JSContext *pctx;
 static int nscripts; static char **ssrc;
 void bjs_page_end(void) {
-    if (pctx) { wasm_js_reset(); JS_FreeContext(pctx); JS_FreeRuntime(prt); pctx = 0; prt = 0; }
+    if (pctx) { wasm_js_reset(); canvas_reset(); JS_FreeContext(pctx); JS_FreeRuntime(prt); pctx = 0; prt = 0; }
     mods_free();
     if (ssrc) { for (int i = 0; i < nscripts; i++) free(ssrc[i]); free(ssrc); ssrc = 0; }
     nscripts = 0;

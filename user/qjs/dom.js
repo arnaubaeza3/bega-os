@@ -28,7 +28,7 @@ let dirty = false, version = 0;
 function touch() { dirty = true; version++; }
 let clickId = 1; const clickMap = new Map();
 // <img>: Bega descarga y dibuja las imágenes por su cuenta; al JS se le avisa con «load» poco después (como en Chrome)
-function imgLoadSoon(el) { if (el._ldq) return; el._ldq = true; addTimer(() => { el._ldq = false; if (el.getAttribute('src') || el.getAttribute('srcset')) el.dispatchEvent(new Event_('load')); }, 30, [], false); }
+function imgLoadSoon(el, n) { if (el._ldq && !n) return; el._ldq = true; addTimer(() => { const s = el.getAttribute('src'); if (s && B.cv_natural && (n | 0) < 80) { const r = B.cv_natural(absURL(s)); if (!r[0]) { imgLoadSoon(el, (n | 0) + 1); return; } } el._ldq = false; if (s || el.getAttribute('srcset')) el.dispatchEvent(new Event_('load')); }, n ? 100 : 30, [], false); }   // para <canvas>: espera a tener los píxeles (máx. ~8 s)
 // Cajas reales: Bega maqueta la página y le devuelve al JS dónde ha quedado cada elemento (data-bega-n)
 let nidc = 0, nidMap = new Map(), boxes = new Map(), boxScroll = 0, fsEl = null;
 
@@ -281,7 +281,7 @@ class Element_ extends Node_ {
   get text() { return this.textContent; } set text(v) { this.textContent = v; }
   get content() { if (this.localName !== 'template') return this.getAttribute('content'); if (!this._content) { const f = document.createDocumentFragment(); for (const c of this.childNodes) f.appendChild(c.cloneNode(true)); this._content = f; } return this._content; }
   set content(v) { if (this.localName !== 'template') this.setAttribute('content', v); }
-  get complete() { return true; } get naturalWidth() { return +this.getAttribute('width') || 0; } get naturalHeight() { return +this.getAttribute('height') || 0; }
+  get complete() { return true; } get naturalWidth() { const s = this.localName === 'img' && this.src; const r = s && B.cv_natural ? B.cv_natural(s) : null; return r && r[0] ? r[0] : +this.getAttribute('width') || 0; } get naturalHeight() { const s = this.localName === 'img' && this.src; const r = s && B.cv_natural ? B.cv_natural(s) : null; return r && r[1] ? r[1] : +this.getAttribute('height') || 0; }
   get sheet() { return sheetOf(this); }
   get adoptedStyleSheets() { return this._adopted || (this._adopted = []); } set adoptedStyleSheets(v) { this._adopted = Array.from(v || []); touch(); }
   _clickable() { if (!this._cid) { this._cid = clickId++; clickMap.set(this._cid, this); touch(); } }
@@ -325,29 +325,167 @@ const SCLS = { SVGElement: SVGElement_ }; SCLS.SVGGraphicsElement = mkC('SVGGrap
 const SVGN = { svg: ['SVG', 'G'], g: ['G', 'G'], path: ['Path', 'Geo'], use: ['Use', 'G'], image: ['Image', 'G'], text: ['Text', 'G'], tspan: ['TSpan', 'G'], rect: ['Rect', 'Geo'], circle: ['Circle', 'Geo'], ellipse: ['Ellipse', 'Geo'], line: ['Line', 'Geo'], polyline: ['Polyline', 'Geo'], polygon: ['Polygon', 'Geo'], defs: ['Defs', 'G'], symbol: ['Symbol', 'E'], lineargradient: ['LinearGradient', 'E'], radialgradient: ['RadialGradient', 'E'], stop: ['Stop', 'E'], clippath: ['ClipPath', 'E'], mask: ['Mask', 'E'], pattern: ['Pattern', 'E'], filter: ['Filter', 'E'], title: ['Title', 'E'], desc: ['Desc', 'E'], foreignobject: ['ForeignObject', 'G'], marker: ['Marker', 'E'], animate: ['Animate', 'E'], style: ['Style', 'E'] };
 const SVGP = Object.create(null);
 for (const t in SVGN) { const [nm, b] = SVGN[t], n = 'SVG' + nm + 'Element'; if (!SCLS[n]) SCLS[n] = mkC(n, b === 'Geo' ? SCLS.SVGGeometryElement : b === 'G' ? SCLS.SVGGraphicsElement : SVGElement_); SVGP[t] = SCLS[n].prototype; if (!TAGP[t]) TAGP[t] = SVGP[t]; }
-// <canvas>: de momento el contexto 2D no pinta (llegará con los gráficos nuevos), pero responde como en Chrome
+// <canvas>: contexto 2D de verdad (canvas.c pinta; aquí el estado, los estilos y la API de Chrome)
 class ImageData_ { constructor(a, b, c) { if (a instanceof Uint8ClampedArray) { this.data = a; this.width = b; this.height = c || a.length / 4 / b; } else { this.width = a | 0; this.height = b | 0; this.data = new Uint8ClampedArray(Math.max(0, this.width * this.height * 4)); } this.colorSpace = 'srgb'; } }
-class CanvasGradient_ { addColorStop() {} }
-class CanvasRenderingContext2D_ {
-  constructor(c) { this.canvas = c; Object.assign(this, { fillStyle: '#000000', strokeStyle: '#000000', lineWidth: 1, font: '10px sans-serif', globalAlpha: 1, globalCompositeOperation: 'source-over', textAlign: 'start', textBaseline: 'alphabetic', direction: 'ltr', lineCap: 'butt', lineJoin: 'miter', miterLimit: 10, lineDashOffset: 0, shadowBlur: 0, shadowColor: 'rgba(0, 0, 0, 0)', shadowOffsetX: 0, shadowOffsetY: 0, imageSmoothingEnabled: true, imageSmoothingQuality: 'low', filter: 'none', letterSpacing: '0px', fontKerning: 'auto' }); this._st = []; }
-  save() { this._st.push({ ...this }); } restore() { const o = this._st.pop(); if (o) { delete o._st; Object.assign(this, o); } } reset() {}
-  measureText(t) { const m = /(\d+(?:\.\d+)?)px/.exec(this.font), px = m ? +m[1] : 10, w = String(t).length * px * 0.55; return { width: w, actualBoundingBoxLeft: 0, actualBoundingBoxRight: w, actualBoundingBoxAscent: px * 0.75, actualBoundingBoxDescent: px * 0.2, fontBoundingBoxAscent: px * 0.9, fontBoundingBoxDescent: px * 0.25, emHeightAscent: px * 0.8, emHeightDescent: px * 0.2, alphabeticBaseline: 0, hangingBaseline: px * 0.7, ideographicBaseline: -px * 0.2 }; }
-  getImageData(x, y, w, h) { return new ImageData_(Math.max(1, Math.abs(w | 0)), Math.max(1, Math.abs(h | 0))); }
-  createImageData(w, h) { return w instanceof ImageData_ ? new ImageData_(w.width, w.height) : new ImageData_(Math.abs(w | 0), Math.abs(h | 0)); }
-  createLinearGradient() { return new CanvasGradient_(); } createRadialGradient() { return new CanvasGradient_(); } createConicGradient() { return new CanvasGradient_(); } createPattern() { return { setTransform() {} }; }
-  getTransform() { return { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0, is2D: true, isIdentity: true }; } getLineDash() { return []; } isPointInPath() { return false; } isPointInStroke() { return false; } getContextAttributes() { return { alpha: true, colorSpace: 'srgb', desynchronized: false, willReadFrequently: false }; } isContextLost() { return false; }
+const cvCol = new Map();
+function cvParse(s) {                                                    // color CSS → ARGB (o -1)
+  s = String(s).trim(); let v = cvCol.get(s); if (v !== undefined) return v;
+  v = B.cv_color ? B.cv_color(s) : -1; if (cvCol.size > 500) cvCol.clear(); cvCol.set(s, v); return v;
 }
-for (const k of ['fillRect', 'strokeRect', 'clearRect', 'fillText', 'strokeText', 'beginPath', 'closePath', 'moveTo', 'lineTo', 'bezierCurveTo', 'quadraticCurveTo', 'arc', 'arcTo', 'ellipse', 'rect', 'roundRect', 'fill', 'stroke', 'clip', 'drawImage', 'putImageData', 'scale', 'rotate', 'translate', 'transform', 'setTransform', 'resetTransform', 'setLineDash', 'drawFocusIfNeeded', 'scrollPathIntoView']) CanvasRenderingContext2D_.prototype[k] = function () {};
-const PNG1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+function cvColStr(v) {                                                   // como lo devuelve Chrome
+  const a = (v >>> 24) & 255, r = (v >>> 16) & 255, g = (v >>> 8) & 255, b = v & 255;
+  if (a === 255) return '#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join('');
+  let al = String(Math.round(a / 255 * 1000) / 1000); if (al === '0') al = '0';
+  return 'rgba(' + r + ', ' + g + ', ' + b + ', ' + al + ')';
+}
+class CanvasGradient_ { constructor(id) { this._g = id; } addColorStop(o, c) { o = +o; if (!(o >= 0 && o <= 1)) throw new DOMException_('offset out of range', 'IndexSizeError'); const v = cvParse(c); if (v === -1) throw new SyntaxError('Invalid color'); B.cv_stop(this._g, o, v); } }
+class CanvasPattern_ { constructor(src, rep) { this._src = src; this._rep = rep; } setTransform() {} }
+const CV_OPS = { 'source-over': 0, copy: 1, 'destination-out': 2, lighter: 3, 'destination-over': 4, 'source-atop': 5, 'source-in': 6, 'destination-in': 7, xor: 8, clear: 9 };
+const CV_BASE = { alphabetic: 0, top: 1, middle: 2, bottom: 3, ideographic: 3, hanging: 4 };
+function cvFont(f) {                                                     // «bold 12px Arial» → [px, negrita, cursiva, familia]
+  const m = /(?:^|\s)(\d*\.?\d+)(px|pt|em|rem|%)?(?:\s*\/\s*[^\s]+)?\s+(.+)$/.exec(f); if (!m) return null;
+  let px = +m[1]; const u = m[2] || 'px'; if (u === 'pt') px = px * 4 / 3; else if (u === 'em' || u === 'rem') px *= 16; else if (u === '%') px = px * 16 / 100;
+  const pre = f.slice(0, m.index).toLowerCase(), fam = m[3].toLowerCase();
+  const wm = /\b([1-9]00)\b/.exec(pre);
+  const bold = /\bbold(er)?\b/.test(pre) || (wm && +wm[1] >= 600) ? 1 : 0, ital = /\b(italic|oblique)\b/.test(pre) ? 1 : 0;
+  const fi = /mono|courier|consol|menlo/.test(fam) ? 2 : (/serif|times|georgia/.test(fam) && !/sans/.test(fam)) ? 1 : 0;
+  return [px, bold, ital, fi];
+}
+function cvSrc(img) {                                                    // fuente de drawImage → número de lienzo o URL
+  if (!img) return null;
+  if (img._bmp) return cvSrc(img._bmp);
+  if (img._cvid !== undefined) return img._cvid;
+  if (img instanceof ImageData_) return null;
+  if (img.localName === 'img') { const s = img.currentSrc || img.src; return s ? String(s) : null; }
+  if (img.localName === 'canvas' || img instanceof OffscreenCanvas_) { cvEnsure(img); return img._cvid; }
+  if (img.localName === 'image' && img.getAttribute) { const h = img.getAttribute('href') || img.getAttribute('xlink:href'); return h ? absURL(h) : null; }
+  return null;
+}
+function cvEnsure(el) { if (el._cvid === undefined) { el._cvid = B.cv_new(el.width, el.height); if (el.setAttribute && el.localName === 'canvas') el.setAttribute('data-bcv', String(el._cvid)); } return el._cvid; }
+const CV_DEF = { fillStyle: '#000000', strokeStyle: '#000000', lineWidth: 1, font: '10px sans-serif', globalAlpha: 1, globalCompositeOperation: 'source-over', textAlign: 'start', textBaseline: 'alphabetic', direction: 'ltr', lineCap: 'butt', lineJoin: 'miter', miterLimit: 10, lineDashOffset: 0, shadowBlur: 0, shadowColor: 'rgba(0, 0, 0, 0)', shadowOffsetX: 0, shadowOffsetY: 0, imageSmoothingEnabled: true, imageSmoothingQuality: 'low', filter: 'none', letterSpacing: '0px', wordSpacing: '0px', fontKerning: 'auto', fontStretch: 'normal', fontVariantCaps: 'normal', textRendering: 'auto' };
+class CanvasRenderingContext2D_ {
+  constructor(c) { this.canvas = c; this._id = cvEnsure(c); this._reset(); }
+  _reset() { this._s = { ...CV_DEF, _m: [1, 0, 0, 1, 0, 0], _fc: 0xFF000000, _fg: -1, _sc: 0xFF000000, _sg: -1, _f: [10, 0, 0, 0], _dash: [] }; this._st = []; }
+  _tf() { const m = this._s._m; B.cv_tf(this._id, m[0], m[1], m[2], m[3], m[4], m[5]); }
+  _dashSend() { B.cv_dash(this._id, this._s.lineDashOffset, ...this._s._dash); }
+  _paint(fill) { const s = this._s; return fill ? [s._fc, s._fg] : [s._sc, s._sg]; }
+  get fillStyle() { return this._s.fillStyle; } set fillStyle(v) { this._style(v, 'f'); }
+  get strokeStyle() { return this._s.strokeStyle; } set strokeStyle(v) { this._style(v, 's'); }
+  _style(v, k) {
+    const s = this._s, nm = k === 'f' ? 'fillStyle' : 'strokeStyle';
+    if (v instanceof CanvasGradient_) { s[nm] = v; s['_' + k + 'g'] = v._g; return; }
+    if (v instanceof CanvasPattern_) { s[nm] = v; s['_' + k + 'g'] = -1; s['_' + k + 'c'] = 0x00000000; s['_' + k + 'p'] = v; return; }
+    const c = cvParse(v); if (c === -1) return;
+    s[nm] = cvColStr(c); s['_' + k + 'c'] = c; s['_' + k + 'g'] = -1; s['_' + k + 'p'] = null;
+  }
+  get font() { return this._s.font; } set font(v) { const f = cvFont(String(v)); if (f) { this._s.font = String(v); this._s._f = f; } }
+  get lineWidth() { return this._s.lineWidth; } set lineWidth(v) { v = +v; if (v > 0 && isFinite(v)) this._s.lineWidth = v; }
+  get miterLimit() { return this._s.miterLimit; } set miterLimit(v) { v = +v; if (v > 0 && isFinite(v)) this._s.miterLimit = v; }
+  get globalAlpha() { return this._s.globalAlpha; } set globalAlpha(v) { v = +v; if (v >= 0 && v <= 1) this._s.globalAlpha = v; }
+  get lineDashOffset() { return this._s.lineDashOffset; } set lineDashOffset(v) { v = +v; if (isFinite(v)) { this._s.lineDashOffset = v; this._dashSend(); } }
+  get globalCompositeOperation() { return this._s.globalCompositeOperation; } set globalCompositeOperation(v) { v = String(v); if (v in CV_OPS || /^(multiply|screen|overlay|darken|lighten|color-dodge|color-burn|hard-light|soft-light|difference|exclusion|hue|saturation|color|luminosity|source-out|destination-atop)$/.test(v)) this._s.globalCompositeOperation = v; }
+  _op() { return CV_OPS[this._s.globalCompositeOperation] || 0; }
+  save() { this._st.push({ ...this._s, _m: this._s._m.slice(), _dash: this._s._dash.slice() }); B.cv_save(this._id); }
+  restore() { const o = this._st.pop(); if (!o) return; this._s = o; B.cv_restore(this._id); this._tf(); this._dashSend(); }
+  reset() { B.cv_size(this._id, this.canvas.width, this.canvas.height); this._reset(); }
+  // transformaciones
+  _mul(a, b, c, d, e, f) { const m = this._s._m; this._s._m = [m[0] * a + m[2] * b, m[1] * a + m[3] * b, m[0] * c + m[2] * d, m[1] * c + m[3] * d, m[0] * e + m[2] * f + m[4], m[1] * e + m[3] * f + m[5]]; this._tf(); }
+  scale(x, y) { if (isFinite(x) && isFinite(y)) this._mul(+x, 0, 0, +y, 0, 0); }
+  rotate(a) { if (isFinite(a)) { const c = Math.cos(a), s = Math.sin(a); this._mul(c, s, -s, c, 0, 0); } }
+  translate(x, y) { if (isFinite(x) && isFinite(y)) this._mul(1, 0, 0, 1, +x, +y); }
+  transform(a, b, c, d, e, f) { if ([a, b, c, d, e, f].every(isFinite)) this._mul(+a, +b, +c, +d, +e, +f); }
+  setTransform(a, b, c, d, e, f) {
+    if (a && typeof a === 'object') { const o = a; a = o.a ?? o.m11 ?? 1; b = o.b ?? o.m12 ?? 0; c = o.c ?? o.m21 ?? 0; d = o.d ?? o.m22 ?? 1; e = o.e ?? o.m41 ?? 0; f = o.f ?? o.m42 ?? 0; }
+    else if (a === undefined) { a = 1; b = 0; c = 0; d = 1; e = 0; f = 0; }
+    if ([a, b, c, d, e, f].every(isFinite)) { this._s._m = [+a, +b, +c, +d, +e, +f]; this._tf(); }
+  }
+  resetTransform() { this._s._m = [1, 0, 0, 1, 0, 0]; this._tf(); }
+  getTransform() { const [a, b, c, d, e, f] = this._s._m; return G.DOMMatrix ? new G.DOMMatrix([a, b, c, d, e, f]) : { a, b, c, d, e, f, m11: a, m12: b, m21: c, m22: d, m41: e, m42: f, is2D: true, isIdentity: a === 1 && !b && !c && d === 1 && !e && !f }; }
+  // trazados
+  beginPath() { B.cv_path(this._id, 0); } closePath() { B.cv_path(this._id, 3); }
+  moveTo(x, y) { B.cv_path(this._id, 1, x, y); } lineTo(x, y) { B.cv_path(this._id, 2, x, y); }
+  quadraticCurveTo(a, b, x, y) { B.cv_path(this._id, 4, a, b, x, y); } bezierCurveTo(a, b, c, d, x, y) { B.cv_path(this._id, 5, a, b, c, d, x, y); }
+  arc(x, y, r, a0, a1, ccw) { if (r < 0) throw new DOMException_('negative radius', 'IndexSizeError'); B.cv_path(this._id, 6, x, y, r, r, 0, a0, a1, ccw ? 1 : 0); }
+  ellipse(x, y, rx, ry, rot, a0, a1, ccw) { if (rx < 0 || ry < 0) throw new DOMException_('negative radius', 'IndexSizeError'); B.cv_path(this._id, 6, x, y, rx, ry, rot, a0, a1, ccw ? 1 : 0); }
+  arcTo(x1, y1, x2, y2, r) { if (r < 0) throw new DOMException_('negative radius', 'IndexSizeError'); B.cv_path(this._id, 8, x1, y1, x2, y2, r); }
+  rect(x, y, w, h) { B.cv_path(this._id, 7, x, y, w, h); }
+  roundRect(x, y, w, h, r) { cvRoundRect(this, x, y, w, h, r); }
+  _usePath(p) { if (p instanceof Path2D_) { B.cv_path(this._id, 0); p._replay(this); } }
+  fill(a, b) { const rule = a instanceof Path2D_ ? b : a; if (a instanceof Path2D_) this._usePath(a); const s = this._s; B.cv_fill(this._id, s._fc, s._fg, s.globalAlpha, this._op(), rule === 'evenodd' ? 1 : 0); }
+  stroke(p) { if (p instanceof Path2D_) this._usePath(p); const s = this._s; B.cv_stroke(this._id, s._sc, s._sg, s.globalAlpha, this._op(), s.lineWidth, s.lineCap === 'round' ? 1 : s.lineCap === 'square' ? 2 : 0, s.lineJoin === 'round' ? 1 : s.lineJoin === 'bevel' ? 2 : 0, s.miterLimit); }
+  clip(a, b) { const rule = a instanceof Path2D_ ? b : a; if (a instanceof Path2D_) this._usePath(a); B.cv_clip(this._id, rule === 'evenodd' ? 1 : 0); }
+  isPointInPath(a, b, c, d) { if (a instanceof Path2D_) { this._usePath(a); return B.cv_inpath(this._id, +b, +c, d === 'evenodd' ? 1 : 0); } return B.cv_inpath(this._id, +a, +b, c === 'evenodd' ? 1 : 0); }
+  isPointInStroke() { return false; }
+  fillRect(x, y, w, h) { const s = this._s; B.cv_rect(this._id, 0, x, y, w, h, s._fc, s._fg, s.globalAlpha, this._op(), 0, 0); }
+  strokeRect(x, y, w, h) { const s = this._s; B.cv_rect(this._id, 1, x, y, w, h, s._sc, s._sg, s.globalAlpha, this._op(), s.lineWidth, s.lineJoin === 'round' ? 1 : s.lineJoin === 'bevel' ? 2 : 0); }
+  clearRect(x, y, w, h) { B.cv_rect(this._id, 2, x, y, w, h, 0, -1, 1, 0, 0, 0); }
+  setLineDash(a) { a = Array.from(a || [], Number); if (a.some(v => !(v >= 0) || !isFinite(v))) return; if (a.length % 2) a = a.concat(a); this._s._dash = a; this._dashSend(); }
+  getLineDash() { return this._s._dash.slice(); }
+  // texto
+  _text(t, x, y, mw, fill) {
+    const s = this._s, f = s._f, al = s.textAlign, rtl = s.direction === 'rtl';
+    const a = al === 'center' ? 1 : (al === 'right' || (al === 'end' && !rtl) || (al === 'start' && rtl)) ? 2 : 0;
+    const [c, g] = this._paint(fill);
+    B.cv_text(this._id, String(t).replace(/[\t\n\f\r]/g, ' '), +x, +y, f[0], f[1], f[2], f[3], a, CV_BASE[s.textBaseline] || 0, c, g, s.globalAlpha, this._op(), mw === undefined ? 0 : +mw, parseFloat(s.letterSpacing) || 0);
+  }
+  fillText(t, x, y, mw) { this._text(t, x, y, mw, true); } strokeText(t, x, y, mw) { this._text(t, x, y, mw, false); }
+  measureText(t) {
+    const f = this._s._f, r = B.cv_measure(String(t), f[0], f[1], f[2], f[3], parseFloat(this._s.letterSpacing) || 0), w = r[0], asc = r[1], desc = r[2];
+    const al = this._s.textAlign, left = al === 'center' ? w / 2 : (al === 'right' || al === 'end') ? w : 0;
+    return { width: w, actualBoundingBoxLeft: left, actualBoundingBoxRight: w - left, actualBoundingBoxAscent: asc * 0.9, actualBoundingBoxDescent: desc * 0.6, fontBoundingBoxAscent: asc, fontBoundingBoxDescent: desc, emHeightAscent: f[0] * 0.8, emHeightDescent: f[0] * 0.2, alphabeticBaseline: 0, hangingBaseline: asc * 0.8, ideographicBaseline: -desc };
+  }
+  // imágenes y píxeles
+  drawImage(img, ...a) {
+    const src = cvSrc(img); if (src === null || src === undefined) return;
+    const s = this._s, sm = s.imageSmoothingEnabled ? 1 : 0;
+    if (a.length === 2) B.cv_img(this._id, src, 0, 0, 0, 0, +a[0], +a[1], -1e300, 0, s.globalAlpha, this._op(), sm);
+    else if (a.length === 4) B.cv_img(this._id, src, 0, 0, 0, 0, +a[0], +a[1], +a[2], +a[3], s.globalAlpha, this._op(), sm);
+    else if (a.length >= 8) B.cv_img(this._id, src, +a[0], +a[1], +a[2], +a[3], +a[4], +a[5], +a[6], +a[7], s.globalAlpha, this._op(), sm);
+  }
+  getImageData(x, y, w, h) {
+    x |= 0; y |= 0; w |= 0; h |= 0; if (!w || !h) throw new DOMException_('zero size', 'IndexSizeError');
+    if (w < 0) { x += w; w = -w; } if (h < 0) { y += h; h = -h; }
+    const ab = B.cv_get(this._id, x, y, w, h); return new ImageData_(ab ? new Uint8ClampedArray(ab) : new Uint8ClampedArray(w * h * 4), w, h);
+  }
+  putImageData(d, dx, dy, x0, y0, w, h) {
+    if (!d || !d.data) return; let buf = d.data.buffer; if (d.data.byteOffset || d.data.byteLength !== buf.byteLength) buf = d.data.slice().buffer;
+    if (x0 === undefined) { x0 = 0; y0 = 0; w = d.width; h = d.height; }
+    if (w < 0) { x0 += w; w = -w; } if (h < 0) { y0 += h; h = -h; }
+    B.cv_put(this._id, buf, d.width, d.height, dx | 0, dy | 0, x0 | 0, y0 | 0, (x0 + w) | 0, (y0 + h) | 0);
+  }
+  createImageData(w, h) { return w instanceof ImageData_ ? new ImageData_(w.width, w.height) : new ImageData_(Math.abs(w | 0), Math.abs(h | 0)); }
+  createLinearGradient(x0, y0, x1, y1) { return new CanvasGradient_(B.cv_grad(0, +x0, +y0, 0, +x1, +y1, 0)); }
+  createRadialGradient(x0, y0, r0, x1, y1, r1) { if (r0 < 0 || r1 < 0) throw new DOMException_('negative radius', 'IndexSizeError'); return new CanvasGradient_(B.cv_grad(1, +x0, +y0, +r0, +x1, +y1, +r1)); }
+  createConicGradient(a, x, y) { return new CanvasGradient_(B.cv_grad(2, +x, +y, 0, +a, 0, 0)); }
+  createPattern(img, rep) { return new CanvasPattern_(img, rep); }
+  getContextAttributes() { return { alpha: true, colorSpace: 'srgb', desynchronized: false, willReadFrequently: false }; } isContextLost() { return false; }
+  drawFocusIfNeeded() {} scrollPathIntoView() {}
+}
+for (const k in CV_DEF) if (!Object.getOwnPropertyDescriptor(CanvasRenderingContext2D_.prototype, k)) Object.defineProperty(CanvasRenderingContext2D_.prototype, k, { get() { return this._s[k]; }, set(v) { this._s[k] = typeof CV_DEF[k] === 'number' ? (isFinite(+v) ? +v : this._s[k]) : typeof CV_DEF[k] === 'boolean' ? !!v : String(v); }, configurable: true });
+function cvRoundRect(t, x, y, w, h, r) {
+  let rs = r === undefined ? [0] : Array.isArray(r) ? r : [r]; rs = rs.map(v => typeof v === 'object' && v ? (v.x || 0) : +v || 0);
+  const [tl, tr, br, bl] = rs.length === 1 ? [rs[0], rs[0], rs[0], rs[0]] : rs.length === 2 ? [rs[0], rs[1], rs[0], rs[1]] : rs.length === 3 ? [rs[0], rs[1], rs[2], rs[1]] : rs;
+  t.moveTo(x + tl, y); t.lineTo(x + w - tr, y); t.arcTo(x + w, y, x + w, y + tr, tr); t.lineTo(x + w, y + h - br); t.arcTo(x + w, y + h, x + w - br, y + h, br);
+  t.lineTo(x + bl, y + h); t.arcTo(x, y + h, x, y + h - bl, bl); t.lineTo(x, y + tl); t.arcTo(x, y, x + tl, y, tl); t.closePath(); t.moveTo(x, y);
+}
 const canvasMix = {
   getContext(t) { t = String(t); if (t === '2d') return this._ctx2d || (this._ctx2d = new CanvasRenderingContext2D_(this)); if (t === 'bitmaprenderer') return { canvas: this, transferFromImageBitmap() {} }; return null; },
-  toDataURL() { return PNG1; }, toBlob(cb, type) { const b = new Blob_([Uint8Array.from(atobB(PNG1.slice(22)), c => c.charCodeAt(0))], { type: 'image/png' }); setTimeout(() => cb(b), 0); },
+  _png() { cvEnsure(this); const ab = B.cv_png(this._cvid); return ab ? new Uint8Array(ab) : new Uint8Array(0); },
+  toDataURL() { if (!this.width || !this.height) return 'data:,'; const b = this._png(); let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode.apply(null, b.subarray(i, i + 8192)); return 'data:image/png;base64,' + G.btoa(s); },
+  toBlob(cb, type) { const b = new Blob_([this._png()], { type: 'image/png' }); setTimeout(() => cb(b), 0); },
   captureStream() { return { getTracks: () => [], getVideoTracks: () => [], getAudioTracks: () => [] }; }, transferControlToOffscreen() { return new OffscreenCanvas_(this.width, this.height); },
 };
 function atobB(s) { return G.atob ? G.atob(s) : ''; }
-class OffscreenCanvas_ extends EventTarget_ { constructor(w, h) { super(); this.width = w; this.height = h; } getContext(t) { return canvasMix.getContext.call(this, t); } convertToBlob() { return Promise.resolve(new Blob_([], { type: 'image/png' })); } transferToImageBitmap() { return { width: this.width, height: this.height, close() {} }; } }
+class OffscreenCanvas_ extends EventTarget_ {
+  constructor(w, h) { super(); this._w = w | 0; this._h = h | 0; }
+  get width() { return this._w; } set width(v) { this._w = v | 0; if (this._cvid !== undefined) { B.cv_size(this._cvid, this._w, this._h); if (this._ctx2d) this._ctx2d._reset(); } }
+  get height() { return this._h; } set height(v) { this._h = v | 0; if (this._cvid !== undefined) { B.cv_size(this._cvid, this._w, this._h); if (this._ctx2d) this._ctx2d._reset(); } }
+  getContext(t) { return canvasMix.getContext.call(this, t); }
+  convertToBlob() { return Promise.resolve(new Blob_([canvasMix._png.call(this)], { type: 'image/png' })); }
+  transferToImageBitmap() { const c = new OffscreenCanvas_(this._w, this._h); c.getContext('2d').drawImage(this, 0, 0); return { width: this._w, height: this._h, _bmp: c, close() {} }; }
+}
 Object.assign(HCLS.HTMLCanvasElement.prototype, canvasMix);
-for (const k of ['width', 'height']) Object.defineProperty(HCLS.HTMLCanvasElement.prototype, k, { get() { const v = parseInt(this.getAttribute(k)); return isNaN(v) ? (k === 'width' ? 300 : 150) : v; }, set(v) { this.setAttribute(k, String(v | 0)); }, configurable: true });
+for (const k of ['width', 'height']) Object.defineProperty(HCLS.HTMLCanvasElement.prototype, k, { get() { const v = parseInt(this.getAttribute(k)); return isNaN(v) || v < 0 ? (k === 'width' ? 300 : 150) : v; }, set(v) { this.setAttribute(k, String(Math.max(0, v | 0))); if (this._cvid !== undefined) { B.cv_size(this._cvid, this.width, this.height); if (this._ctx2d) this._ctx2d._reset(); } }, configurable: true });
 // customElements: registro, mejora (upgrade) y connected/disconnected/attributeChanged
 const ceReg = new Map(), ceByCtor = new Map(), ceWait = new Map();
 function ceUpgrade(el) {
@@ -908,7 +1046,52 @@ function sheetOf(el) {
   return null;
 }
 // ---------------- Path2D, WebSocket y Worker (de momento: lo justo para que las webs sigan) ----------------
-class Path2D_ { constructor() { this._c = []; } addPath() {} closePath() {} moveTo() {} lineTo() {} bezierCurveTo() {} quadraticCurveTo() {} arc() {} arcTo() {} ellipse() {} rect() {} roundRect() {} }
+class Path2D_ {
+  constructor(p) { this._c = []; if (p instanceof Path2D_) this._c = p._c.slice(); else if (typeof p === 'string') svgPathTo(this, p); }
+  _replay(ctx) { for (const [k, a] of this._c) ctx[k](...a); }
+  addPath(p, m) { if (!(p instanceof Path2D_)) return; if (!m) { this._c.push(...p._c); return; } this._c.push(['save', []], ['transform', [m.a ?? 1, m.b ?? 0, m.c ?? 0, m.d ?? 1, m.e ?? 0, m.f ?? 0]], ...p._c, ['restoreTf', []]); }
+  roundRect(x, y, w, h, r) { cvRoundRect(this, x, y, w, h, r); }
+}
+for (const k of ['closePath', 'moveTo', 'lineTo', 'bezierCurveTo', 'quadraticCurveTo', 'arc', 'arcTo', 'ellipse', 'rect']) Path2D_.prototype[k] = function (...a) { this._c.push([k, a]); };
+CanvasRenderingContext2D_.prototype.restoreTf = function () { const o = this._st.pop(); if (o) { this._s._m = o._m; B.cv_restore(this._id); this._tf(); } };
+// «M10 10 L20 20 …» de SVG → órdenes del lienzo
+function svgPathTo(t, d) {
+  const tk = String(d).match(/[a-zA-Z]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/g) || [];
+  let i = 0, cmd = '', x = 0, y = 0, sx = 0, sy = 0, cx = 0, cy = 0, qx = 0, qy = 0, prev = '';
+  const n = () => +tk[i++], num = () => i < tk.length && !/[a-zA-Z]/.test(tk[i]);
+  while (i < tk.length) {
+    if (/[a-zA-Z]/.test(tk[i])) cmd = tk[i++]; else if (!cmd) { i++; continue; }
+    const rel = cmd === cmd.toLowerCase(), C = cmd.toUpperCase(), ox = rel ? x : 0, oy = rel ? y : 0;
+    if (C === 'Z') { t.closePath(); x = sx; y = sy; prev = 'Z'; continue; }
+    if (!num()) { cmd = ''; continue; }
+    if (C === 'M') { x = ox + n(); y = oy + n(); t.moveTo(x, y); sx = x; sy = y; cmd = rel ? 'l' : 'L'; }
+    else if (C === 'L') { x = ox + n(); y = oy + n(); t.lineTo(x, y); }
+    else if (C === 'H') { x = ox + n(); t.lineTo(x, y); }
+    else if (C === 'V') { y = (rel ? y : 0) + n(); t.lineTo(x, y); }
+    else if (C === 'C') { const a = ox + n(), b = oy + n(); cx = ox + n(); cy = oy + n(); x = ox + n(); y = oy + n(); t.bezierCurveTo(a, b, cx, cy, x, y); }
+    else if (C === 'S') { const a = /[CS]/.test(prev) ? 2 * x - cx : x, b = /[CS]/.test(prev) ? 2 * y - cy : y; cx = ox + n(); cy = oy + n(); x = ox + n(); y = oy + n(); t.bezierCurveTo(a, b, cx, cy, x, y); }
+    else if (C === 'Q') { qx = ox + n(); qy = oy + n(); x = ox + n(); y = oy + n(); t.quadraticCurveTo(qx, qy, x, y); }
+    else if (C === 'T') { qx = /[QT]/.test(prev) ? 2 * x - qx : x; qy = /[QT]/.test(prev) ? 2 * y - qy : y; x = ox + n(); y = oy + n(); t.quadraticCurveTo(qx, qy, x, y); }
+    else if (C === 'A') {
+      let rx = Math.abs(n()), ry = Math.abs(n()); const ph = n() * Math.PI / 180, fa = n(), fs = n(), x2 = ox + n(), y2 = oy + n();
+      if (!rx || !ry) { t.lineTo(x2, y2); }
+      else {
+        const cp = Math.cos(ph), sp = Math.sin(ph), dx = (x - x2) / 2, dy = (y - y2) / 2, x1p = cp * dx + sp * dy, y1p = -sp * dx + cp * dy;
+        const lam = x1p * x1p / (rx * rx) + y1p * y1p / (ry * ry); if (lam > 1) { rx *= Math.sqrt(lam); ry *= Math.sqrt(lam); }
+        let num_ = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p; if (num_ < 0) num_ = 0;
+        let k = Math.sqrt(num_ / (rx * rx * y1p * y1p + ry * ry * x1p * x1p)); if (fa === fs) k = -k;
+        const cxp = k * rx * y1p / ry, cyp = -k * ry * x1p / rx, ccx = cp * cxp - sp * cyp + (x + x2) / 2, ccy = sp * cxp + cp * cyp + (y + y2) / 2;
+        const ang = (ux, uy, vx, vy) => Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+        const a0 = ang(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry); let da = ang((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry);
+        if (!fs && da > 0) da -= 2 * Math.PI; else if (fs && da < 0) da += 2 * Math.PI;
+        t.ellipse(ccx, ccy, rx, ry, ph, a0, a0 + da, !fs);
+      }
+      x = x2; y = y2;
+    }
+    else { i++; }
+    prev = C;
+  }
+}
 // WebSocket de verdad: la conexión la lleva el C (ws.c); aquí solo el objeto y sus eventos
 const wsMap = new Map(); let wsNext = 1;
 class CloseEvent_ extends Event_ { constructor(t, o) { super(t, o); o = o || {}; this.code = o.code || 0; this.reason = o.reason || ''; this.wasClean = !!o.wasClean; } }
@@ -1582,7 +1765,7 @@ const props = {
   Image: class extends Element_ { constructor(w, h) { super('img'); if (w) this.setAttribute('width', w); if (h) this.setAttribute('height', h); } },
   Audio: class extends Element_ { constructor(u) { super('audio'); if (u) this.setAttribute('src', u); } },
   MutationObserver: Observer, ResizeObserver: ResizeObserver_, Path2D: Path2D_, WebSocket: WebSocket_, Worker: Worker_, SharedWorker: Worker_, CSSStyleSheet: CSSStyleSheet_, CSSRule: CSSRule_, CSSStyleRule: CSSRule_, CSSMediaRule: CSSRule_, StyleSheet: CSSStyleSheet_, Intl: G.Intl, indexedDB: IDB.factory, caches: CacheStorage_, Cache: CacheStorage_.Cache, CacheStorage: CacheStorage_.CacheStorage, IDBKeyRange: IDB.KeyRange, IDBRequest: IDB.Req, IDBOpenDBRequest: IDB.Req, IDBDatabase: IDB.DB, IDBTransaction: IDB.Tx, IDBObjectStore: IDB.Store, IDBIndex: IDB.Index, IDBCursor: IDB.Cursor, IDBCursorWithValue: IDB.Cursor, PerformanceObserver: Object.assign(Observer, { supportedEntryTypes: [] }), IntersectionObserver: IntersectionObserver_,
-  ImageData: ImageData_, CanvasRenderingContext2D: CanvasRenderingContext2D_, CanvasGradient: CanvasGradient_, OffscreenCanvas: OffscreenCanvas_, createImageBitmap: (x) => Promise.resolve({ width: (x && x.width) || 0, height: (x && x.height) || 0, close() {} }), WebGLRenderingContext: class WebGLRenderingContext {}, WebGL2RenderingContext: class WebGL2RenderingContext {},
+  ImageData: ImageData_, CanvasRenderingContext2D: CanvasRenderingContext2D_, CanvasGradient: CanvasGradient_, CanvasPattern: CanvasPattern_, Path2D: Path2D_, OffscreenCanvas: OffscreenCanvas_, createImageBitmap: (x) => Promise.resolve({ width: (x && (x.naturalWidth || x.width)) || 0, height: (x && (x.naturalHeight || x.height)) || 0, _bmp: x, close() {} }), WebGLRenderingContext: class WebGLRenderingContext {}, WebGL2RenderingContext: class WebGL2RenderingContext {},
   WebAssembly: WA, PerformanceEntry: perf_.PerformanceEntry, PerformanceMark: perf_.PerformanceMark, PerformanceMeasure: perf_.PerformanceMeasure, Window: Window_, WindowProperties: Object,
   customElements: customElements_, CustomElementRegistry: class CustomElementRegistry {},
   CSS: { supports: () => false, escape: s => String(s).replace(/([^\w-])/g, '\\$1') },
