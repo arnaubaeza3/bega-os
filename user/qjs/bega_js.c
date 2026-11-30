@@ -205,7 +205,7 @@ static void on_reject(JSContext *c, JSValueConst p, JSValueConst reason, int han
 }
 static JSContext *new_ctx(JSRuntime **prt, const char *url, int with_dom) {
     JSRuntime *rt = JS_NewRuntime(); if (!rt) return 0;
-    JS_SetMemoryLimit(rt, 256u << 20);
+    JS_SetMemoryLimit(rt, 320u << 20);
     JS_SetMaxStackSize(rt, 768u << 10);
     JS_SetInterruptHandler(rt, interrupt, 0);
     JS_SetHostPromiseRejectionTracker(rt, on_reject, 0);
@@ -335,6 +335,7 @@ int bjs_dirty(void) {
 char *bjs_page_html(int *len) {
     *len = 0; if (!pctx) return 0;
     JSValue r = call_global(pctx, "__bega_html", 0, 0);
+    if (!JS_IsString(r)) { JS_FreeValue(pctx, r); return 0; }   // si falla, se queda la versión anterior
     size_t l; const char *s = JS_ToCStringLen(pctx, &l, r);
     char *out = 0;
     if (s) { out = malloc(l + 1); if (out) { memcpy(out, s, l); out[l] = 0; *len = (int)l; } JS_FreeCString(pctx, s); }

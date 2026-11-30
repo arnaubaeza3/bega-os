@@ -21,7 +21,7 @@ function decode(s) {
     return ENT[e] !== undefined ? ENT[e] : m;
   });
 }
-const escT = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const escT = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const escA = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 let dirty = false, version = 0;
 function touch() { dirty = true; version++; }
@@ -114,8 +114,8 @@ class Node_ extends EventTarget_ {
   normalize() {}
 }
 Node_.ELEMENT_NODE = 1; Node_.TEXT_NODE = 3; Node_.COMMENT_NODE = 8; Node_.DOCUMENT_NODE = 9; Node_.DOCUMENT_FRAGMENT_NODE = 11;
-class Text_ extends Node_ { constructor(d) { super(3, '#text'); this.data = d; } get length() { return this.data.length; } get wholeText() { return this.data; } splitText(i) { const t = new Text_(this.data.slice(i)); this.data = this.data.slice(0, i); this.after(t); return t; } }
-class Comment_ extends Node_ { constructor(d) { super(8, '#comment'); this.data = d; } }
+class Text_ extends Node_ { constructor(d) { super(3, '#text'); this.data = d === undefined ? '' : String(d); } get length() { return this.data.length; } get wholeText() { return this.data; } splitText(i) { const t = new Text_(this.data.slice(i)); this.data = this.data.slice(0, i); this.after(t); return t; } }
+class Comment_ extends Node_ { constructor(d) { super(8, '#comment'); this.data = d === undefined ? '' : String(d); } }
 class Fragment_ extends Node_ { constructor() { super(11, '#document-fragment'); } }
 
 class TokenList_ {
@@ -418,7 +418,8 @@ function parseInto(root, html, doc) {
 }
 function ser(n) {
   if (n.nodeType === 3) { const p = n.parentNode; return p && p.nodeType === 1 && (p.localName === 'script' || p.localName === 'style') ? n.data : escT(n.data); }
-  if (n.nodeType === 8) return '<!--' + n.data + '-->';
+  if (n.nodeType === 8) return '<!--' + String(n.data).replace(/--/g, '- -') + '-->';
+  if (n.nodeType !== 1 || typeof n.localName !== 'string') return n.childNodes ? n.childNodes.map(ser).join('') : '';
   if (n.nodeType === 11 || n.nodeType === 9) return n.childNodes.map(ser).join('');
   let s = '<' + n.localName;
   for (const a of n._attrs) s += ' ' + a[0] + '="' + escA(a[1]) + '"';
@@ -426,7 +427,7 @@ function ser(n) {
   if (n.localName === 'input' && n._value !== undefined && !n.hasAttribute('value')) s += ' value="' + escA(n._value) + '"';
   s += '>';
   if (VOID.has(n.localName)) return s;
-  for (const c of n.childNodes) s += ser(c);
+  for (const c of n.childNodes) { try { s += ser(c); } catch (e) {} }
   return s + '</' + n.localName + '>';
 }
 
@@ -1066,7 +1067,7 @@ G.__bega_tick = function (now) {
 };
 G.__bega_next = function () { let m = 1e15; for (const t of timers) if (t.at < m) m = t.at; return m; };
 G.__bega_dirty = function () { const d = dirty; dirty = false; return d; };
-G.__bega_html = function () { return ser(document); };
+G.__bega_html = function () { try { return ser(document); } catch (e) { try { console.error('No se pudo pasar la página a HTML: ' + e + (e && e.stack ? '\n' + e.stack : '')); } catch (e2) {} return undefined; } };
 G.__bega_click = function (id) {
   const el = clickMap.get(+id); if (!el) return;
   const ev = new MouseEvent_('click', { bubbles: true, cancelable: true });
