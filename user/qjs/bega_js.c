@@ -39,7 +39,7 @@ static int q_pop_bin(struct q *q, int *id, char *out, int max, int *len) {
     if (m->s) memcpy(out, m->s, (size_t)n); out[n] = 0; *len = n;
     free(m->s); return 1;
 }
-static struct q q_nav, q_notify, q_req, q_log;
+static struct q q_nav, q_notify, q_req, q_log, q_ws;
 static int nerrors;
 
 // ---------------- funciones nativas para dom.js ----------------
@@ -158,6 +158,30 @@ static JSValue n_mod_load(JSContext *c, JSValueConst t, int argc, JSValueConst *
     if (b) JS_FreeCString(c, b); if (u) JS_FreeCString(c, u);
     return r;
 }
+static JSValue n_ws(JSContext *c, JSValueConst t, int argc, JSValueConst *v) {     // (orden, id, a, b): WebSocket hacia el C
+    (void)t; if (argc < 2) return JS_UNDEFINED;
+    const char *cmd = JS_ToCString(c, v[0]); int id = 0; JS_ToInt32(c, &id, v[1]);
+    if (!cmd) return JS_UNDEFINED;
+    if (cmd[0] == 'o') {                       // abrir: url, protocolos
+        const char *u = argc > 2 ? JS_ToCString(c, v[2]) : 0, *pr = argc > 3 ? JS_ToCString(c, v[3]) : 0;
+        size_t ul = u ? strlen(u) : 0, pl = pr ? strlen(pr) : 0; char *m = malloc(ul + pl + 3);
+        if (m) { m[0] = 'o'; memcpy(m + 1, u ? u : "", ul); m[1 + ul] = '\n'; memcpy(m + 2 + ul, pr ? pr : "", pl); q_push(&q_ws, id, m, (int)(ul + pl + 2)); free(m); }
+        if (u) JS_FreeCString(c, u); if (pr) JS_FreeCString(c, pr);
+    } else if (cmd[0] == 't' && argc > 2) {    // texto
+        size_t l; const char *d = JS_ToCStringLen(c, &l, v[2]);
+        if (d) { char *m = malloc(l + 1); if (m) { m[0] = 't'; memcpy(m + 1, d, l); q_push(&q_ws, id, m, (int)l + 1); free(m); } JS_FreeCString(c, d); }
+    } else if (cmd[0] == 'b' && argc > 2) {    // binario (ArrayBuffer)
+        size_t l; uint8_t *d = JS_GetArrayBuffer(c, &l, v[2]);
+        if (!d) JS_FreeValue(c, JS_GetException(c));
+        char *m = malloc(l + 1); if (m) { m[0] = 'b'; if (d) memcpy(m + 1, d, l); q_push(&q_ws, id, m, (int)l + 1); free(m); }
+    } else if (cmd[0] == 'c') {                // cerrar: código, motivo
+        int code = 0; if (argc > 2) JS_ToInt32(c, &code, v[2]);
+        const char *r = argc > 3 ? JS_ToCString(c, v[3]) : 0; char m[160]; snprintf(m, sizeof m, "c%d\n%.120s", code, r ? r : "");
+        q_push(&q_ws, id, m, (int)strlen(m)); if (r) JS_FreeCString(c, r);
+    }
+    JS_FreeCString(c, cmd);
+    return JS_UNDEFINED;
+}
 static JSValue n_run(JSContext *c, JSValueConst t, int argc, JSValueConst *v) {   // (código, nombre): como eval global, pero con el nombre del script en los errores
     (void)t; if (argc < 1) return JS_UNDEFINED;
     size_t l; const char *s = JS_ToCStringLen(c, &l, v[0]); if (!s) return JS_EXCEPTION;
@@ -217,6 +241,7 @@ static void add_native(JSContext *ctx, const char *url) {
     JS_SetPropertyStr(ctx, b, "mse", JS_NewCFunction(ctx, n_mse_op, "mse", 4));
     JS_SetPropertyStr(ctx, b, "media", JS_NewCFunction(ctx, n_media, "media", 2));
     JS_SetPropertyStr(ctx, b, "run", JS_NewCFunction(ctx, n_run, "run", 2));
+    JS_SetPropertyStr(ctx, b, "ws", JS_NewCFunction(ctx, n_ws, "ws", 4));
     JS_SetPropertyStr(ctx, b, "mod_put", JS_NewCFunction(ctx, n_mod_put, "mod_put", 2));
     JS_SetPropertyStr(ctx, b, "mod_load", JS_NewCFunction(ctx, n_mod_load, "mod_load", 2));
     JS_SetPropertyStr(ctx, b, "url", JS_NewString(ctx, url));
@@ -319,6 +344,7 @@ void bjs_page_end(void) {
     if (ssrc) { for (int i = 0; i < nscripts; i++) free(ssrc[i]); free(ssrc); ssrc = 0; }
     nscripts = 0;
     while (q_pop(&q_req, 0, 0, 0)) ;
+    while (q_pop(&q_ws, 0, 0, 0)) ;
     while (q_pop(&q_nav, 0, 0, 0)) ;
     nerrors = 0;
 }
@@ -357,7 +383,7 @@ int bjs_script_src(int i, char *url, int max) {
 }
 static void run_script(int i, JSValue code) {
     JSValue a[2] = { JS_NewInt32(pctx, i), code };
-    deadline = ui_mono_ns() + 10000000000ull;
+    deadline = ui_mono_ns() + 60000000000ull;
     JSValue r = call_global(pctx, "__bega_run", 2, a);
     JS_FreeValue(pctx, r); JS_FreeValue(pctx, a[0]);
     run_jobs(prt);
@@ -435,6 +461,16 @@ int bjs_take_nav(char *url, int max) { return q_pop(&q_nav, 0, url, max); }
 int bjs_take_notify(char *msg, int max) { return q_pop(&q_notify, 0, msg, max); }
 int bjs_take_request(int *id, char *url, int max) { return q_pop(&q_req, id, url, max); }
 int bjs_take_request_bin(int *id, char *buf, int max, int *len) { return q_pop_bin(&q_req, id, buf, max, len); }
+int bjs_take_ws(int *id, char *buf, int max, int *len) { return q_pop_bin(&q_ws, id, buf, max, len); }
+void bjs_ws_event(int id, int kind, const unsigned char *d, int n, int code) {
+    if (!pctx) return;
+    JSValue data = kind == 3 ? JS_NewArrayBufferCopy(pctx, d ? d : (const uint8_t *)"", d ? (size_t)n : 0) : JS_NewStringLen(pctx, d ? (const char *)d : "", d ? (size_t)n : 0);
+    JSValue a[4] = { JS_NewInt32(pctx, id), JS_NewInt32(pctx, kind), data, JS_NewInt32(pctx, code) };
+    deadline = ui_mono_ns() + 5000000000ull;
+    JSValue r = call_global(pctx, "__bega_ws", 4, a); JS_FreeValue(pctx, r);
+    for (int i = 0; i < 4; i++) JS_FreeValue(pctx, a[i]);
+    run_jobs(prt); deadline = 0;
+}
 int bjs_take_log(char *line, int max) { return q_pop(&q_log, 0, line, max); }
 void bjs_request_done2(int id, int status, const char *body, int len, const char *url, const char *hdrs) {
     if (!pctx) return;

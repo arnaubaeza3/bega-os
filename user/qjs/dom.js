@@ -58,7 +58,7 @@ class EventTarget_ {
   }
   dispatchEvent(ev) {
     ev.target = this;
-    const path = []; for (let n = this; n; n = n.parentNode) path.push(n);
+    const path = []; for (let n = this; n; n = n.parentNode || (ev.composed !== false && n.host && n.nodeType === 11 ? n.host : null)) path.push(n);
     if (this.nodeType && this.isConnected) path.push(G);
     for (const n of path) { n._fire(ev); if (ev._stop || !ev.bubbles) break; }
     return !ev.defaultPrevented;
@@ -75,7 +75,7 @@ class Node_ extends EventTarget_ {
   get lastChild() { return this.childNodes[this.childNodes.length - 1] || null; }
   get nextSibling() { const p = this.parentNode; if (!p) return null; const c = p.childNodes; return c[c.indexOf(this) + 1] || null; }
   get previousSibling() { const p = this.parentNode; if (!p) return null; const c = p.childNodes, i = c.indexOf(this); return i > 0 ? c[i - 1] : null; }
-  get isConnected() { let n = this; while (n.parentNode) n = n.parentNode; return n === document; }
+  get isConnected() { let n = this; for (;;) { while (n.parentNode) n = n.parentNode; if (n.nodeType === 11 && n.host) n = n.host; else break; } return n === document; }
   hasChildNodes() { return this.childNodes.length > 0; }
   contains(o) { for (let n = o; n; n = n.parentNode) if (n === this) return true; return false; }
   getRootNode() { let n = this; while (n.parentNode) n = n.parentNode; return n; }
@@ -84,14 +84,14 @@ class Node_ extends EventTarget_ {
     if (n.parentNode) n.parentNode.removeChild(n);
     return [n];
   }
-  appendChild(n) { const l = this._adopt(n); for (const c of l) { c.parentNode = this; this.childNodes.push(c); } touch(); newScripts(l); return n; }
+  appendChild(n) { const l = this._adopt(n); for (const c of l) { c.parentNode = this; this.childNodes.push(c); } touch(); newScripts(l); if (ceReg.size) ceInserted(l); return n; }
   insertBefore(n, ref) {
     if (!ref) return this.appendChild(n);
     const list = this._adopt(n); let i = this.childNodes.indexOf(ref); if (i < 0) i = this.childNodes.length;
     for (const c of list) { c.parentNode = this; this.childNodes.splice(i++, 0, c); }
-    touch(); newScripts(list); return n;
+    touch(); newScripts(list); if (ceReg.size) ceInserted(list); return n;
   }
-  removeChild(n) { const i = this.childNodes.indexOf(n); if (i >= 0) { this.childNodes.splice(i, 1); n.parentNode = null; touch(); } return n; }
+  removeChild(n) { const i = this.childNodes.indexOf(n); if (i >= 0) { const was = ceReg.size && n.isConnected; this.childNodes.splice(i, 1); n.parentNode = null; touch(); if (was) ceRemoved(n); } return n; }
   replaceChild(n, old) { this.insertBefore(n, old); return this.removeChild(old); }
   remove() { if (this.parentNode) this.parentNode.removeChild(this); }
   _nodes(args) { return args.map(a => typeof a === 'object' && a && a.nodeType ? a : document.createTextNode(String(a))); }
@@ -177,13 +177,16 @@ function innerTextOf(el) {
   for (const c of el.childNodes) go(c);
   return o.replace(/[ \t]*\n[ \t]*/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\n+$/g, '');
 }
+const TAGP = Object.create(null);           // etiqueta -> prototipo (HTMLDivElement, HTMLInputElement…), se rellena más abajo
+let ceUp = null;
 class Element_ extends Node_ {
-  constructor(name) { const n = String(name).toLowerCase(); super(1, n.toUpperCase()); this.localName = n; this._attrs = []; this._style = null; }
+  constructor(name) { const n = String(name).toLowerCase(); super(1, n.toUpperCase()); this.localName = n; this._attrs = []; this._style = null;
+    if (new.target === Element_) { const P = TAGP[n] || (n.indexOf('-') > 0 ? HTMLElement_.prototype : null); if (P) Object.setPrototypeOf(this, P); } }
   get tagName() { return this.nodeName; }
   get namespaceURI() { return 'http://www.w3.org/1999/xhtml'; }
   getAttribute(n) { n = String(n).toLowerCase(); const a = this._attrs.find(x => x[0] === n); return a ? a[1] : null; }
-  setAttribute(n, v) { n = String(n).toLowerCase(); v = String(v); const a = this._attrs.find(x => x[0] === n); if (a) a[1] = v; else this._attrs.push([n, v]); if (n.startsWith('on')) this._clickable(); if ((n === 'src' || n === 'srcset') && this.localName === 'img' && (this._onload || (this._ls && this._ls.load))) imgLoadSoon(this); touch(); }
-  removeAttribute(n) { n = String(n).toLowerCase(); const i = this._attrs.findIndex(x => x[0] === n); if (i >= 0) { this._attrs.splice(i, 1); touch(); } }
+  setAttribute(n, v) { n = String(n).toLowerCase(); v = String(v); const a = this._attrs.find(x => x[0] === n); const old = a ? a[1] : null; if (a) a[1] = v; else this._attrs.push([n, v]); if (this._ce) ceAttr(this, n, old, v); if (n.startsWith('on')) this._clickable(); if ((n === 'src' || n === 'srcset') && this.localName === 'img' && (this._onload || (this._ls && this._ls.load))) imgLoadSoon(this); touch(); }
+  removeAttribute(n) { n = String(n).toLowerCase(); const i = this._attrs.findIndex(x => x[0] === n); if (i >= 0) { const old = this._attrs[i][1]; this._attrs.splice(i, 1); touch(); if (this._ce) ceAttr(this, n, old, null); } }
   hasAttribute(n) { return this.getAttribute(n) !== null; }
   toggleAttribute(n, f) { const h = this.hasAttribute(n); if (f === undefined ? h : !f) { this.removeAttribute(n); return false; } this.setAttribute(n, ''); return true; }
   getAttributeNames() { return this._attrs.map(a => a[0]); }
@@ -208,7 +211,7 @@ class Element_ extends Node_ {
   get nextElementSibling() { for (let n = this.nextSibling; n; n = n.nextSibling) if (n.nodeType === 1) return n; return null; }
   get previousElementSibling() { for (let n = this.previousSibling; n; n = n.previousSibling) if (n.nodeType === 1) return n; return null; }
   get innerHTML() { return this.childNodes.map(c => ser(c)).join(''); }
-  set innerHTML(v) { for (const c of this.childNodes) c.parentNode = null; this.childNodes = []; parseInto(this, String(v == null ? '' : v)); touch(); }
+  set innerHTML(v) { const old = this.childNodes; for (const c of old) c.parentNode = null; this.childNodes = []; if (ceReg.size && this.isConnected) for (const c of old) ceRemoved(c); parseInto(this, String(v == null ? '' : v)); touch(); if (ceReg.size) ceInserted(this.childNodes); }
   get outerHTML() { return ser(this); }
   set outerHTML(v) { const f = document.createDocumentFragment(); parseInto(f, String(v)); this.replaceWith(f); }
   get innerText() { return innerTextOf(this); } set innerText(v) { this.textContent = v; }
@@ -258,7 +261,9 @@ class Element_ extends Node_ {
   scrollIntoView() {} scrollTo() {} scroll() {} focus() { document.activeElement = this; } blur() {}
   click() { const ev = new MouseEvent_('click', { bubbles: true, cancelable: true }); const ok = this.dispatchEvent(ev); if (ok) defaultAction(this); }
   animate() { return { finished: Promise.resolve(), cancel() {}, play() {}, pause() {}, onfinish: null }; }
-  attachShadow() { const f = document.createElement('div'); this.appendChild(f); return f; }
+  attachShadow(o) { if (this._shadow) throw new DOMException_("Failed to execute 'attachShadow' on 'Element': Shadow root cannot be created on a host which already hosts a shadow tree.", 'NotSupportedError');
+    const f = new ShadowRoot_(); f.host = this; f.mode = (o && o.mode) || 'open'; f.delegatesFocus = !!(o && o.delegatesFocus); this._shadow = f; if (f.mode === 'open') this._openShadow = f; touch(); return f; }
+  get shadowRoot() { return this._openShadow || null; }
   get hidden() { return this.hasAttribute('hidden'); } set hidden(v) { this.toggleAttribute('hidden', !!v); }
   get value() { if (this.localName === 'textarea') return this._value ?? this.textContent; if (this.localName === 'select') { const o = this.querySelector('option[selected]') || this.querySelector('option'); return o ? (o.getAttribute('value') ?? o.textContent) : ''; } return this._value ?? (this.getAttribute('value') || ''); }
   set value(v) { this._value = String(v); if (this.localName === 'input') this.setAttribute('value', v); touch(); }
@@ -272,7 +277,7 @@ class Element_ extends Node_ {
   submit() { formSubmit(this, false); } requestSubmit(sb) { formSubmit(this, true, sb); } reset() { this.dispatchEvent(new Event_('reset', { bubbles: true, cancelable: true })); }
   checkValidity() { return true; } reportValidity() { return true; }
   get text() { return this.textContent; } set text(v) { this.textContent = v; }
-  get content() { if (this.localName !== 'template') return this.getAttribute('content'); const f = document.createDocumentFragment(); for (const c of this.childNodes) f.appendChild(c.cloneNode(true)); return f; }
+  get content() { if (this.localName !== 'template') return this.getAttribute('content'); if (!this._content) { const f = document.createDocumentFragment(); for (const c of this.childNodes) f.appendChild(c.cloneNode(true)); this._content = f; } return this._content; }
   get complete() { return true; } get naturalWidth() { return +this.getAttribute('width') || 0; } get naturalHeight() { return +this.getAttribute('height') || 0; }
   get sheet() { return sheetOf(this); }
   get adoptedStyleSheets() { return this._adopted || (this._adopted = []); } set adoptedStyleSheets(v) { this._adopted = Array.from(v || []); touch(); }
@@ -285,6 +290,92 @@ for (const p of REFLECT) {
 for (const k of HYPER) if (!Object.getOwnPropertyDescriptor(Element_.prototype, k)) Object.defineProperty(Element_.prototype, k, {
   get() { if (this.localName !== 'a' && this.localName !== 'area') return undefined; const u = hyperURL(this); return u ? u[k] : (k === 'origin' ? 'null' : ''); },
   set(v) { if (this.localName !== 'a' && this.localName !== 'area') return; const u = hyperURL(this) || new URL_(B.url); if (k === 'origin') return; if (k === 'hash') u.hash = v ? (String(v)[0] === '#' ? v : '#' + v) : ''; else if (k === 'search') u.search = v ? (String(v)[0] === '?' ? v : '?' + v) : ''; else if (k === 'protocol') u.protocol = String(v).replace(/:?$/, ':'); else u[k] = v; if (k === 'hostname' || k === 'port') u.host = u.hostname + (u.port ? ':' + u.port : ''); if (k === 'host') { u.hostname = String(v).replace(/:\d+$/, ''); u.port = (String(v).match(/:(\d+)$/) || [])[1] || ''; } this.setAttribute('href', u.href); }, configurable: true });
+// ---------------- Clases por etiqueta (HTMLDivElement…), sombra (shadow DOM) y elementos personalizados ----------------
+for (const k of ['querySelector', 'querySelectorAll', 'getElementsByTagName', 'getElementsByClassName']) if (!Fragment_.prototype[k]) Fragment_.prototype[k] = Element_.prototype[k];
+Fragment_.prototype.getElementById = function (id) { return walk(this).find(e => e.getAttribute('id') === String(id)) || null; };
+class ShadowRoot_ extends Fragment_ {
+  get innerHTML() { return this.childNodes.map(c => ser(c)).join(''); }
+  set innerHTML(v) { for (const c of this.childNodes) c.parentNode = null; this.childNodes = []; parseInto(this, String(v == null ? '' : v)); touch(); if (ceReg.size) ceInserted(this.childNodes); }
+  get adoptedStyleSheets() { return this._adopted || (this._adopted = []); } set adoptedStyleSheets(v) { this._adopted = Array.from(v || []); touch(); }
+  get activeElement() { return null; } get styleSheets() { return []; }
+  getSelection() { return G.getSelection ? G.getSelection() : null; }
+}
+class HTMLElement_ extends Element_ {
+  constructor(name) {
+    if (name === undefined) {                                   // new MiElemento() o una mejora (upgrade) de un elemento que ya existe
+      if (ceUp) { const el = ceUp; ceUp = null; Object.setPrototypeOf(el, new.target.prototype); return el; }
+      const tag = ceByCtor.get(new.target);
+      if (!tag) throw new TypeError('Illegal constructor');
+      super(tag); this._ce = 1; return;
+    }
+    super(name);
+  }
+}
+class SVGElement_ extends Element_ { get namespaceURI() { return 'http://www.w3.org/2000/svg'; } get ownerSVGElement() { let n = this.parentNode; while (n && n.localName !== 'svg') n = n.parentNode; return n || null; } getBBox() { const r = this.getBoundingClientRect(); return { x: 0, y: 0, width: r.width, height: r.height }; } getTotalLength() { return 0; } }
+const HCLS = { HTMLElement: HTMLElement_ }, mkC = (n, B) => ({ [n]: class extends B {} })[n];
+HCLS.HTMLMediaElement = mkC('HTMLMediaElement', HTMLElement_);
+const TAGN = { div: 'Div', span: 'Span', a: 'Anchor', img: 'Image', input: 'Input', button: 'Button', form: 'Form', script: 'Script', iframe: 'IFrame', template: 'Template', canvas: 'Canvas', select: 'Select', textarea: 'TextArea', link: 'Link', style: 'Style', meta: 'Meta', body: 'Body', head: 'Head', html: 'Html', ul: 'UList', ol: 'OList', li: 'LI', p: 'Paragraph', table: 'Table', label: 'Label', option: 'Option', h1: 'Heading', h2: 'Heading', h3: 'Heading', h4: 'Heading', h5: 'Heading', h6: 'Heading', slot: 'Slot', picture: 'Picture', source: 'Source', tr: 'TableRow', td: 'TableCell', th: 'TableCell', thead: 'TableSection', tbody: 'TableSection', tfoot: 'TableSection', caption: 'TableCaption', col: 'TableCol', colgroup: 'TableCol', hr: 'HR', br: 'BR', pre: 'Pre', blockquote: 'Quote', q: 'Quote', dialog: 'Dialog', details: 'Details', fieldset: 'FieldSet', legend: 'Legend', dl: 'DList', progress: 'Progress', output: 'Output', data: 'Data', time: 'Time', map: 'Map', area: 'Area', object: 'Object', embed: 'Embed', track: 'Track', ins: 'Mod', del: 'Mod', title: 'Title', base: 'Base', menu: 'Menu', optgroup: 'OptGroup', datalist: 'DataList', meter: 'Meter', param: 'Param', frame: 'Frame', frameset: 'FrameSet', marquee: 'Marquee', font: 'Font', dir: 'Directory', video: 'Video', audio: 'Audio' };
+for (const t in TAGN) { const n = 'HTML' + TAGN[t] + 'Element'; if (!HCLS[n]) HCLS[n] = mkC(n, t === 'video' || t === 'audio' ? HCLS.HTMLMediaElement : HTMLElement_); TAGP[t] = HCLS[n].prototype; }
+for (const t of ['section', 'article', 'nav', 'header', 'footer', 'main', 'aside', 'b', 'i', 'u', 's', 'em', 'strong', 'small', 'abbr', 'code', 'kbd', 'samp', 'var', 'sub', 'sup', 'mark', 'cite', 'dfn', 'figure', 'figcaption', 'address', 'summary', 'noscript', 'bdi', 'bdo', 'rp', 'rt', 'ruby', 'wbr', 'center', 'big', 'tt', 'search', 'hgroup', 'nobr', 'acronym', 'strike']) TAGP[t] = HTMLElement_.prototype;
+HCLS.HTMLUnknownElement = mkC('HTMLUnknownElement', HTMLElement_);
+const SCLS = { SVGElement: SVGElement_ }; SCLS.SVGGraphicsElement = mkC('SVGGraphicsElement', SVGElement_); SCLS.SVGGeometryElement = mkC('SVGGeometryElement', SCLS.SVGGraphicsElement);
+const SVGN = { svg: ['SVG', 'G'], g: ['G', 'G'], path: ['Path', 'Geo'], use: ['Use', 'G'], image: ['Image', 'G'], text: ['Text', 'G'], tspan: ['TSpan', 'G'], rect: ['Rect', 'Geo'], circle: ['Circle', 'Geo'], ellipse: ['Ellipse', 'Geo'], line: ['Line', 'Geo'], polyline: ['Polyline', 'Geo'], polygon: ['Polygon', 'Geo'], defs: ['Defs', 'G'], symbol: ['Symbol', 'E'], lineargradient: ['LinearGradient', 'E'], radialgradient: ['RadialGradient', 'E'], stop: ['Stop', 'E'], clippath: ['ClipPath', 'E'], mask: ['Mask', 'E'], pattern: ['Pattern', 'E'], filter: ['Filter', 'E'], title: ['Title', 'E'], desc: ['Desc', 'E'], foreignobject: ['ForeignObject', 'G'], marker: ['Marker', 'E'], animate: ['Animate', 'E'], style: ['Style', 'E'] };
+const SVGP = Object.create(null);
+for (const t in SVGN) { const [nm, b] = SVGN[t], n = 'SVG' + nm + 'Element'; if (!SCLS[n]) SCLS[n] = mkC(n, b === 'Geo' ? SCLS.SVGGeometryElement : b === 'G' ? SCLS.SVGGraphicsElement : SVGElement_); SVGP[t] = SCLS[n].prototype; if (!TAGP[t]) TAGP[t] = SVGP[t]; }
+// <canvas>: de momento el contexto 2D no pinta (llegará con los gráficos nuevos), pero responde como en Chrome
+class ImageData_ { constructor(a, b, c) { if (a instanceof Uint8ClampedArray) { this.data = a; this.width = b; this.height = c || a.length / 4 / b; } else { this.width = a | 0; this.height = b | 0; this.data = new Uint8ClampedArray(Math.max(0, this.width * this.height * 4)); } this.colorSpace = 'srgb'; } }
+class CanvasGradient_ { addColorStop() {} }
+class CanvasRenderingContext2D_ {
+  constructor(c) { this.canvas = c; Object.assign(this, { fillStyle: '#000000', strokeStyle: '#000000', lineWidth: 1, font: '10px sans-serif', globalAlpha: 1, globalCompositeOperation: 'source-over', textAlign: 'start', textBaseline: 'alphabetic', direction: 'ltr', lineCap: 'butt', lineJoin: 'miter', miterLimit: 10, lineDashOffset: 0, shadowBlur: 0, shadowColor: 'rgba(0, 0, 0, 0)', shadowOffsetX: 0, shadowOffsetY: 0, imageSmoothingEnabled: true, imageSmoothingQuality: 'low', filter: 'none', letterSpacing: '0px', fontKerning: 'auto' }); this._st = []; }
+  save() { this._st.push({ ...this }); } restore() { const o = this._st.pop(); if (o) { delete o._st; Object.assign(this, o); } } reset() {}
+  measureText(t) { const m = /(\d+(?:\.\d+)?)px/.exec(this.font), px = m ? +m[1] : 10, w = String(t).length * px * 0.55; return { width: w, actualBoundingBoxLeft: 0, actualBoundingBoxRight: w, actualBoundingBoxAscent: px * 0.75, actualBoundingBoxDescent: px * 0.2, fontBoundingBoxAscent: px * 0.9, fontBoundingBoxDescent: px * 0.25, emHeightAscent: px * 0.8, emHeightDescent: px * 0.2, alphabeticBaseline: 0, hangingBaseline: px * 0.7, ideographicBaseline: -px * 0.2 }; }
+  getImageData(x, y, w, h) { return new ImageData_(Math.max(1, Math.abs(w | 0)), Math.max(1, Math.abs(h | 0))); }
+  createImageData(w, h) { return w instanceof ImageData_ ? new ImageData_(w.width, w.height) : new ImageData_(Math.abs(w | 0), Math.abs(h | 0)); }
+  createLinearGradient() { return new CanvasGradient_(); } createRadialGradient() { return new CanvasGradient_(); } createConicGradient() { return new CanvasGradient_(); } createPattern() { return { setTransform() {} }; }
+  getTransform() { return { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0, is2D: true, isIdentity: true }; } getLineDash() { return []; } isPointInPath() { return false; } isPointInStroke() { return false; } getContextAttributes() { return { alpha: true, colorSpace: 'srgb', desynchronized: false, willReadFrequently: false }; } isContextLost() { return false; }
+}
+for (const k of ['fillRect', 'strokeRect', 'clearRect', 'fillText', 'strokeText', 'beginPath', 'closePath', 'moveTo', 'lineTo', 'bezierCurveTo', 'quadraticCurveTo', 'arc', 'arcTo', 'ellipse', 'rect', 'roundRect', 'fill', 'stroke', 'clip', 'drawImage', 'putImageData', 'scale', 'rotate', 'translate', 'transform', 'setTransform', 'resetTransform', 'setLineDash', 'drawFocusIfNeeded', 'scrollPathIntoView']) CanvasRenderingContext2D_.prototype[k] = function () {};
+const PNG1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+const canvasMix = {
+  getContext(t) { t = String(t); if (t === '2d') return this._ctx2d || (this._ctx2d = new CanvasRenderingContext2D_(this)); if (t === 'bitmaprenderer') return { canvas: this, transferFromImageBitmap() {} }; return null; },
+  toDataURL() { return PNG1; }, toBlob(cb, type) { const b = new Blob_([Uint8Array.from(atobB(PNG1.slice(22)), c => c.charCodeAt(0))], { type: 'image/png' }); setTimeout(() => cb(b), 0); },
+  captureStream() { return { getTracks: () => [], getVideoTracks: () => [], getAudioTracks: () => [] }; }, transferControlToOffscreen() { return new OffscreenCanvas_(this.width, this.height); },
+};
+function atobB(s) { return G.atob ? G.atob(s) : ''; }
+class OffscreenCanvas_ extends EventTarget_ { constructor(w, h) { super(); this.width = w; this.height = h; } getContext(t) { return canvasMix.getContext.call(this, t); } convertToBlob() { return Promise.resolve(new Blob_([], { type: 'image/png' })); } transferToImageBitmap() { return { width: this.width, height: this.height, close() {} }; } }
+Object.assign(HCLS.HTMLCanvasElement.prototype, canvasMix);
+for (const k of ['width', 'height']) Object.defineProperty(HCLS.HTMLCanvasElement.prototype, k, { get() { const v = parseInt(this.getAttribute(k)); return isNaN(v) ? (k === 'width' ? 300 : 150) : v; }, set(v) { this.setAttribute(k, String(v | 0)); }, configurable: true });
+// customElements: registro, mejora (upgrade) y connected/disconnected/attributeChanged
+const ceReg = new Map(), ceByCtor = new Map(), ceWait = new Map();
+function ceUpgrade(el) {
+  const C = ceReg.get(el.localName); if (!C || el._ce) return;
+  el._ce = 1; ceUp = el;
+  try { new C(); } catch (e) { report(e); } finally { ceUp = null; }
+  if (C._obs && C._obs.length && typeof el.attributeChangedCallback === 'function') for (const a of el._attrs.slice()) if (C._obs.includes(a[0])) try { el.attributeChangedCallback(a[0], null, a[1]); } catch (e) { report(e); }
+  if (el.isConnected) ceConn(el);
+}
+function ceConn(el) { if (el._ceC) return; el._ceC = 1; if (typeof el.connectedCallback === 'function') try { el.connectedCallback(); } catch (e) { report(e); } }
+function ceDisc(el) { if (!el._ceC) return; el._ceC = 0; if (typeof el.disconnectedCallback === 'function') try { el.disconnectedCallback(); } catch (e) { report(e); } }
+function ceTree(n, f) { if (n.nodeType === 1) f(n); const kids = n.childNodes || []; for (const c of kids.slice()) ceTree(c, f); if (n._shadow) ceTree(n._shadow, f); }
+function ceInserted(list) { for (const n of list) { if (!n || (n.nodeType !== 1 && n.nodeType !== 11) || !n.isConnected) continue; ceTree(n, e => { if (!e._ce && ceReg.has(e.localName)) ceUpgrade(e); else if (e._ce) ceConn(e); }); } }
+function ceRemoved(n) { if (n && n.nodeType === 1) ceTree(n, e => { if (e._ce) ceDisc(e); }); }
+function ceAttr(el, name, old, v) { const C = el._ce && ceReg.get(el.localName); if (C && C._obs && C._obs.includes(name) && typeof el.attributeChangedCallback === 'function') try { el.attributeChangedCallback(name, old, v); } catch (e) { report(e); } }
+const customElements_ = {
+  define(name, C, opt) {
+    name = String(name);
+    if (!/^[a-z][^A-Z\s]*-[^A-Z\s]*$/.test(name)) throw new DOMException_("Failed to execute 'define' on 'CustomElementRegistry': \"" + name + "\" is not a valid custom element name", 'SyntaxError');
+    if (ceReg.has(name)) throw new DOMException_("Failed to execute 'define' on 'CustomElementRegistry': the name \"" + name + "\" has already been used with this registry", 'NotSupportedError');
+    if (typeof C !== 'function') throw new TypeError("Failed to execute 'define' on 'CustomElementRegistry': The provided value is not of type 'Function'.");
+    let obs = []; try { const o = C.observedAttributes; if (o) obs = Array.from(o, String); } catch (e) {}
+    C._obs = obs; ceReg.set(name, C); ceByCtor.set(C, name);
+    if (document) ceTree(document, e => { if (e.localName === name && !e._ce) ceUpgrade(e); });
+    const w = ceWait.get(name); if (w) { ceWait.delete(name); w.r(C); }
+  },
+  get(n) { return ceReg.get(String(n)); },
+  getName(C) { return ceByCtor.get(C) || null; },
+  whenDefined(n) { n = String(n); if (ceReg.has(n)) return Promise.resolve(ceReg.get(n)); let w = ceWait.get(n); if (!w) { let r; const p = new Promise(x => { r = x; }); w = { p, r }; ceWait.set(n, w); } return w.p; },
+  upgrade(root) { ceTree(root, e => { if (!e._ce && ceReg.has(e.localName)) ceUpgrade(e); }); },
+};
 Object.defineProperty(Element_.prototype, 'htmlFor', { get() { return this.getAttribute('for') || ''; }, set(v) { this.setAttribute('for', v); } });
 for (const ev of ['click', 'load', 'error', 'change', 'input', 'submit', 'keydown', 'keyup', 'mouseover', 'mouseout', 'focus', 'blur', 'scroll', 'resize', 'mousedown', 'mouseup', 'touchstart']) {
   const d = { get() { return this['_on' + ev] || null; }, set(f) { this['_on' + ev] = f; if (ev === 'click' || ev === 'mousedown' || ev === 'touchstart') this._clickable && this._clickable(); if (ev === 'load' && f && this.localName === 'img') imgLoadSoon(this); }, configurable: true };
@@ -378,10 +469,22 @@ function qsa(root, s, first) {
 const AUTOCLOSE = { p: new Set(['p','div','ul','ol','table','h1','h2','h3','h4','h5','h6','section','article','header','footer','nav','aside','pre','blockquote','form','dl','figure','main','hr','fieldset','address','details']),
   li: new Set(['li']), dt: new Set(['dt','dd']), dd: new Set(['dt','dd']), option: new Set(['option','optgroup']), tr: new Set(['tr','tbody','thead','tfoot']),
   td: new Set(['td','th','tr','tbody','thead','tfoot']), th: new Set(['td','th','tr','tbody','thead','tfoot']), thead: new Set(['tbody','tfoot']), tbody: new Set(['tbody','tfoot']) };
+// <link rel=stylesheet|preload|modulepreload> añadido por JS: se descarga y avisa con load/error (webpack y Vite esperan ese aviso)
+function linkLoad(ln) {
+  if (ln._started || !ln.isConnected) return;
+  const rel = (ln.getAttribute('rel') || '').toLowerCase(), href = ln.getAttribute('href');
+  if (!href || !/(^|\s)(stylesheet|preload|modulepreload|prefetch)(\s|$)/.test(rel)) return;
+  ln._started = true;
+  const u = absURL(href);
+  if (/modulepreload/.test(rel)) { modDeps(u, null).then(() => ln.dispatchEvent(new Event_('load'))); return; }
+  netRequest(u, 'GET').then(r => { const ok = r.status >= 200 && r.status < 300; if (ok && /stylesheet/.test(rel)) ln._css = String(r.body || ''); ln.dispatchEvent(new Event_(ok ? 'load' : 'error')); }, () => ln.dispatchEvent(new Event_('error')));
+}
 // <script> añadidos por la página (así cargan YouTube y muchas webs sus módulos): se descargan y ejecutan
 function newScripts(list) {
   for (const c of list) {
     if (c.nodeType !== 1) continue;
+    const links = c.localName === 'link' ? [c] : c.childNodes.length && c.localName !== 'script' ? walk(c).filter(e => e.localName === 'link') : [];
+    for (const ln of links) linkLoad(ln);
     const ss = c.localName === 'script' ? [c] : c.childNodes.length ? walk(c).filter(e => e.localName === 'script') : [];
     for (const sc of ss) {
       if (sc._started || !sc.isConnected) continue;
@@ -577,7 +680,7 @@ function parseInto(root, html, doc) {
     stack.push(el);
   }
 }
-function ser(n) {
+function ser(n, kid) {
   if (n.nodeType === 3) { const p = n.parentNode; return p && p.nodeType === 1 && (p.localName === 'script' || p.localName === 'style') ? n.data : escT(n.data); }
   if (n.nodeType === 8) return '<!--' + String(n.data).replace(/--/g, '- -') + '-->';
   if (n.nodeType !== 1 || typeof n.localName !== 'string') return n.childNodes ? n.childNodes.map(ser).join('') : '';
@@ -593,8 +696,42 @@ function ser(n) {
   if (n.localName === 'style' && n._sheet && n._sheet._mod) return s + n._sheet._text() + '</style>';   // reglas metidas con insertRule
   if (n._adopted && n._adopted.length) s += '<style>' + n._adopted.map(x => x._text ? x._text() : '').join('\n') + '</style>';
   if (n.localName === 'head' && document._adopted && document._adopted.length) s += '<style>' + document._adopted.map(x => x._text ? x._text() : '').join('\n') + '</style>';
-  for (const c of n.childNodes) { try { s += ser(c); } catch (e) {} }
+  if (n._shadow) { try { s += serShadow(n); } catch (e) {} return s + '</' + n.localName + '>'; }
+  for (const c of n.childNodes) { try { s += typeof kid === "function" ? kid(c) : ser(c); } catch (e) {} }
   return s + '</' + n.localName + '>';
+}
+// Sombra (shadow DOM): se pinta el contenido de la sombra y cada <slot> se rellena con los hijos que le tocan
+let slotHost = [];
+function serShadow(host) {
+  const sh = host._shadow, tag = host.localName;
+  let s = '';
+  if (sh._adopted && sh._adopted.length) s += '<style>' + hostCSS(sh._adopted.map(x => x._text ? x._text() : '').join('\n'), tag) + '</style>';
+  slotHost.push(host);
+  try { for (const c of sh.childNodes) s += serIn(c, tag); } finally { slotHost.pop(); }
+  return s;
+}
+function hostCSS(t, tag) {                 // estilos de la sombra: :host -> la etiqueta, y el resto solo dentro de ella
+  const out = [];
+  for (const r of splitRules(hostCSS0(t, tag))) {
+    const b = r.indexOf('{'); if (b < 0) { out.push(r); continue; }
+    const sel = r.slice(0, b).trim(), body = r.slice(b);
+    if (/^@(media|supports|container|layer)/.test(sel)) { out.push(sel + '{' + hostCSS(body.slice(1, body.lastIndexOf('}')), tag) + '}'); continue; }
+    if (sel.startsWith('@')) { out.push(r); continue; }
+    out.push(sel.split(',').map(x => { x = x.trim(); return x === tag || x.startsWith(tag + ' ') || x.startsWith(tag + '.') || x.startsWith(tag + '[') || x.startsWith(tag + ':') || x.startsWith(tag + '>') ? x : tag + ' ' + x; }).join(',') + body);
+  }
+  return out.join('\n');
+}
+function hostCSS0(t, tag) { return String(t).replace(/:host\(([^()]*(?:\([^()]*\))?[^()]*)\)/g, tag + '$1').replace(/:host-context\([^)]*\)\s*/g, '').replace(/:host\b/g, tag).replace(/::slotted\(([^)]*)\)/g, '$1').replace(/::part\([^)]*\)/g, ''); }
+function serIn(c, tag) {
+  if (c.nodeType === 1 && c.localName === 'slot') {
+    const host = slotHost[slotHost.length - 1], name = c.getAttribute('name') || '';
+    const kids = host.childNodes.filter(k => k.nodeType === 1 ? (k.getAttribute('slot') || '') === name : (name === '' && (k.nodeType === 3)));
+    if (kids.length) { slotHost.pop(); let o = ''; try { for (const k of kids) o += ser(k); } finally { slotHost.push(host); } return '<span style="display:contents" data-bega-slot="">' + o + '</span>'; }
+    let o = ''; for (const k of c.childNodes) o += serIn(k, tag); return o;          // contenido por defecto del slot
+  }
+  if (c.nodeType === 1 && c.localName === 'style') return '<style>' + hostCSS(c.textContent, tag) + '</style>';
+  if (c.nodeType === 1 && !c._shadow) return ser(c, k => serIn(k, tag));   // los <slot> anidados también se rellenan
+  return ser(c);
 }
 
 // ---------------- CSSOM: hojas de estilo que el JS rellena con insertRule (styled-components, emotion, Lit) ----------------
@@ -628,12 +765,51 @@ function sheetOf(el) {
 }
 // ---------------- Path2D, WebSocket y Worker (de momento: lo justo para que las webs sigan) ----------------
 class Path2D_ { constructor() { this._c = []; } addPath() {} closePath() {} moveTo() {} lineTo() {} bezierCurveTo() {} quadraticCurveTo() {} arc() {} arcTo() {} ellipse() {} rect() {} roundRect() {} }
+// WebSocket de verdad: la conexión la lleva el C (ws.c); aquí solo el objeto y sus eventos
+const wsMap = new Map(); let wsNext = 1;
+class CloseEvent_ extends Event_ { constructor(t, o) { super(t, o); o = o || {}; this.code = o.code || 0; this.reason = o.reason || ''; this.wasClean = !!o.wasClean; } }
 class WebSocket_ extends EventTarget_ {
-  constructor(url) { super(); this.url = String(url); this.readyState = 0; this.protocol = ''; this.extensions = ''; this.bufferedAmount = 0; this.binaryType = 'blob';
-    addTimer(() => { this.readyState = 3; const e = new Event_('error'); if (this.onerror) try { this.onerror(e); } catch (x) { report(x); } this.dispatchEvent(e);
-      const c = new Event_('close'); c.code = 1006; c.reason = ''; c.wasClean = false; if (this.onclose) try { this.onclose(c); } catch (x) { report(x); } this.dispatchEvent(c); }, 50, [], false); }
-  send() {} close() { this.readyState = 3; }
+  constructor(url, protocols) {
+    super(); let u = String(url);
+    if (/^https?:/i.test(u)) u = u.replace(/^http/i, 'ws'); else if (!/^wss?:/i.test(u)) u = absURL(u).replace(/^http/i, 'ws');
+    if (/#/.test(u)) throw new DOMException_("Failed to construct 'WebSocket': The URL contains a fragment identifier.", 'SyntaxError');
+    this.url = u; this.readyState = 0; this.protocol = ''; this.extensions = ''; this.bufferedAmount = 0; this._bt = 'blob';
+    const pr = protocols == null ? [] : Array.isArray(protocols) ? protocols.map(String) : [String(protocols)];
+    this._id = wsNext++; wsMap.set(this._id, this);
+    const org = (() => { try { return new URL_(B.url).origin; } catch (e) { return ''; } })();
+    B.ws('o', this._id, u, pr.join(', ') + '\n' + org);     // 'o' url \n protocolos \n origen
+  }
+  get binaryType() { return this._bt; } set binaryType(v) { if (v === 'blob' || v === 'arraybuffer') this._bt = v; }
+  send(d) {
+    if (this.readyState === 0) throw new DOMException_("Failed to execute 'send' on 'WebSocket': Still in CONNECTING state.", 'InvalidStateError');
+    if (this.readyState !== 1) return;
+    if (typeof d === 'string') B.ws('t', this._id, d);
+    else if (d instanceof ArrayBuffer) B.ws('b', this._id, d);
+    else if (ArrayBuffer.isView(d)) B.ws('b', this._id, d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength));
+    else if (d instanceof Blob_) B.ws('b', this._id, d._ab);
+    else B.ws('t', this._id, String(d));
+  }
+  close(code, reason) {
+    if (code !== undefined && code !== 1000 && (code < 3000 || code > 4999)) throw new DOMException_("Failed to execute 'close' on 'WebSocket': The close code must be either 1000, or between 3000 and 4999.", 'InvalidAccessError');
+    if (this.readyState >= 2) return;
+    this.readyState = 2; B.ws('c', this._id, code || 1000, String(reason || ''));
+  }
 }
+for (const ev of ['open', 'message', 'close', 'error']) Object.defineProperty(WebSocket_.prototype, 'on' + ev, { get() { return this['_on' + ev] || null; }, set(f) { this['_on' + ev] = f; }, configurable: true });
+G.__bega_ws = function (id, kind, data, code) {
+  const ws = wsMap.get(id); if (!ws) return;
+  if (kind === 1) { ws.readyState = 1; ws.protocol = data || ''; ws.dispatchEvent(new Event_('open')); }
+  else if (kind === 2 || kind === 3) {
+    if (ws.readyState !== 1) return;
+    const d = kind === 2 ? data : ws._bt === 'arraybuffer' ? data : new Blob_([data]);
+    ws.dispatchEvent(new MessageEvent_('message', { data: d, origin: ws.url.replace(/^(wss?:\/\/[^/]+).*$/, '$1') }));
+  } else {
+    wsMap.delete(id);
+    const was = ws.readyState; ws.readyState = 3;
+    if (kind === 5) ws.dispatchEvent(new Event_('error'));
+    ws.dispatchEvent(new CloseEvent_('close', { code: kind === 5 ? 1006 : code || 1005, reason: kind === 4 ? data || '' : '', wasClean: kind === 4 && code !== 1006 && was !== 0 }));
+  }
+};
 WebSocket_.CONNECTING = 0; WebSocket_.OPEN = 1; WebSocket_.CLOSING = 2; WebSocket_.CLOSED = 3;
 class Worker_ extends EventTarget_ {
   constructor(url) { super(); this.url = String(url);
@@ -661,7 +837,8 @@ class Document_ extends Node_ {
   get scrollingElement() { return this.documentElement; }
   get forms() { return this.querySelectorAll('form'); } get images() { return this.querySelectorAll('img'); } get links() { return this.querySelectorAll('a[href]'); } get scripts() { return this.querySelectorAll('script'); }
   get currentScript() { return curScript; }
-  createElement(t) { return new Element_(t); } createElementNS(ns, t) { return new Element_(t); }
+  createElement(t, o) { t = String(t).toLowerCase(); const C = ceReg.get(t); if (C) { try { const e = new C(); if (e && e.nodeType === 1) return e; } catch (x) { report(x); } } const e = new Element_(t); if (o && o.is) e.setAttribute('is', o.is); return e; }
+  createElementNS(ns, t) { const e = new Element_(t); if (ns === 'http://www.w3.org/2000/svg' && SVGP[String(t).toLowerCase()] !== undefined) Object.setPrototypeOf(e, SVGP[String(t).toLowerCase()] || SVGElement_.prototype); return e; }
   createTextNode(d) { return new Text_(String(d)); } createComment(d) { return new Comment_(String(d)); }
   createDocumentFragment() { return new Fragment_(); }
   createEvent() { return new Event_(''); }
@@ -880,7 +1057,8 @@ const Intl_ = (() => {
   class DisplayNames { constructor(l, o) {} of(c) { return c; } }
   const sup = () => ['es-ES'];
   for (const C of [NumberFormat, DateTimeFormat, PluralRules, RelativeTimeFormat, Collator, ListFormat, Segmenter, DisplayNames]) C.supportedLocalesOf = sup;
-  return { NumberFormat, DateTimeFormat, PluralRules, RelativeTimeFormat, Collator, ListFormat, Locale, Segmenter, DisplayNames, getCanonicalLocales: l => [].concat(l || []), supportedValuesOf: () => [] };
+  const fn = C => new Proxy(C, { apply: (t, th, a) => new t(...a) });   // como en Chrome: Intl.DateTimeFormat() sin «new» también vale (NumberFormat, DateTimeFormat, Collator)
+  return { NumberFormat: fn(NumberFormat), DateTimeFormat: fn(DateTimeFormat), PluralRules, RelativeTimeFormat, Collator: fn(Collator), ListFormat, Locale, Segmenter, DisplayNames, getCanonicalLocales: l => [].concat(l || []), supportedValuesOf: () => [] };
 })();
 if (typeof Intl === 'undefined') { G.Intl = Intl_; if (!Number.prototype._blf) { Number.prototype.toLocaleString = function (l, o) { return new Intl_.NumberFormat(l, o).format(this); }; Number.prototype._blf = 1; } }
 // IndexedDB en memoria (dura lo que dura la página): suficiente para las webs que guardan ajustes o cachés
@@ -1227,14 +1405,15 @@ const props = {
   console: { log: (...a) => B.log(a.map(fmt).join(' ')), info: (...a) => B.log(a.map(fmt).join(' ')), warn: (...a) => B.log('⚠ ' + a.map(fmt).join(' ')), error: (...a) => B.log('✖ ' + a.map(fmt).join(' ')), debug() {}, trace() {}, table: (...a) => B.log(a.map(fmt).join(' ')), group() {}, groupCollapsed() {}, groupEnd() {}, time() {}, timeEnd() {}, assert() {}, dir: (...a) => B.log(a.map(fmt).join(' ')), count() {} },
   performance: { now: () => B.now() - t0, timeOrigin: Date.now(), mark() {}, measure() {}, getEntriesByType: () => [], getEntriesByName: () => [], getEntries: () => [], timing: {} },
   fetch: fetch_, XMLHttpRequest: XHR_, Headers: Headers_, Response: Response_, Request: Request_,
-  URL: URL_, URLSearchParams: URLSearchParams_, Event: Event_, CustomEvent: CustomEvent_, MouseEvent: MouseEvent_, KeyboardEvent: KeyboardEvent_, FocusEvent: Event_, InputEvent: Event_, PointerEvent: MouseEvent_, TouchEvent: Event_, UIEvent: Event_, ErrorEvent: Event_, PopStateEvent: Event_, HashChangeEvent: Event_, MessageEvent: MessageEvent_, StorageEvent: Event_, AnimationEvent: Event_, TransitionEvent: Event_, PageTransitionEvent: Event_, ProgressEvent: Event_,
-  EventTarget: EventTarget_, Node: Node_, Element: Element_, HTMLElement: Element_, SVGElement: Element_, Text: Text_, Comment: Comment_, DocumentFragment: Fragment_, Document: Document_, HTMLDocument: Document_,
-  HTMLDivElement: Element_, HTMLSpanElement: Element_, HTMLAnchorElement: Element_, HTMLImageElement: Element_, HTMLInputElement: Element_, HTMLButtonElement: Element_, HTMLFormElement: Element_, HTMLScriptElement: Element_, HTMLIFrameElement: Element_, HTMLTemplateElement: Element_, HTMLCanvasElement: Element_, HTMLVideoElement: Element_, HTMLMediaElement: Element_, HTMLSelectElement: Element_, HTMLTextAreaElement: Element_, HTMLLinkElement: Element_, HTMLStyleElement: Element_, HTMLMetaElement: Element_, HTMLBodyElement: Element_, HTMLHeadElement: Element_, HTMLHtmlElement: Element_, HTMLUListElement: Element_, HTMLLIElement: Element_, HTMLParagraphElement: Element_, HTMLTableElement: Element_, HTMLLabelElement: Element_, HTMLOptionElement: Element_, HTMLHeadingElement: Element_, HTMLUnknownElement: Element_, HTMLSlotElement: Element_, HTMLPictureElement: Element_, HTMLSourceElement: Element_, HTMLAudioElement: Element_, HTMLTableRowElement: Element_, HTMLTableCellElement: Element_, HTMLTableSectionElement: Element_, HTMLTableCaptionElement: Element_, HTMLTableColElement: Element_, HTMLHRElement: Element_, HTMLBRElement: Element_, HTMLPreElement: Element_, HTMLQuoteElement: Element_, HTMLDialogElement: Element_, HTMLDetailsElement: Element_, HTMLFieldSetElement: Element_, HTMLLegendElement: Element_, HTMLOListElement: Element_, HTMLDListElement: Element_, HTMLProgressElement: Element_, HTMLOutputElement: Element_, HTMLDataElement: Element_, HTMLTimeElement: Element_, HTMLMapElement: Element_, HTMLAreaElement: Element_, HTMLObjectElement: Element_, HTMLEmbedElement: Element_, HTMLTrackElement: Element_, HTMLModElement: Element_, HTMLTitleElement: Element_, HTMLBaseElement: Element_, HTMLMenuElement: Element_, HTMLOptGroupElement: Element_, HTMLDataListElement: Element_, HTMLMeterElement: Element_, HTMLParamElement: Element_, HTMLFrameElement: Element_, HTMLFrameSetElement: Element_, HTMLMarqueeElement: Element_, HTMLFontElement: Element_, HTMLDirectoryElement: Element_, HTMLNoScriptElement: Element_, SVGSVGElement: Element_, SVGPathElement: Element_, SVGGraphicsElement: Element_, SVGGElement: Element_, SVGUseElement: Element_, SVGImageElement: Element_, SVGTextElement: Element_, SVGRectElement: Element_, SVGCircleElement: Element_, SVGTitleElement: Element_, DOMStringMap: DOMStringMap_, FontFace: class { constructor(f, src, d) { this.family = f; this.status = 'loaded'; this.loaded = Promise.resolve(this); Object.assign(this, d || {}); } load() { return Promise.resolve(this); } },
+  URL: URL_, URLSearchParams: URLSearchParams_, Event: Event_, CustomEvent: CustomEvent_, MouseEvent: MouseEvent_, KeyboardEvent: KeyboardEvent_, FocusEvent: Event_, InputEvent: Event_, PointerEvent: MouseEvent_, TouchEvent: Event_, UIEvent: Event_, ErrorEvent: Event_, PopStateEvent: Event_, HashChangeEvent: Event_, MessageEvent: MessageEvent_, CloseEvent: CloseEvent_, StorageEvent: Event_, AnimationEvent: Event_, TransitionEvent: Event_, PageTransitionEvent: Event_, ProgressEvent: Event_,
+  EventTarget: EventTarget_, Node: Node_, Element: Element_, ...HCLS, ...SCLS, ShadowRoot: ShadowRoot_, Text: Text_, Comment: Comment_, DocumentFragment: Fragment_, Document: Document_, HTMLDocument: Document_,
+  DOMStringMap: DOMStringMap_, FontFace: class { constructor(f, src, d) { this.family = f; this.status = 'loaded'; this.loaded = Promise.resolve(this); Object.assign(this, d || {}); } load() { return Promise.resolve(this); } },
   NodeList: Array, HTMLCollection: Array, DOMParser: class { parseFromString(s) { const d = new Document_(); parseInto(d, String(s)); return d; } }, XMLSerializer: class { serializeToString(n) { return ser(n); } },
   Image: class extends Element_ { constructor(w, h) { super('img'); if (w) this.setAttribute('width', w); if (h) this.setAttribute('height', h); } },
   Audio: class extends Element_ { constructor(u) { super('audio'); if (u) this.setAttribute('src', u); } },
-  MutationObserver: Observer, ResizeObserver: ResizeObserver_, ShadowRoot: Fragment_, Path2D: Path2D_, WebSocket: WebSocket_, Worker: Worker_, SharedWorker: Worker_, CSSStyleSheet: CSSStyleSheet_, CSSRule: CSSRule_, CSSStyleRule: CSSRule_, CSSMediaRule: CSSRule_, StyleSheet: CSSStyleSheet_, Intl: G.Intl, indexedDB: IDB.factory, caches: CacheStorage_, IDBKeyRange: IDB.KeyRange, IDBRequest: IDB.Req, IDBOpenDBRequest: IDB.Req, IDBDatabase: IDB.DB, IDBTransaction: IDB.Tx, IDBObjectStore: IDB.Store, IDBIndex: IDB.Index, IDBCursor: IDB.Cursor, IDBCursorWithValue: IDB.Cursor, PerformanceObserver: Object.assign(Observer, { supportedEntryTypes: [] }), IntersectionObserver: IntersectionObserver_,
-  customElements: { define() {}, get() { return undefined; }, whenDefined: () => Promise.resolve() },
+  MutationObserver: Observer, ResizeObserver: ResizeObserver_, Path2D: Path2D_, WebSocket: WebSocket_, Worker: Worker_, SharedWorker: Worker_, CSSStyleSheet: CSSStyleSheet_, CSSRule: CSSRule_, CSSStyleRule: CSSRule_, CSSMediaRule: CSSRule_, StyleSheet: CSSStyleSheet_, Intl: G.Intl, indexedDB: IDB.factory, caches: CacheStorage_, IDBKeyRange: IDB.KeyRange, IDBRequest: IDB.Req, IDBOpenDBRequest: IDB.Req, IDBDatabase: IDB.DB, IDBTransaction: IDB.Tx, IDBObjectStore: IDB.Store, IDBIndex: IDB.Index, IDBCursor: IDB.Cursor, IDBCursorWithValue: IDB.Cursor, PerformanceObserver: Object.assign(Observer, { supportedEntryTypes: [] }), IntersectionObserver: IntersectionObserver_,
+  ImageData: ImageData_, CanvasRenderingContext2D: CanvasRenderingContext2D_, CanvasGradient: CanvasGradient_, OffscreenCanvas: OffscreenCanvas_, createImageBitmap: (x) => Promise.resolve({ width: (x && x.width) || 0, height: (x && x.height) || 0, close() {} }), WebGLRenderingContext: class WebGLRenderingContext {}, WebGL2RenderingContext: class WebGL2RenderingContext {},
+  customElements: customElements_, CustomElementRegistry: class CustomElementRegistry {},
   CSS: { supports: () => false, escape: s => String(s).replace(/([^\w-])/g, '\\$1') },
   Blob: Blob_, File: class extends Blob_ { constructor(p, n, o) { super(p, o); this.name = n; this.lastModified = Date.now(); } }, ReadableStream: ReadableStream_,
   MediaSource: MediaSource_, ManagedMediaSource: undefined, SourceBuffer: SourceBuffer_, TimeRanges: TimeRanges_, DOMException: DOMException_,

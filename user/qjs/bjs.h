@@ -34,6 +34,8 @@ int   bjs_take_request_bin(int *id, char *buf, int max, int *len);   // igual, c
 void  bjs_request_done(int id, int status, const char *body, int len, const char *url);
 void  bjs_request_done2(int id, int status, const char *body, int len, const char *url, const char *hdrs_json);
 int   bjs_take_log(char *line, int max);
+int   bjs_take_ws(int *id, char *buf, int max, int *len);            // órdenes WebSocket de la página: 'o'url\nprotocolos, 't'texto, 'b'bytes, 'c'código\nmotivo
+void  bjs_ws_event(int id, int kind, const unsigned char *d, int n, int code);   // 1 abierto, 2 texto, 3 binario, 4 cerrado, 5 error
 void  bjs_page_eval(const char *code, char *out, int max);
 int   bjs_errors(void);                       // nº de errores de la página
 unsigned long long bjs_heap_bytes(void);
