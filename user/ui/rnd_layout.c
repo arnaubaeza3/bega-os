@@ -181,7 +181,12 @@ static void intrinsic(int n, float *mn, float *mx) {
         float m = (s->m[1].k == LK_VAL ? s->m[1].px : 0) + (s->m[3].k == LK_VAL ? s->m[3].px : 0);
         *mn = *mx = w + m; r->mn = r->mx = w + m; return;
     }
-    if (is_replaced(n)) { float w, h; replaced_size(n, 0, -1, &w, &h); if (s->width.pct > 0) w = 0; *mn = *mx = w + pad; r->mn = r->mx = *mn; if (s->maxw.pct > 0 || s->width.pct > 0) { r->mn = *mn = 0; } return; }
+    if (is_replaced(n)) {                    // imágenes, botones, campos: su tamaño natural (con %, como en Chrome: 0 de mínimo, natural de máximo)
+        float w, h; replaced_size(n, 0, -1, &w, &h);
+        float wb = w + pad, minb = 0;
+        if (s->minw.k == LK_VAL && s->minw.pct == 0) { minb = s->minw.px + (s->boxsz ? 0 : pad); if (wb < minb) wb = minb; }   // min-width manda
+        *mx = wb; *mn = (s->maxw.pct > 0 || s->width.pct > 0) ? minb : wb;
+        r->mn = *mn; r->mx = *mx; return; }
     int flexrow = (s->display == D_FLEX || s->display == D_INLINE_FLEX) && !(s->fdir & 1);
     int isgrid = s->display == D_GRID || s->display == D_INLINE_GRID;
     float line = 0; int cnt = 0;
@@ -1009,7 +1014,7 @@ static int table_has_rows(int n) {
     return 0;
 }
 static int colspan(int c) { const char *v = rh_attr(c, "colspan"); int x = 0; if (v) for (int i = 0; v[i] >= '0' && v[i] <= '9'; i++) x = x * 10 + v[i] - '0'; return x < 1 ? 1 : x > 20 ? 20 : x; }
-static float table_layout(int n, float cx, float cy, float cw, float fixed_w) {
+static float table_layout(int n, float cx, float cy, float cw, float fixed_w, float fixed_h) {
     int rows[1024];
     int nr = table_rows(n, rows, 1024);
     #define MC 40
@@ -1045,7 +1050,10 @@ static float table_layout(int n, float cx, float cy, float cw, float fixed_w) {
     else { float d = smx - smn; for (int i = 0; i < nc; i++) colw[i] = cmn[i] + (avail - smn) * (d > 0 ? (cmx[i] - cmn[i]) / d : 1.0f / nc); }
     float y = cy + sp;
     float tw = sp; for (int i = 0; i < nc; i++) tw += colw[i] + sp;
-    for (int r = 0; r < nr; r++) {
+    // 1.ª pasada: cada fila con su alto natural
+    float RH[1024]; const int rhcap = 1024;                 // local: las tablas anidadas no pisan las alturas de la de fuera
+    float sumh = sp;
+    for (int r = 0; r < nr && r < rhcap; r++) {
         int row = rows[r]; float x = sp; int col = 0; float rh = 0;
         for (int c = R.n[row].first; c >= 0; c = R.n[c].next) {
             if (R.n[c].type != N_ELEM || S(c)->display == D_NONE) continue;
@@ -1057,6 +1065,13 @@ static float table_layout(int n, float cx, float cy, float cw, float fixed_w) {
             x += w + sp; col += span;
         }
         { const struct cstyle *rs = S(row); if (rs->height.k == LK_VAL && rs->height.px > rh) rh = rs->height.px; }   // <tr style="height:..">
+        RH[r] = rh; sumh += rh + sp;
+    }
+    // la tabla tiene un alto fijo mayor (p. ej. height:100% para centrar en vertical): el sobrante se reparte entre las filas
+    if (fixed_h > sumh + 0.5f && nr > 0 && nr <= rhcap) { float ex = (fixed_h - sumh) / nr; for (int r = 0; r < nr; r++) RH[r] += ex; }
+    // 2.ª pasada: estirar las celdas al alto de su fila y colocarlas
+    for (int r = 0; r < nr && r < rhcap; r++) {
+        int row = rows[r]; float rh = RH[r];
         for (int c = R.n[row].first; c >= 0; c = R.n[c].next) {        // misma altura y centrado vertical
             if (R.n[c].type != N_ELEM || S(c)->display == D_NONE) continue;
             if (R.n[c].h < rh - 0.5f) {
@@ -1145,7 +1160,7 @@ static void layout_node(int n, float cbw, float cbh, float fw, float fh, int shr
         ch = block_flow(n, cx, cy, cw, chd, &lb);          // tabla sin filas (display:table en un div): como un bloque
     }
     else if (s->display == D_TABLE || s->display == D_INLINE_TABLE) {
-        float th = table_layout(n, cx, cy, cw, s->width.k == LK_VAL ? cw : -1);
+        float th = table_layout(n, cx, cy, cw, s->width.k == LK_VAL ? cw : -1, chd);
         float tw = 0; for (int c = r->first; c >= 0; c = R.n[c].next) if (R.n[c].type == N_ELEM && S(c)->display == D_TABLE_ROW && R.n[c].w > tw) tw = R.n[c].w;
         for (int c = r->first; c >= 0; c = R.n[c].next) if (R.n[c].type == N_ELEM && S(c)->display == D_TABLE_GROUP && R.n[c].w > tw) tw = R.n[c].w;
         if (s->width.k != LK_VAL && tw > 0) { cw = tw; r->w = cw + ph; }
