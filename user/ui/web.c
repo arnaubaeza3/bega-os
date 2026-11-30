@@ -34,7 +34,7 @@ static void dl_start(const char *url, const char *name); static void dl_save(con
 static int dd_node; static void dd_draw(Surf *s, int ox, int oy); static int dd_click(int px, int py); static void dd_open(int node, int x, int y); static int box_scroll(int d);
 static int RM;                                    // la página se dibuja con Bega Render (diseño original)
 static int finding, findl, findn; static char findq[64];   // Ctrl+F: buscar en la página
-static int rm_focus = -1, rm_hold, rm_parsed; static unsigned long rm_hold_t; static int rm_laid_w;
+static int rm_focus = -1, rm_fnid, rm_hold, rm_parsed; static unsigned long rm_hold_t; static int rm_laid_w;
 static int sheets_pending(void);
 static void clamp_scroll(void);
 static void urlenc(char *dst, int max, const char *src);
@@ -1260,6 +1260,9 @@ static int pick_src(int n, char *out) {
     resolve_href(best, out);
     return 1;
 }
+static int node_nid(int n) { const char *a = rh_attr(n, "data-bega-n"); int id = 0; if (a) for (; *a >= '0' && *a <= '9'; a++) id = id * 10 + *a - '0'; return id; }
+static int field_editable(int n);
+static void rm_set_focus(int n) { rm_focus = n; rm_fnid = n >= 0 && J.active ? node_nid(n) : 0; }
 static void rm_assign(void) {
     nfvals = 0; rm_focus = -1; nchk = 0; nselv = 0;
     for (int i = 0; i < R.nn; i++) {
@@ -1297,6 +1300,10 @@ static void rm_assign(void) {
             }
         }
         r->link = own >= 0 ? own : (r->parent >= 0 ? R.n[r->parent].link : -1);
+    }
+    if (rm_fnid) {                                   // la página ha cambiado (JavaScript): el campo con el foco lo sigue teniendo
+        for (int i = 0; i < R.nn; i++) if (R.n[i].type == N_ELEM && node_nid(i) == rm_fnid) { if (field_editable(i)) rm_focus = i; break; }
+        if (rm_focus < 0) rm_fnid = 0;
     }
 }
 static void rm_styles(void) {
@@ -3252,9 +3259,24 @@ static void webi_key(struct win *w, int cp, int code) {
     }
     if (RM && rm_focus >= 0 && !W->editing) {
         struct fval *f = fv_get(rm_focus, 1);
+        int nid = J.active && J.ready ? node_nid(rm_focus) : 0;
+        if (f && nid) {                                   // campo de una página con JavaScript: la tecla también es para ella
+            char old[256]; int ol = f->len; mcpy(old, f->v, sizeof old);
+            char kb[8]; const char *key = 0; int ta = R.n[rm_focus].tag == T_TEXTAREA;
+            if (code == K_ENTER) { key = "Enter"; if (ta) utf8_put(f->v, &f->len, 250, '\n'); }
+            else if (code == K_ESC) key = "Escape";
+            else if (code == K_BACKSPACE) { key = "Backspace"; utf8_backspace(f->v, &f->len); }
+            else if (cp >= 32) { int l = 0; if (cp < 0x80) kb[l++] = (char)cp; else if (cp < 0x800) { kb[l++] = (char)(0xC0 | cp >> 6); kb[l++] = (char)(0x80 | (cp & 63)); } else { kb[l++] = (char)(0xE0 | cp >> 12); kb[l++] = (char)(0x80 | ((cp >> 6) & 63)); kb[l++] = (char)(0x80 | (cp & 63)); } kb[l] = 0; key = kb; utf8_put(f->v, &f->len, 250, cp); }
+            if (key) {
+                int r = bjs_key(nid, key, (code == K_ESC || (code == K_ENTER && !ta)) ? 0 : f->v);
+                if (r == 1) { mcpy(f->v, old, sizeof old); f->len = ol; }          // la página ha cancelado la tecla
+                if (code == K_ESC) rm_set_focus(-1);
+                J.relayout = 1; J.last_layout = 0; damage_win(w); return;
+            }
+        }
         if (f) {
             if (code == K_ENTER) { if (R.n[rm_focus].tag == T_TEXTAREA) utf8_put(f->v, &f->len, 250, '\n'); else rm_submit(rm_focus, -1); }
-            else if (code == K_ESC) rm_focus = -1;
+            else if (code == K_ESC) rm_set_focus(-1);
             else if (code == K_BACKSPACE) utf8_backspace(f->v, &f->len);
             else if (cp >= 32) utf8_put(f->v, &f->len, 250, cp);
             damage_win(w); return;
@@ -3345,7 +3367,7 @@ static void webi_click(struct win *w, int x, int y) {
                 int cid = 0; if (l >= 0) { const char *hr = W->hrefs + W->link_off[l]; if (pfx(hr, "bega-click:")) for (const char *q = hr + 11; *q >= '0' && *q <= '9'; q++) cid = cid * 10 + *q - '0'; }
                 int r = bjs_pointer("click", jb_nid[jn], x, y - TOOL_H, cid);
                 J.relayout = 1; J.last_layout = 0;
-                if (r == 1 || (r == 2 && l >= 0)) { damage_win(w); return; }
+                if (r == 1 || (r == 2 && l >= 0)) { if (field_editable(node)) rm_set_focus(node); damage_win(w); return; }   // como en Chrome: aunque la página cancele el clic, el campo recibe el foco
                 if (r) js_done = 1;
             }
         }
@@ -3369,7 +3391,7 @@ static void webi_click(struct win *w, int x, int y) {
             if (js_done && !own) { damage_win(w); return; }                // el reproductor de la página ya lo ha recibido
             if (own || l < 0) { if (own || is_mse_node(node)) vid_click(node); damage_win(w); return; }
         }
-        rm_focus = field_editable(node) ? node : -1;
+        rm_set_focus(field_editable(node) ? node : -1);
         if (node >= 0 && R.n[node].tag == T_INPUT && rh_attr(node, "type") && (rh_attr(node, "type")[0] == 's' || rh_attr(node, "type")[0] == 'i') && l < 0) rm_submit(node, node);
         if (l >= 0) {
             const char *href = W->hrefs + W->link_off[l];
