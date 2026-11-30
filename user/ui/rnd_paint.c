@@ -40,6 +40,7 @@ static void box_paint(int n, float x, float y, float w, float h, int layer, int 
         struct ditem *d = add(DI_SHADOW, x + s->shadow_x - s->shadow_spread, y + s->shadow_y - s->shadow_spread, w + 2 * s->shadow_spread, h + 2 * s->shadow_spread, layer, clip, fixed);
         if (d) { d->col = fade(s->shadow_col, op); d->r = r; d->bw = s->shadow_blur; }
     }
+    if (s->bdblur) { struct ditem *d = add(DI_BACKDROP, x, y, w, h, layer, clip, fixed); if (d) { d->r = r; d->b = s->bdblur; } }   // cristal esmerilado
     if (s->masked) return;                                 // iconos hechos con máscaras: sin la máscara no se pueden dibujar bien
     if (s->bg >> 24) { struct ditem *d = add(DI_RECT, x, y, w, h, layer, clip, fixed); if (d) { d->col = fade(s->bg, op); d->r = r; d->node = n; d->rsq = s->rsq; } }
     if (s->bg_grad) {
@@ -52,7 +53,8 @@ static void box_paint(int n, float x, float y, float w, float h, int layer, int 
         if (gw >= 0.5f && gh >= 0.5f) { struct ditem *d = add(DI_GRAD, gx, gy, gw, gh, layer, clip, fixed); if (d) { d->col = fade(s->grad0, op); d->col2 = fade(s->grad1, op); d->r = s->bgsz_len ? 0 : r; d->bw = s->grad_angle; } }
     }
     if (s->bgimg >= 0) { struct ditem *d = add(DI_IMG, x, y, w, h, layer, clip, fixed); if (d) { d->b = s->bgimg; d->c = 10 + s->bgsize;
-        if (!s->bgsize && s->bgsz_len) { d->c = 14; d->uw = s->bgsw.k == LK_AUTO ? -1 : s->bgsw.px + s->bgsw.pct * w / 100; d->bw = s->bgsh.k == LK_AUTO ? -1 : s->bgsh.px + s->bgsh.pct * h / 100; }   // background-size: 120px 40px d->r = r; d->col = (u32)(s->bgposx * 100) << 8 | (u32)(s->bgposy * 100); d->col2 = s->bgrep;
+        if (!s->bgsize && s->bgsz_len) { d->c = 14; d->uw = s->bgsw.k == LK_AUTO ? -1 : s->bgsw.px + s->bgsw.pct * w / 100; d->bw = s->bgsh.k == LK_AUTO ? -1 : s->bgsh.px + s->bgsh.pct * h / 100; }   // background-size: 120px 40px
+        d->r = r; d->col = (u32)(s->bgposx * 100) << 8 | (u32)(s->bgposy * 100); d->col2 = s->bgrep;
         if (s->bgp_px) { d->col = 0x80000000u | (u32)((int)s->bgpx & 0x7FFF) << 15 | (u32)((int)s->bgpy & 0x7FFF); } } }
     float b[4]; int any = 0; for (int i = 0; i < 4; i++) { b[i] = bwd(s, i); if (b[i] > 0 && (s->bcol[i] >> 24)) any = 1; }
     if (any) {
@@ -105,7 +107,9 @@ static void walk(int n, float ox, float oy, int layer, int clip, int fixed, int 
         else if (t == T_SVG) { struct ditem *d = add(DI_SVG, cx, cy, cw, ch, lay, clip, fixed); if (d) { d->node = n; d->col = fade(s->color, o); d->link = r->link; } }
         else if (t == T_VIDEO || t == T_IFRAME || t == T_EMBED || t == T_OBJECT || t == T_CANVAS) {
             if (r->img >= 0) { struct ditem *d = add(DI_IMG, cx, cy, cw, ch, lay, clip, fixed); if (d) { d->b = r->img; d->c = 2; d->link = r->link; } }
-            else if (t != T_CANVAS) {
+            else if (t == T_CANVAS) { const char *cv = rh_attr(n, "data-bcv");
+                if (cv) { int id = 0; while (*cv >= '0' && *cv <= '9') id = id * 10 + (*cv++ - '0'); struct ditem *d = add(DI_CANVAS, cx, cy, cw, ch, lay, clip, fixed); if (d) { d->b = id; d->node = n; } } }
+            else {
                 const char *vs = t == T_VIDEO ? rh_attr(n, "src") : 0; int kids = 0;
                 if (t == T_VIDEO) for (int c = R.n[n].first; c >= 0; c = R.n[c].next) if (R.n[c].type == N_ELEM) kids = 1;
                 int empty = t == T_VIDEO && !kids && (!vs || !vs[0] || (vs[0] == 'b' && vs[1] == 'l'));   // la página aún no ha puesto el vídeo
@@ -223,6 +227,23 @@ static void gradient(Surf *s, int x, int y, int w, int h, u32 c0, u32 c1, float 
         u32 rgb = mix(c0 & 0xFFFFFF, c1 & 0xFFFFFF, t);
         if (vert) { int rr = (i < r || i >= h - r) ? r : 0; (void)rr; blend(s, x + (r && (i < r || i >= h - r) ? r / 3 : 0), y + i, w - (r && (i < r || i >= h - r) ? 2 * (r / 3) : 0), 1, rgb, (int)a); }
         else blend(s, x + i, y, 1, h, rgb, (int)a);
+    }
+}
+// <canvas>: sus píxeles (premultiplicados) estirados a la caja del elemento
+const u32 *bjs_canvas(int id, int *w, int *h);
+static void draw_canvas(Surf *s, int dx, int dy, int dw, int dh, int id) {
+    int cw, ch; const u32 *p = bjs_canvas(id, &cw, &ch); if (!p || cw <= 0 || ch <= 0 || dw <= 0 || dh <= 0) return;
+    int y0 = dy < s->cy0 ? s->cy0 : dy, y1 = dy + dh > s->cy1 ? s->cy1 : dy + dh, x0 = dx < s->cx0 ? s->cx0 : dx, x1 = dx + dw > s->cx1 ? s->cx1 : dx + dw;
+    int same = cw == dw && ch == dh;
+    for (int y = y0; y < y1; y++) {
+        int sy = same ? y - dy : (int)((long)(y - dy) * ch / dh); const u32 *srow = p + (long)sy * cw; u32 *d = s->px + (long)y * s->stride;
+        for (int x = x0; x < x1; x++) {
+            u32 c = srow[same ? x - dx : (int)((long)(x - dx) * cw / dw)], a = c >> 24;
+            if (!a) continue;
+            if (a == 255) { d[x] = c & 0xFFFFFF; continue; }
+            u32 o = d[x], ia = 255 - a;
+            d[x] = ((c >> 16 & 255) + ((o >> 16 & 255) * ia + 127) / 255) << 16 | ((c >> 8 & 255) + ((o >> 8 & 255) * ia + 127) / 255) << 8 | ((c & 255) + ((o & 255) * ia + 127) / 255);
+        }
     }
 }
 static void draw_img(Surf *s, int dx, int dy, int dw, int dh, int id, int fit, int radius, u32 pos, int rep, float ew, float eh) {
@@ -903,6 +924,13 @@ void rp_draw(Surf *s, int ox, int oy, int scroll, int vh, int hover, int focus, 
         case DI_SHADOW: { int a = (int)(d->col >> 24); int bl = (int)d->bw; if (bl < 2) { rrect_a(s, x, y, w, h, (int)d->r, d->col); break; }
             shadow(s, x + bl / 2, y + bl / 2, w - bl, h - bl, (int)d->r, bl, a > 120 ? 120 : a); break; }
         case DI_BORDER: draw_border(s, d, x, y, w, h); break;
+        case DI_CANVAS: draw_canvas(s, x, y, w, h, d->b); break;
+        case DI_BACKDROP: {                                    // backdrop-filter: blur() sobre lo ya pintado debajo
+            int x0 = x < s->cx0 ? s->cx0 : x, y0 = y < s->cy0 ? s->cy0 : y, x1 = x + w > s->cx1 ? s->cx1 : x + w, y1 = y + h > s->cy1 ? s->cy1 : y + h;
+            if (x1 - x0 < 2 || y1 - y0 < 2) break;
+            static u32 btmp[8192]; Surf sub; s_init(&sub, s->px + (long)y0 * s->stride + x0, x1 - x0, y1 - y0, s->stride);
+            if (sub.w <= 8192 && sub.h <= 8192) { int rr = d->b * 2 / 3; if (rr < 1) rr = 1; blur(&sub, rr, 2, btmp); }
+            break; }
         case DI_IMG: draw_img(s, x, y, w, h, d->b, d->c, (int)d->r, d->col, (int)d->col2, d->c == 14 ? d->uw : 0, d->c == 14 ? d->bw : 0); break;
         case DI_TEXT: {
             const char *t = R.sp + d->col2;

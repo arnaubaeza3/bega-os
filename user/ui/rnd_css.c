@@ -69,7 +69,7 @@ enum { PR_DISPLAY, PR_POSITION, PR_FLOAT, PR_CLEAR, PR_BOXSIZING, PR_OVERFLOW, P
        PR_FLEX, PR_GROW, PR_SHRINK, PR_BASIS, PR_GAP, PR_ROWGAP, PR_COLGAP, PR_ORDER, PR_GRIDCOLS, PR_GRIDROWS, PR_GRIDCOL,
        PR_GRIDCOLSTART, PR_GRIDCOLEND, PR_GRIDROW, PR_TRANSFORM, PR_ZINDEX, PR_OPACITY, PR_TEXTOVERFLOW, PR_CURSOR, PR_INDENT,
        PR_MINLINE, PR_MBLOCK, PR_PINLINE, PR_PBLOCK, PR_MIS, PR_MIE, PR_MBS, PR_MBE, PR_PIS, PR_PIE, PR_PBS, PR_PBE,
-       PR_ASPECT, PR_BRTL, PR_INSETINLINE, PR_INSETBLOCK, PR_WORDBREAK, PR_GRIDAREA, PR_TEXTSHADOW, PR_CONTENT, PR_MASKIMG, PR_MASK, PR_GRIDAREAS, PR_GRIDTEMPLATE, PR_GRIDROWSTART, PR_GRIDROWEND, PR_SRC, PR_BSPACING, PR_JITEMS, PR_JSELF, PR_COUNT };
+       PR_ASPECT, PR_BRTL, PR_INSETINLINE, PR_INSETBLOCK, PR_WORDBREAK, PR_GRIDAREA, PR_TEXTSHADOW, PR_CONTENT, PR_MASKIMG, PR_MASK, PR_GRIDAREAS, PR_GRIDTEMPLATE, PR_GRIDROWSTART, PR_GRIDROWEND, PR_SRC, PR_BSPACING, PR_JITEMS, PR_JSELF, PR_BACKDROP, PR_COUNT };
 static const char *PROPS[PR_COUNT] = { "display", "position", "float", "clear", "box-sizing", "overflow", "overflow-x", "overflow-y", "visibility",
     "white-space", "flex-direction", "flex-wrap", "flex-flow", "justify-content", "align-items", "align-self", "align-content",
     "place-items", "place-content", "text-align", "vertical-align", "font-family", "font-weight", "font-style", "font-size",
@@ -83,7 +83,7 @@ static const char *PROPS[PR_COUNT] = { "display", "position", "float", "clear", 
     "grid-column-start", "grid-column-end", "grid-row", "transform", "z-index", "opacity", "text-overflow", "cursor", "text-indent",
     "margin-inline", "margin-block", "padding-inline", "padding-block", "margin-inline-start", "margin-inline-end", "margin-block-start", "margin-block-end",
     "padding-inline-start", "padding-inline-end", "padding-block-start", "padding-block-end",
-    "aspect-ratio", "border-top-left-radius", "inset-inline", "inset-block", "word-break", "grid-area", "text-shadow", "content", "mask-image", "mask", "grid-template-areas", "grid-template", "grid-row-start", "grid-row-end", "src", "border-spacing", "justify-items", "justify-self" };
+    "aspect-ratio", "border-top-left-radius", "inset-inline", "inset-block", "word-break", "grid-area", "text-shadow", "content", "mask-image", "mask", "grid-template-areas", "grid-template", "grid-row-start", "grid-row-end", "src", "border-spacing", "justify-items", "justify-self", "backdrop-filter" };
 static int prop_id(const char *s, int n) {
     static u32 ph[PR_COUNT]; static int init;
     if (!init) { for (int i = 0; i < PR_COUNT; i++) { int l = 0; while (PROPS[i][l]) l++; ph[i] = hashs(PROPS[i], l); } init = 1; }
@@ -1241,8 +1241,14 @@ static void apply(struct cstyle *s, const struct cstyle *ps, int p, const char *
         if (eqn(v, n, "none") || eqn(v, n, "transparent") || initial) { s->bg = 0; s->bgimg = -1; s->bg_grad = 0; return; }
         s->bg = 0; s->bgimg = -1; s->bg_grad = 0; s->bgrep = 1; s->bgposx = s->bgposy = 0; s->bgp_px = 0; s->bgsize = 0; s->bgsz_len = 0;   // el atajo empieza de cero: «background: 0 0» quita el color
         if (starts(v, n, "linear-gradient") || starts(v, n, "-webkit-linear-gradient") || starts(v, n, "radial-gradient") || starts(v, n, "repeating-linear")) { gradient(s, v, n); }
-        int ws[12], we[12]; int k = words(v, n, ws, we, 12);
+        static char bsb[2048];                                   // «center/cover»: la barra separa posición y tamaño
+        if (n < (int)sizeof bsb / 2) { int o = 0, dp = 0; for (int i = 0; i < n; i++) { char ch = v[i]; if (ch == '(') dp++; else if (ch == ')') dp--; if (ch == '/' && !dp) { bsb[o++] = ' '; bsb[o++] = '/'; bsb[o++] = ' '; } else bsb[o++] = ch; } v = bsb; n = o; }
+        int ws[16], we[16]; int k = words(v, n, ws, we, 16);
         for (int i = 0; i < k; i++) { const char *x = v + ws[i]; int xl = we[i] - ws[i];
+            if (xl == 1 && x[0] == '/') {                          // tamaño tras la barra
+                int j = i + 1; while (j < k && j < i + 3) { const char *y = v + ws[j]; int yl = we[j] - ws[j]; if (!(isnum(y, yl, 0) || eqn(y, yl, "auto") || eqn(y, yl, "cover") || eqn(y, yl, "contain"))) break; j++; }
+                if (j > i + 1) apply(s, ps, PR_BGSIZE, v + ws[i + 1], we[j - 1] - ws[i + 1]);
+                i = j - 1; continue; }
             if (parse_color(x, xl, &c)) s->bg = c;
             else if (starts(x, xl, "url(")) s->bgimg = bg_image_url(x, xl);
             else if (eqn(x, xl, "no-repeat")) s->bgrep = 0;
@@ -1251,6 +1257,8 @@ static void apply(struct cstyle *s, const struct cstyle *ps, int p, const char *
             else if (isnum(x, xl, 0) && i + 1 < k && (isnum(v + ws[i + 1], we[i + 1] - ws[i + 1], 0))) {      // posición en píxeles: "0 -261px"
                 float a, b; if (px_of(x, xl, &a) && px_of(v + ws[i + 1], we[i + 1] - ws[i + 1], &b)) { s->bgpx = a; s->bgpy = b; s->bgp_px = 1; } i++; }
             else if (eqn(x, xl, "center")) { s->bgposx = s->bgposy = 0.5f; }
+            else if (eqn(x, xl, "top")) s->bgposy = 0; else if (eqn(x, xl, "bottom")) s->bgposy = 1;
+            else if (eqn(x, xl, "left")) s->bgposx = 0; else if (eqn(x, xl, "right")) s->bgposx = 1;
             else if (eqn(x, xl, "cover")) s->bgsize = 1;
             else if (eqn(x, xl, "contain")) s->bgsize = 2;
         }
@@ -1446,6 +1454,7 @@ static void apply(struct cstyle *s, const struct cstyle *ps, int p, const char *
         }
         return; }
     case PR_ZINDEX: if (eqn(v, n, "auto")) s->zauto = 1; else { int q = 0; if (isnum(v, n, 0)) { float z = num(v, n, &q); s->zindex = (short)(z > 30000 ? 30000 : z < -30000 ? -30000 : z); s->zauto = 0; } } return;
+    case PR_BACKDROP: { s->bdblur = 0; for (int i = 0; i + 5 < n; i++) if (starts(v + i, n - i, "blur(")) { int q = i + 5; while (q < n && is_sp(v[q])) q++; int z = 0; float b = num(v + q, n - q, &z); if (b > 0) s->bdblur = (u8)(b > 80 ? 80 : b + 0.5f); break; } return; }
     case PR_OPACITY: { int q = 0; if (isnum(v, n, 0)) { float o = num(v, n, &q); if (q < n && v[q] == '%') o /= 100; s->opacity = (u8)(o <= 0 ? 0 : o >= 1 ? 255 : o * 255); } return; }
     case PR_TEXTOVERFLOW: s->ellipsis = eqn(v, n, "ellipsis"); return;
     case PR_CURSOR: s->cursorptr = eqn(v, n, "pointer"); return;

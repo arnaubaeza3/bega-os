@@ -65,6 +65,7 @@ struct cstyle {
     u8 bgrep, ntrack, bg_grad, has_shadow, ellipsis, cursorptr, order_set, gauto;
     u8 nrtrack, inherit_vis, textshadow, uasel, masked;
     short zindex; u8 zauto, opacity;      // opacity 0..255
+    u8 bdblur;                           // backdrop-filter: blur(N px)
     float fsize, lh;                       // lh < 0: múltiplo (-x); 0 normal
     float lspace;
     u32 color, bg, bcol[4], shadow_col, grad0, grad1;
@@ -93,7 +94,7 @@ struct cstyle {
 enum { O_VISIBLE, O_HIDDEN, O_SCROLL };
 
 // ---------- Lista de dibujo ----------
-enum { DI_RECT, DI_BORDER, DI_TEXT, DI_IMG, DI_FIELD, DI_SHADOW, DI_GRAD, DI_CLIP, DI_UNCLIP, DI_BULLET, DI_SVG, DI_CHECK };
+enum { DI_RECT, DI_BORDER, DI_TEXT, DI_IMG, DI_FIELD, DI_SHADOW, DI_GRAD, DI_CLIP, DI_UNCLIP, DI_BULLET, DI_SVG, DI_CHECK, DI_CANVAS, DI_BACKDROP };
 struct ditem {
     u8 kind, face, deco, fixed, rsq;
     short layer;

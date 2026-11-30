@@ -983,6 +983,7 @@ static int js_poll(void) {
     if (J.next >= J.n && !J.ready) { bjs_page_ready(); J.ready = 1; js_status(); tdamage(); }
     // 2) temporizadores y promesas
     if (J.ready) bjs_tick();
+    { int bjs_canvas_dirty(void); static u64 cvt; if (now - cvt >= 6 && W && W->w && bjs_canvas_dirty()) { cvt = now; damage(W->w->x, W->w->y + 38 + TOOL_H, W->w->w, W->w->h - 38 - TOOL_H); } }   // <canvas> que se ha dibujado
     { static char ln[300]; static int nl; while (bjs_take_log(ln, sizeof ln)) { con_add(ln); if (nl++ < 400) { logmsg("js: "); logmsg(ln); logmsg("\n"); } } }   // al registro del sistema y a la consola
     // 3) peticiones de red de la página (fetch / XMLHttpRequest), de una en una
     for (int si = 0; si < NRQ; si++) {
@@ -2348,6 +2349,15 @@ static void img_ready(int id, struct fetch *f) {
     bimg_free(px);
 }
 int web_img_slot(const char *url, int aw, int ah) { return img_slot(url, aw, ah); }
+// <canvas>.drawImage: los píxeles de una imagen por su dirección (si aún no está, se pide)
+const u32 *bjs_img_px(const char *url, int *w, int *h) {
+    if (!url || !url[0]) return 0;
+    int id = -1;
+    if (url[0] == 'd' && url[1] == 'a' && url[2] == 't' && url[3] == 'a' && url[4] == ':') id = img_slot_data(url, ustrlen(url), 0, 0);
+    else { for (int i = 0; i < nimgs; i++) if (!ustrcmp_(imgs[i].url, url)) { id = i; break; } if (id < 0 && ustrlen(url) < 290) id = img_slot(url, 0, 0); }
+    if (id < 0 || imgs[id].state != 2 || !imgs[id].px) return 0;
+    *w = imgs[id].pw; *h = imgs[id].ph; return imgs[id].px;
+}
 int web_img_size(int id, int *w, int *h) { if (id < 0 || id >= nimgs || imgs[id].state != 2) return 0; *w = imgs[id].w; *h = imgs[id].h; return 1; }
 const u32 *web_img_scaled(int id, int w, int h) {         // píxeles al tamaño pedido (se guarda el último)
     if (id < 0 || id >= nimgs || imgs[id].state != 2 || w <= 0 || h <= 0) return 0;
@@ -2359,6 +2369,23 @@ const u32 *web_img_scaled(int id, int w, int h) {         // píxeles al tamaño
     u32 *o = malloc((unsigned long)w * h * 4); m->spx = o; m->sw = w; m->sh = h;
     if (!o) return 0;
     img_bytes += (long)w * h * 4;
+    if (w >= m->pw && h >= m->ph) {                         // ampliar: bilineal (como Chrome), sin escalones
+        int pw = m->pw, ph = m->ph;
+        for (int y = 0; y < h; y++) {
+            int fy = (int)(((long)(2 * y + 1) * ph * 128) / h) - 128; if (fy < 0) fy = 0;   // en 1/256 de píxel
+            int y0 = fy >> 8, y1 = y0 + 1 < ph ? y0 + 1 : y0; u32 wy = (u32)(fy & 255);
+            const u32 *r0 = m->px + (long)y0 * pw, *r1 = m->px + (long)y1 * pw; u32 *d = o + (long)y * w;
+            for (int x = 0; x < w; x++) {
+                int fx = (int)(((long)(2 * x + 1) * pw * 128) / w) - 128; if (fx < 0) fx = 0;
+                int x0 = fx >> 8, x1 = x0 + 1 < pw ? x0 + 1 : x0; u32 wx = (u32)(fx & 255);
+                u32 p[4] = { r0[x0], r0[x1], r1[x0], r1[x1] }, wt[4] = { (256 - wx) * (256 - wy), wx * (256 - wy), (256 - wx) * wy, wx * wy };
+                u32 A = 0, R = 0, G = 0, Bc = 0;
+                for (int k = 0; k < 4; k++) { u32 al = (p[k] >> 24) * wt[k] >> 8; A += al; R += (p[k] >> 16 & 255) * al; G += (p[k] >> 8 & 255) * al; Bc += (p[k] & 255) * al; }
+                d[x] = A ? (A >> 8) << 24 | (R / A) << 16 | (G / A) << 8 | (Bc / A) : 0;
+            }
+        }
+        return o;
+    }
     for (int y = 0; y < h; y++) {
         int sy0 = (int)((long)y * m->ph / h), sy1 = (int)((long)(y + 1) * m->ph / h); if (sy1 <= sy0) sy1 = sy0 + 1;
         for (int x = 0; x < w; x++) {
