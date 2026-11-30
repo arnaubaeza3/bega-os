@@ -1527,7 +1527,7 @@ function mqMatch(q) {
       if (f === 'min-width') ok = ok && vw >= px; else if (f === 'max-width') ok = ok && vw <= px;
       else if (f === 'min-height') ok = ok && vh >= px; else if (f === 'max-height') ok = ok && vh <= px;
       else if (f === 'orientation') ok = ok && (v === 'landscape') === (vw >= vh);
-      else if (f === 'prefers-color-scheme') ok = ok && v === 'light';
+      else if (f === 'prefers-color-scheme') ok = ok && v === (B.dark ? 'dark' : 'light');
       else if (f === 'prefers-reduced-motion' || f === 'prefers-contrast' || f === 'forced-colors' || f === 'inverted-colors') ok = ok && (v === 'no-preference' || v === 'none');
       else if (f === 'hover' || f === 'any-hover') ok = ok && v !== 'none';
       else if (f === 'pointer' || f === 'any-pointer') ok = ok && v === 'fine';

@@ -251,7 +251,7 @@ static void add_native(JSContext *ctx, const char *url) {
     JS_SetPropertyStr(ctx, b, "mod_load", JS_NewCFunction(ctx, n_mod_load, "mod_load", 2));
     JS_SetPropertyStr(ctx, b, "url", JS_NewString(ctx, url));
     JS_SetPropertyStr(ctx, b, "referrer", JS_NewString(ctx, page_referrer));
-    JS_SetPropertyStr(ctx, b, "vw", JS_NewInt32(ctx, view_w)); JS_SetPropertyStr(ctx, b, "vh", JS_NewInt32(ctx, view_h));
+    { extern int rnd_prefers_dark; JS_SetPropertyStr(ctx, b, "dark", JS_NewInt32(ctx, rnd_prefers_dark)); } JS_SetPropertyStr(ctx, b, "vw", JS_NewInt32(ctx, view_w)); JS_SetPropertyStr(ctx, b, "vh", JS_NewInt32(ctx, view_h));
     JS_SetPropertyStr(ctx, g, "__bega", b);
     JS_FreeValue(ctx, g);
 }
