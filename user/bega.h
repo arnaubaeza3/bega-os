@@ -14,7 +14,7 @@ typedef unsigned int u32;
 enum { SYS_EXIT = 0, SYS_WRITE, SYS_SLEEP, SYS_YIELD, SYS_TIME,
        SYS_MEM_ALLOC, SYS_HANDLE_DUP, SYS_HANDLE_CLOSE,
        SYS_CHANNEL_CREATE, SYS_SEND, SYS_RECV, SYS_CALL, SYS_VMO_CREATE, SYS_VMO_MAP,
-       SYS_INFO, SYS_POWER, SYS_NET, SYS_DISK, SYS_AUDIO };
+       SYS_INFO, SYS_POWER, SYS_NET, SYS_DISK, SYS_AUDIO, SYS_THREAD };
 #define E_BADHANDLE (-1)
 #define E_DENIED    (-2)
 #define E_QUOTA     (-3)
@@ -54,6 +54,14 @@ static inline __attribute__((noreturn)) void bega_exit(i64 code) { sc(SYS_EXIT, 
 static inline i64 bega_write(i64 h, const char *s, u64 n) { return sc(SYS_WRITE, h, (i64)s, (i64)n); }
 static inline void bega_sleep(u64 ms) { sc(SYS_SLEEP, (i64)ms, 0, 0); }
 static inline u64 bega_time(void) { return (u64)sc(SYS_TIME, 0, 0, 0); }
+static inline void bega_yield(void) { sc(SYS_YIELD, 0, 0, 0); }
+// Otro hilo en este mismo proceso (misma memoria): empieza en entry() con la pila que le des
+static inline i64 bega_thread(void (*entry)(void), void *stack_top) { return sc(SYS_THREAD, (i64)entry, (i64)stack_top, 0); }
+// Cerrojo entre hilos (el que espera cede el procesador)
+typedef struct { volatile int v; } bega_lock_t;
+static inline int  bega_trylock(bega_lock_t *l) { return !__atomic_exchange_n(&l->v, 1, __ATOMIC_ACQUIRE); }
+static inline void bega_lock(bega_lock_t *l) { int n = 0; while (!bega_trylock(l)) { if (++n > 50) { bega_yield(); n = 0; } } }
+static inline void bega_unlock(bega_lock_t *l) { __atomic_store_n(&l->v, 0, __ATOMIC_RELEASE); }
 static inline i64 bega_mem_alloc(i64 h, u64 size) { return sc(SYS_MEM_ALLOC, h, (i64)size, 0); }
 static inline i64 bega_handle_dup(i64 h, u64 rights) { return sc(SYS_HANDLE_DUP, h, (i64)rights, 0); }
 
