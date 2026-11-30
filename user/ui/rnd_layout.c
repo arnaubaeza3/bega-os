@@ -774,7 +774,7 @@ static float flex_layout(int n, float cx, float cy, float cw, float ch_def, floa
             const struct cstyle *ks = S(f->node);
             int al = ks->as != 255 ? ks->as : s->ai;
             int shrink = !(al == J_STRETCH && ks->width.k != LK_VAL) || f->auto_m[1] || f->auto_m[3];
-            layout_node(f->node, cw, -1, shrink ? -1 : cw - f->m[1] - f->m[3], -1, shrink);
+            layout_node(f->node, cw, ch_def, shrink ? -1 : cw - f->m[1] - f->m[3], -1, shrink);   // height:% se resuelve con la altura del contenedor
             struct rnode *k = &R.n[f->node];
             f->main = k->h;
             if (ks->basis.k == LK_VAL && !(ks->basis.pct > 0 && ch_def < 0)) { float b = lv(&ks->basis, ch_def); if (b > 0 || ks->grow > 0) f->main = b > f->main || ks->grow > 0 ? b : f->main; }

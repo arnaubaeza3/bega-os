@@ -522,6 +522,10 @@ static int subst_vars(const char *v, int vl, int list, char *out, int max, int d
             int nm1 = a0;
             while (a0 < a1 && v[a0] != ',') a0++;
             int fl = 0; const char *val = var_get(list, v + nm0, nm1 - nm0, &fl);
+            if (val) {                                      // «--x: initial» es como no tenerla: va la reserva (truco light-dark de lightningcss)
+                int b = 0, e = fl; while (b < e && is_sp(val[b])) b++; while (e > b && is_sp(val[e - 1])) e--;
+                if (e - b == 7 && lower(val[b]) == 'i' && lower(val[b + 1]) == 'n' && lower(val[b + 2]) == 'i' && lower(val[b + 3]) == 't' && lower(val[b + 6]) == 'l') val = 0;
+            }
             const char *src; int sl;
             if (val) { src = val; sl = fl; }
             else if (a0 < a1) { src = v + a0 + 1; sl = a1 - a0 - 1; }

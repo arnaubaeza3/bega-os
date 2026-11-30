@@ -37,6 +37,7 @@ static int frames, worst;
 // ---------- Utilidades del sistema ----------
 void logmsg(const char *s) { bega_write(H_LOG, s, (u64)ustrlen(s)); }
 void *ui_alloc(u64 size) { i64 a = bega_mem_alloc(H_MEM, size); return a > 0 ? (void *)a : 0; }
+void ui_yield(void) { bega_yield(); }
 char session_user[32];                         // quien ha entrado (varios usuarios)
 void info_refresh(void) { sc(SYS_INFO, h_sysinfo >= 0 ? h_sysinfo : H_DISPLAY, (i64)&info, 0); if (session_user[0]) ustrcpy(info.user, session_user, 32); }
 
@@ -1518,7 +1519,9 @@ int main(void) {
     logmsg("bega-ui: lista\n");
 
     struct { u16 type, code; i32 value; } ev[32];
-    u64 last_present = 0;
+    u64 last_present = 0, last_present_us = 0;
+#define FRAME_US 6944
+    (void)last_present;
     for (;;) {
         // Un fotograma como mucho cada 16 ms (60 fps): los eventos que lleguen mientras
         // tanto (el touchpad manda cientos por segundo) se juntan en el mismo dibujo.
@@ -1531,8 +1534,10 @@ int main(void) {
         if (desk_osd_t) { busy = 1; damage(screen_w / 2 - 150, screen_h / 2 - 110, 300, 140); }   // aviso de escritorio
         extern int snd_poll(void), snd_state(void); snd_poll(); int sbusy = snd_state() == 1;   // alimentar el sonido
         int dirty = busy || dmg_any || cur_x != mx || cur_y != my;
-        if (dirty && frame_now - last_present >= 16) {
-            int had = ndr; present(); last_present = frame_now; if (had) frames++;   // solo cuentan los fotogramas que pintan algo
+        // 144 fotogramas por segundo: uno cada 6,94 ms (se mide en microsegundos)
+        u64 now_us = bega_time() / 1000;
+        if (dirty && now_us - last_present_us >= FRAME_US) {
+            int had = ndr; present(); last_present = frame_now; last_present_us = now_us; if (had) frames++;   // solo cuentan los fotogramas que pintan algo
             int cost = (int)(now_ms() - frame_now); if (cost > worst) worst = cost;
             dirty = busy;
         }
@@ -1540,8 +1545,8 @@ int main(void) {
         if (dirty || sbusy || dmg_any || cur_x != mx || cur_y != my) {
             r = bega_recv_now(H_INPUT, ev, sizeof ev);
             if (r == E_AGAIN) {
-                u64 spent = now_ms() - last_present;
-                bega_sleep(spent < 16 ? 16 - spent : 1);
+                u64 spent = bega_time() / 1000 - last_present_us;
+                if (spent + 1000 < FRAME_US) bega_sleep((FRAME_US - spent) / 1000 >= 2 ? (FRAME_US - spent) / 1000 - 1 : 1); else bega_yield();
                 continue;
             }
         } else r = bega_recv(H_INPUT, ev, sizeof ev);

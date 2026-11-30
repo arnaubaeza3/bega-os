@@ -791,13 +791,14 @@ static void con_add(const char *s) {
     for (; s[k] && k < 178; k++) d[k] = s[k] == '\n' ? ' ' : s[k]; d[k] = 0;
     if (con_n < NCON) con_n++; else con_h = (con_h + 1) % NCON;
 }
+static int js_gen;                                  // cambia con cada página (descargas de scripts por adelantado)
 static void js_stop(void) {
-    con_n = con_h = 0;
+    con_n = con_h = 0; js_gen++;
     mse_close();
     if (J.active || bjs_active()) bjs_page_end();
     fetch_reset(&J.f); for (int i = 0; i < NRQ; i++) { fetch_reset(&J.rq[i].rf); J.rq[i].busy = 0; }
     if (J.html) { bjs_free(J.html); J.html = 0; }
-    J.active = 0; J.n = J.next = J.ready = J.fetching = J.relayout = J.ran = J.failed = 0; J.frame = 0; J.f.xhdr[0] = 0;
+    J.active = 0; J.n = J.next = J.ready = J.fetching = J.relayout = J.ran = J.failed = 0; J.frame = 0; J.frame_url[0] = 0; J.f.xhdr[0] = 0;
 }
 static char status_base[80];
 static void js_status(void) {
@@ -832,7 +833,7 @@ static void js_frame_start(const char *outer, int ol, const char *src) {
     if (!J.outer) J.outer = ui_alloc(800 * 1024); if (!J.outer || ol >= 800 * 1024) return;
     mcpy(J.outer, outer, ol); J.outer[ol] = 0; J.outer_len = ol;
     ustrcpy(J.frame_url, src, sizeof J.frame_url);
-    ustrcpy(J.f.xhdr, yt_embed(W->host, "/embed/") ? "Referer: " BEGA_APP_REFERER "\r\n" : "", sizeof J.f.xhdr);
+    ustrcpy(J.f.xhdr, (pfx(src, "https://www.youtube.com/embed/") || pfx(src, "https://www.youtube-nocookie.com/embed/")) ? "Referer: " BEGA_APP_REFERER "\r\n" : "", sizeof J.f.xhdr);
     if (fetch_start(&J.f, src) != 0) { J.f.xhdr[0] = 0; return; }
     J.frame = 1; J.active = 1; J.n = 0;
 }
@@ -926,20 +927,40 @@ static int js_node_at(int x, int y) {
     return -1;
 }
 static int js_fs;                                     // la página está en pantalla completa
+int web_node_rect(int node, int *x, int *y, int *w, int *h) {     // caja de un nodo en la ventana (para redibujar solo eso)
+    if (node < 0 || node >= R.nn) return 0;
+    float ax = 0, ay = 0;
+    for (int p = node; p >= 0; p = R.n[p].parent) { ax += R.n[p].x; ay += R.n[p].y; if (p != node) ay -= R.n[p].scy; }
+    *x = (int)ax; *y = (int)ay - W->scroll; *w = (int)R.n[node].w + 1; *h = (int)R.n[node].h + 1;
+    if (*y < 0) { *h += *y; *y = 0; }
+    return *w > 0 && *h > 0;
+}
 static int js_poll(void) {
     if (!J.active) return 0;
     if (J.frame) { if (js_frame_poll()) return 1; if (!J.active) return 0; }
     if (jb_k && J.html && jb_scroll != W->scroll && J.ready) { jb_scroll = W->scroll; bjs_set_boxes(jb_buf, jb_k * 5, W->scroll); }   // se ha desplazado la página
     u64 now = bega_time() / 1000000; int busy = 1;
-    // 1) scripts en orden: como mucho ~25 ms de trabajo por fotograma
-    while (J.next < J.n && bega_time() / 1000000 - now < 25) {
+    // 1) scripts en orden. Los externos se descargan de 6 en 6 por adelantado (como Chrome) y se
+    //    ejecutan en orden; como mucho ~8 ms de trabajo por fotograma para que la interfaz siga fluida.
+#define NPF 6
+    static struct { struct fetch f; int idx, st, gen; } PF[NPF];       // st: 0 libre, 1 descargando
+    for (int q = 0; q < NPF; q++) if (PF[q].st && PF[q].gen != js_gen) { fetch_reset(&PF[q].f); PF[q].st = 0; }   // de otra página
+    for (int k = 0, i = J.next; i < J.n && k < 14; i++, k++) {          // empezar las próximas descargas
+        int have = 0, fre = -1; for (int q = 0; q < NPF; q++) { if (PF[q].st && PF[q].idx == i) have = 1; if (!PF[q].st && fre < 0) fre = q; }
+        if (have) continue; if (fre < 0) break;
+        char u2[400]; if (!bjs_script_src(i, u2, sizeof u2)) continue;
+        if (fetch_start(&PF[fre].f, u2) == 0) { PF[fre].idx = i; PF[fre].st = 1; PF[fre].gen = js_gen; }
+    }
+    for (int q = 0; q < NPF; q++) if (PF[q].st == 1 && PF[q].idx >= J.next) fetch_poll(&PF[q].f);
+    while (J.next < J.n && bega_time() / 1000000 - now < 8) {
         char url[400];
         if (bjs_script_src(J.next, url, sizeof url)) {
-            if (!J.fetching) { if (fetch_start(&J.f, url) == 0) J.fetching = 1; else { J.next++; J.failed++; continue; } }
-            if (fetch_poll(&J.f)) break;                        // sigue descargando
-            { char nb[16]; logmsg("js-src: "); logmsg(url); logmsg(fetch_ok(&J.f) ? " ok " : " FALLO "); logmsg(itoa_u(nb, (u64)J.f.blen)); logmsg("\n"); }
-            if (fetch_ok(&J.f) && J.f.blen > 0) { bjs_script_run_code(J.next, (const char *)J.f.body, J.f.blen); J.ran++; } else J.failed++;
-            fetch_reset(&J.f); J.fetching = 0; J.next++;
+            int q = 0; for (; q < NPF; q++) if (PF[q].st && PF[q].idx == J.next) break;
+            if (q == NPF) break;                                          // aún no ha empezado (en el siguiente fotograma)
+            if (fetch_busy(&PF[q].f)) break;                              // sigue descargando
+            { char nb[16]; logmsg("js-src: "); logmsg(url); logmsg(fetch_ok(&PF[q].f) ? " ok " : " FALLO "); logmsg(itoa_u(nb, (u64)PF[q].f.blen)); logmsg("\n"); }
+            if (fetch_ok(&PF[q].f) && PF[q].f.blen > 0) { bjs_script_run_code(J.next, (const char *)PF[q].f.body, PF[q].f.blen); J.ran++; } else J.failed++;
+            fetch_reset(&PF[q].f); PF[q].st = 0; J.next++;
         } else { bjs_script_run_inline(J.next); J.ran++; J.next++; }
         js_status(); tdamage();
     }
@@ -963,8 +984,11 @@ static int js_poll(void) {
             q->rf.pbody = q->rf.method[0] ? q->body : 0; q->rf.pblen = q->rf.method[0] ? bl : 0;
             { int hl2 = ustrlen(h); if (hl2 < (int)sizeof q->rf.xhdr) ustrcpy(q->rf.xhdr, h, sizeof q->rf.xhdr);
               else { int cut = (int)sizeof q->rf.xhdr - 1; while (cut > 1 && !(h[cut - 2] == '\r' && h[cut - 1] == '\n')) cut--; mcpy(q->rf.xhdr, h, cut); q->rf.xhdr[cut] = 0; } }   // sin partir una cabecera
-            if (!has_sub(h, "Referer:") && ustrlen(q->rf.xhdr) + ustrlen(W->host) + 24 < (int)sizeof q->rf.xhdr) {   // como Chrome: el origen de la página
-                ustrcat(q->rf.xhdr, W->https ? "Referer: https://" : "Referer: http://", sizeof q->rf.xhdr); ustrcat(q->rf.xhdr, W->host, sizeof q->rf.xhdr); ustrcat(q->rf.xhdr, "/\r\n", sizeof q->rf.xhdr); }
+            if (!has_sub(h, "Referer:") && ustrlen(q->rf.xhdr) + ustrlen(W->host) + 24 < (int)sizeof q->rf.xhdr) {   // como Chrome: el origen de la página (o del marco)
+                char org[160];
+                if (J.frame_url[0]) { int k = 0; const char *u = J.frame_url; int sl = 0; for (; u[k] && k < 150; k++) { org[k] = u[k]; if (u[k] == '/' && ++sl == 3) { k++; break; } } org[k] = 0; if (sl < 3) ustrcat(org, "/", 160); }
+                else { ustrcpy(org, W->https ? "https://" : "http://", 160); ustrcat(org, W->host, 160); ustrcat(org, "/", 160); }
+                ustrcat(q->rf.xhdr, "Referer: ", sizeof q->rf.xhdr); ustrcat(q->rf.xhdr, org, sizeof q->rf.xhdr); ustrcat(q->rf.xhdr, "\r\n", sizeof q->rf.xhdr); }
             if (!q->rf.buf) { q->rf.buf = ui_alloc((u64)JREQ_MAX + 16); if (q->rf.buf) q->rf.cap = JREQ_MAX; }   // trozos de vídeo de varios MB
             if (fetch_start(&q->rf, q->url) == 0) q->busy = 1;
             else { logmsg("net: no arranca "); { char su[120]; ustrcpy(su, q->url, 120); logmsg(su); } logmsg("\n"); bjs_request_done(q->id, 0, 0, 0, q->url); }
@@ -1362,13 +1386,14 @@ static void rm_submit(int node, int submitter) {
 }
 
 // ---------------- Vídeo (MP4 H.264) ----------------
+static bega_lock_t VL;                                  // todo lo de video.c (lo usa también el hilo del vídeo)
 #define VMAX (96 << 20)
 static struct { int node, state, w, h, n, dur, tpause, aud, afr, arate, va; struct fetch f; u64 t0; const u32 *frame; const short *pcm; char msg[110]; } V = { .node = -1 };
 void snd_stop(void); void snd_play(const short *pcm, int frames, int rate, int from); int snd_pos(void); int snd_done(void);
 void snd_pause(void); void snd_resume(void); int snd_present(void);
 enum { V_NONE, V_LOAD, V_PLAY, V_PAUSE, V_ERR, V_END };
 void web_audio_stop(void) { if (V.aud) { snd_stop(); bm_close(); V.pcm = 0; V.aud = 0; V.node = -1; V.state = V_NONE; } }
-static void vid_stop(void) { mse_close(); fetch_reset(&V.f); if (V.va) snd_stop(); V.va = 0; bv_close(); if (V.aud) { snd_stop(); bm_close(); V.pcm = 0; } V.aud = 0; V.node = -1; V.state = V_NONE; V.frame = 0; }
+static void vid_stop(void) { mse_close(); fetch_reset(&V.f); if (V.va) snd_stop(); V.va = 0; bega_lock(&VL); bv_close(); bega_unlock(&VL); if (V.aud) { snd_stop(); bm_close(); V.pcm = 0; } V.aud = 0; V.node = -1; V.state = V_NONE; V.frame = 0; }
 static int vid_src(int node, char *out) {
     const char *s = rh_attr(node, "src");
     if (!s || !s[0]) for (int c = R.n[node].first; c >= 0; c = R.n[c].next) if (R.n[c].type == N_ELEM && R.n[c].tag == T_SOURCE) {
@@ -1466,21 +1491,54 @@ static void mzero(void *p, int n) { unsigned char *q = p; while (n--) *q++ = 0; 
 // reproductor: el reloj (lo lleva la tarjeta de sonido si hay audio), las esperas cuando faltan
 // datos, los saltos y la imagen del <video src="blob:bega-mse-...">.
 void snd_feed(const short *pcm, int frames, int shift);
-static struct { int on, paused, waiting, ended, va, arate, frames, w, h; double pos, a_t0; u64 t0; const u32 *frame; } M;
+static struct { int on, paused, waiting, ended, va, arate, frames, w, h, dur, node, seq; double pos, a_t0; u64 t0; const u32 *frame; } M;
 static int is_mse_node(int node) {
     if (!M.on || node < 0 || node >= R.nn || R.n[node].tag != T_VIDEO) return 0;
     const char *s = rh_attr(node, "src"); return s && pfx(s, "blob:bega-mse");
 }
-static void mse_close(void) { if (!M.on) return; if (M.va) snd_stop(); bv_close(); mzero(&M, sizeof M); }
-void web_mse_open(void) { vid_stop(); bv_mse_open(); mzero(&M, sizeof M); M.on = 1; M.paused = 1; M.t0 = bega_time() / 1000000; }
-int web_mse_append(int kind, const unsigned char *d, long n) { if (!M.on) return -1; int r = bv_mse_append(kind, d, n); M.ended = 0; return r; }
+// ---- La imagen del vídeo se decodifica en OTRO procesador (un hilo aparte) ----
+// Así la interfaz no se para mientras se decodifica H.264: este hilo va decodificando hasta el
+// instante que le pide la interfaz y deja la última imagen en uno de dos búferes; la interfaz
+// solo la copia a la pantalla. Todo lo de video.c se toca con el cerrojo VL.
+static volatile int vw_started, vw_on, vw_target, vw_cur = -1, vw_seq, vw_pw, vw_ph;
+static u32 *vw_pub[2];
+#define VW_MAXPX (1920 * 1088)
+static void vw_main(void) {
+    int last_pts = -1;
+    for (;;) {
+        bega_lock(&VL);
+        if (!vw_on || !bv_mse_has(1)) { bega_unlock(&VL); last_pts = -1; bega_sleep(4); continue; }
+        int done, more = 0;
+        bv_at_n(vw_target, &done, 1, &more);
+        int pts = bv_pts(), w = 0, h = 0; bv_mse_size(&w, &h);
+        if (pts != last_pts && bv_frame_ready() && w > 0 && h > 0 && w * h <= VW_MAXPX) {
+            const u32 *f = (const u32 *)bv_frame();
+            int k = vw_cur < 0 ? 0 : 1 - vw_cur;
+            if (f && vw_pub[k]) { for (long i = 0, n = (long)w * h; i < n; i++) vw_pub[k][i] = f[i]; vw_pw = w; vw_ph = h; __atomic_store_n(&vw_cur, k, __ATOMIC_RELEASE); vw_seq++; }
+            last_pts = pts;
+        }
+        bega_unlock(&VL);
+        if (more) bega_yield(); else bega_sleep(2);
+    }
+}
+static void vw_start(void) {
+    if (vw_started) return;
+    vw_pub[0] = ui_alloc((u64)VW_MAXPX * 4); vw_pub[1] = ui_alloc((u64)VW_MAXPX * 4);
+    char *st = ui_alloc(1 << 20);
+    if (!vw_pub[0] || !vw_pub[1] || !st) return;
+    if (bega_thread(vw_main, st + (1 << 20)) == 0) vw_started = 1;
+}
+static void mse_close(void) { if (!M.on) return; bega_lock(&VL); vw_on = 0; vw_cur = -1; if (M.va) snd_stop(); bv_close(); bega_unlock(&VL); mzero(&M, sizeof M); }
+void web_mse_open(void) { vid_stop(); vw_start(); bega_lock(&VL); bv_mse_open(); vw_cur = -1; bega_unlock(&VL); mzero(&M, sizeof M); M.on = 1; M.paused = 1; M.t0 = bega_time() / 1000000; }
+int web_mse_append(int kind, const unsigned char *d, long n) { if (!M.on) return -1; bega_lock(&VL); int r = bv_mse_append(kind, d, n); bega_unlock(&VL); M.ended = 0; return r; }
 static double mse_now(u64 now) {                                       // posición en ms
     if (M.va) return M.a_t0 + snd_pos();
     if (M.paused || M.waiting) return M.pos;
     return M.pos + (double)(now - M.t0);
 }
-void web_media_cmd(const char *cmd, double v) {
-    if (!M.on) return;
+static void media_cmd_(const char *cmd, double v);
+void web_media_cmd(const char *cmd, double v) { if (!M.on) return; if (!ustrcmp_(cmd, "close")) { mse_close(); wdamage(); return; } bega_lock(&VL); media_cmd_(cmd, v); bega_unlock(&VL); }
+static void media_cmd_(const char *cmd, double v) {
     u64 now = bega_time() / 1000000;
     if (!ustrcmp_(cmd, "play")) {
         if (M.ended) { M.ended = 0; bv_mse_seek(0); M.pos = 0; if (M.va) { snd_stop(); M.va = 0; } }
@@ -1492,21 +1550,25 @@ void web_media_cmd(const char *cmd, double v) {
         bv_mse_seek(v); M.pos = v * 1000; M.t0 = now; M.ended = 0; M.waiting = 1;
     } else if (!ustrcmp_(cmd, "eos")) bv_mse_eos((int)v);
     else if (!ustrcmp_(cmd, "duration")) bv_mse_set_duration(v);
-    else if (!ustrcmp_(cmd, "close")) mse_close();
     wdamage();
 }
 // [tiempo s, en pausa, ancho, alto, esperando, terminado, duración s, hay imagen]
 int web_media_state(double *o) {
     u64 now = bega_time() / 1000000;
     o[0] = M.on ? mse_now(now) / 1000.0 : 0; o[1] = M.paused; o[2] = M.w; o[3] = M.h; o[4] = M.waiting; o[5] = M.ended;
-    o[6] = M.on ? bv_duration() / 1000.0 : 0; o[7] = M.frame != 0;
+    o[6] = M.on ? M.dur / 1000.0 : 0; o[7] = M.frame != 0;
     return M.on;
 }
+static int mse_poll_(u64 now);
 static int mse_poll(void) {
     if (!M.on) return 0;
     static u64 last; u64 now = bega_time() / 1000000;
     if (now - last < 15) return 1;
+    if (!bega_trylock(&VL)) return 1;                                 // el otro hilo está decodificando: luego
     last = now;
+    int r = mse_poll_(now); bega_unlock(&VL); return r;
+}
+static int mse_poll_(u64 now) {
     // sonido: se decodifica lo que va llegando y se le da a la tarjeta
     int has_a = bv_mse_has(2) && snd_present();
     const short *pcm; int fr = 0, rate = 0; double t0 = 0;
@@ -1525,7 +1587,13 @@ static int mse_poll(void) {
     }
     double t = mse_now(now);
     int done = 0;
-    if (bv_mse_has(1)) { M.frame = bv_at((int)t, &done); bv_mse_size(&M.w, &M.h); }
+    (void)done;
+    if (bv_mse_has(1)) {                                              // la imagen la decodifica el otro hilo
+        vw_target = (int)t + 10; vw_on = 1;
+        int c = __atomic_load_n(&vw_cur, __ATOMIC_ACQUIRE);
+        if (c >= 0) { M.frame = vw_pub[c]; M.w = vw_pw; M.h = vw_ph; }
+    }
+    M.dur = bv_duration();
     // ¿faltan datos para seguir?
     int need = 0;
     if (bv_mse_has(1) && bv_mse_waiting()) need = 1;
@@ -1537,12 +1605,19 @@ static int mse_poll(void) {
     if (bv_mse_eos_on() && ((dur > 0 && t >= dur - 60) || t >= aend - 30)) { if (!M.ended) { M.ended = 1; M.pos = dur; if (!M.paused) { M.paused = 1; if (M.va) snd_pause(); } } need = 0; }
     if (need && !M.waiting) { M.pos = t; M.waiting = 1; if (M.va && !M.paused) snd_pause(); }
     else if (!need && M.waiting) { M.waiting = 0; M.pos = t; M.t0 = now; if (M.va && !M.paused) snd_resume(); }
-    if (!M.paused && !M.waiting && W && W->w) damage(W->w->x, W->w->y + 38 + TOOL_H, W->w->w, W->w->h - 38 - TOOL_H);
+    if (vw_seq != M.seq && W && W->w) {                               // imagen nueva: se redibuja solo el vídeo
+        M.seq = vw_seq;
+        int nd = M.node; if (nd < 0 || nd >= R.nn || !is_mse_node(nd)) { nd = -1; for (int i = 0; i < R.nn; i++) if (is_mse_node(i)) { nd = i; break; } M.node = nd; }
+        extern int web_node_rect(int node, int *x, int *y, int *w, int *h);
+        int rx, ry, rw, rh;
+        if (nd >= 0 && web_node_rect(nd, &rx, &ry, &rw, &rh)) damage(W->w->x + rx - 2, W->w->y + 38 + TOOL_H + ry - 2, rw + 4, rh + 4);
+        else damage(W->w->x, W->w->y + 38 + TOOL_H, W->w->w, W->w->h - 38 - TOOL_H);
+    }
     return 1;
 }
 static const u32 *mse_video(int *w, int *h, int *state, int *pos, int *dur) {
     u64 now = bega_time() / 1000000;
-    *w = M.w; *h = M.h; *pos = (int)mse_now(now); *dur = bv_duration();
+    *w = M.w; *h = M.h; *pos = (int)mse_now(now); *dur = M.dur;
     *state = M.ended ? V_END : M.paused ? V_PAUSE : V_PLAY;               // la espera la enseña la propia página (su rueda de carga)
     return M.frame;
 }
