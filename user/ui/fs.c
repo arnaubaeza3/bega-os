@@ -22,10 +22,16 @@ static int cmpn(const char *a, const char *b) {                  // orden sin ma
     while (*a && lowc((u8)*a) == lowc((u8)*b)) { a++; b++; }
     return lowc((u8)*a) - lowc((u8)*b);
 }
+// Memoria de los archivos: trozos de 4 MiB que se piden según hace falta (hasta 96 MiB en total)
+static long pool_total;
 static char *palloc(int n) {
-    if (!pool) { pool_max = 96 << 20; pool = ui_alloc((u64)pool_max); if (!pool) return 0; }
     n = (n + 15) & ~15;
-    if (pool_used + n > pool_max) return 0;
+    if (!pool || pool_used + n > pool_max) {
+        long want = n > (4 << 20) ? n : (4 << 20);
+        if (pool_total + want > (96l << 20)) return 0;
+        char *p = ui_alloc((u64)want); if (!p) return 0;
+        pool = p; pool_max = (int)want; pool_used = 0; pool_total += want;
+    }
     char *p = pool + pool_used; pool_used += n; return p;
 }
 static int new_node(const char *name, int parent, int dir) {
@@ -206,7 +212,17 @@ int fs_count(int *files, int *dirs, int *bytes) {
 //   Contenido:    ajustes, y luego cada carpeta/archivo (índice, padre, tipo, nombre, datos).
 static struct bega_disk_info di; static int disk_state = -1;      // -1 sin mirar, 0 no hay, 1 sí
 static u64 gen; static int slot;
-static u8 *dbuf; static int dbuf_max;
+static u8 *dbuf; static int dbuf_max, dbuf_have;   // dbuf_max: lo más que puede llegar a medir; dbuf_have: lo pedido
+// El búfer del disco crece cuando hace falta (antes se pedían 95 MiB al arrancar, y eso se notaba)
+static int dbuf_need(u32 n) {
+    if ((long)n + 4096 <= dbuf_have) return 1;
+    if ((long)n + 4096 > dbuf_max) return 0;
+    long want = dbuf_have * 2; if (want < (long)n + 4096) want = (long)n + 4096; if (want < (4 << 20)) want = 4 << 20; if (want > dbuf_max) want = dbuf_max;
+    u8 *b = ui_alloc((u64)want); if (!b) return 0;
+    for (int i = 0; i < 4096 && i < dbuf_have; i++) b[i] = dbuf[i];
+    dbuf = b; dbuf_have = (int)want; return 1;
+}
+static u32 fs_packed_size(void) { u32 p = 36; for (int i = 0; i < FS_MAXN; i++) if (N[i].used) p += 12 + (u32)ustrlen(N[i].name) + (N[i].dir ? 0 : (u32)N[i].size); return p; }
 static u32 SLOT_BYTES = 8u << 20;                 // discos de 256 MiB o más: 96 MiB por copia
 static u64 slot_lba(int s) { return (u64)((1u << 20) + (u32)s * SLOT_BYTES) / di.secsize; }
 static u32 fsum(const u8 *p, u32 n) { u32 h = 2166136261u; for (u32 i = 0; i < n; i++) h = (h ^ p[i]) * 16777619u; return h; }
@@ -218,7 +234,7 @@ static int disk_ready(void) {
     if (bega_disk_info(H_DISK, &di) < 0 || !di.present || di.secsize < 512 || di.secsize > 4096) return 0;
     if (di.sectors * di.secsize < (32u << 20)) return 0;                // menos de 32 MiB: no
     if ((u64)di.sectors * di.secsize >= (256ull << 20)) SLOT_BYTES = 96u << 20;
-    if (!dbuf) { dbuf_max = (int)(SLOT_BYTES <= (8u << 20) ? (6u << 20) : SLOT_BYTES - (1u << 20)); dbuf = ui_alloc((u64)dbuf_max); }
+    if (!dbuf) { dbuf_max = (int)(SLOT_BYTES <= (8u << 20) ? (6u << 20) : SLOT_BYTES - (1u << 20)); dbuf_have = 64 << 10; dbuf = ui_alloc((u64)dbuf_have); }
     if (!dbuf) return 0;
     disk_state = 1;
     return 1;
@@ -267,6 +283,7 @@ static int fs_load(void) {
     }
     if (bs < 0) return 0;
     u64 secs = (blen + di.secsize - 1) / di.secsize;
+    if (!dbuf_need((u32)(secs * di.secsize))) return 0;
     if (dread(slot_lba(bs) + 1, dbuf, secs) < 0 || fsum(dbuf, blen) != bsum) return 0;
     if (!fs_unpack(dbuf, blen, 1)) return 0;
     gen = best; slot = bs ^ 1; dirty = 0;
@@ -288,7 +305,8 @@ static int fs_save_(void);
 int fs_save(void) { bega_lock(&FSL); int r = fs_save_(); bega_unlock(&FSL); return r; }
 static int fs_save_(void) {
     if (!disk_ready() || !di.writable || root < 0) return -1;
-    u8 *b = dbuf + 0; u32 p = fs_pack(b, (u32)dbuf_max - 1024);   // contenido (la cabecera va aparte)
+    if (!dbuf_need(fs_packed_size() + 8192)) return -2;
+    u8 *b = dbuf + 0; u32 p = fs_pack(b, (u32)dbuf_have - 4096);   // contenido (la cabecera va aparte)
     if (!p) return -2;                                           // no cabe
     u32 secs = (p + di.secsize - 1) / di.secsize;
     for (u32 i = p; i < secs * di.secsize; i++) b[i] = 0;
@@ -346,7 +364,8 @@ int fs_backup_make(int avoid) {                               // hacer una copia
     if (k < 0) for (int i = n - 1; i >= 0; i--) if (L[i].slot != avoid) { k = L[i].slot; break; }   // la más vieja
     if (k < 0) return -1;
     bega_lock(&FSL);
-    u32 p = fs_pack(dbuf, (u32)dbuf_max - 1024); if (!p || p > SLOT_BYTES - 4096) { bega_unlock(&FSL); return -2; }
+    if (!dbuf_need(fs_packed_size() + 8192)) { bega_unlock(&FSL); return -2; }
+    u32 p = fs_pack(dbuf, (u32)dbuf_have - 4096); if (!p || p > SLOT_BYTES - 4096) { bega_unlock(&FSL); return -2; }
     int files = 0; u32 bytes = 0; for (int i = 0; i < FS_MAXN; i++) if (N[i].used && !N[i].dir && N[i].name[0] != '.') { files++; bytes += (u32)N[i].size; }
     u32 secs = (p + di.secsize - 1) / di.secsize; for (u32 i = p; i < secs * di.secsize; i++) dbuf[i] = 0;
     static u8 hd[4096]; for (int i = 0; i < 4096; i++) hd[i] = 0;
@@ -364,6 +383,7 @@ static int bk_read(int k, u32 *len) {                         // leer una copia 
     if (k < 0 || k >= fs_backup_slots()) return 0;
     if (bega_disk_read(H_DISK, bk_lba(k), hb, 1) < 0 || mcmp_(hb, "BEGACP01", 8)) return 0;
     u32 l = r32(hb + 16), sum = r32(hb + 20); if (l > (u32)dbuf_max - 512 || l > SLOT_BYTES) return 0;
+    if (!dbuf_need(l + di.secsize)) return 0;
     if (dread(bk_lba(k) + 1, dbuf, (l + di.secsize - 1) / di.secsize) < 0 || fsum(dbuf, l) != sum) return 0;
     *len = l; return 1;
 }
@@ -396,7 +416,6 @@ int fs_backup_restore_all(int k) {                            // volver a como e
     fs_backup_make(k);                                        // «antes de restaurar» (sin pisar la que vamos a usar)
     bega_lock(&FSL); u32 l; int r = -2;
     if (bk_read(k, &l)) { int keep[8]; for (int i = 0; i < 8; i++) keep[i] = fs_set[i];
-        pool_used = 0;                                        // el árbol viejo se va entero: su memoria se reaprovecha
         r = fs_unpack(dbuf, l, 0) ? 0 : -2; for (int i = 0; i < 8; i++) fs_set[i] = keep[i]; }
     bega_unlock(&FSL);
     if (!r) { dirty = 1; fs_save(); }

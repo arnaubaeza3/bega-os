@@ -21,7 +21,7 @@ u32 accent = 0xF4F4F5;
 int ui_theme, ui_accent;
 int ui_big_cursor, ui_contrast, ui_reduce_motion;
 
-static Surf fb, back, wall, glass, login_bg;
+static Surf fb, back, wall, login_bg;
 static enum { ST_LOGIN, ST_DESKTOP, ST_SLEEP, ST_OFF } state = ST_LOGIN;
 static int mx, my, buttons;
 // Zonas a redibujar: hasta 8 rectángulos separados. Antes era uno solo que
@@ -144,27 +144,48 @@ static u32 sky_glow(int *minute_out) {
 static int sky_last = -100;
 static u32 *ftmp;
 // Fondo de la pantalla de entrada: el del escritorio, desenfocado y más oscuro (como un cristal)
+// Fondo de la pantalla de entrada: se hace a media resolución (4 veces menos trabajo; desenfocado no se nota)
+// y solo cuando hace falta enseñarlo (al arrancar o al bloquear), no cada vez que cambia el tema.
+static int login_bg_dirty = 1;
 static void login_bg_make(void) {
-    blit(&login_bg, 0, 0, &wall, 0, 0, screen_w, screen_h);
-    if (ftmp) blur(&login_bg, 22, 2, ftmp);
-    for (int y = 0; y < screen_h; y++) { u32 *r = login_bg.px + (long)y * login_bg.stride;
-        long dy = y - screen_h / 2;
-        for (int x = 0; x < screen_w; x++) { long dx = x - screen_w / 2; long d = (dx * dx + dy * dy * 3) / ((long)screen_w * screen_w / 64 + 1); int k = 70 + (int)(d > 60 ? 60 : d); r[x] = mix(r[x], 0x000000, k); } }   // viñeta suave
+    login_bg_dirty = 0;
+    int W = screen_w, H = screen_h, F = 4, w2 = W / F, h2 = H / F;      // a un cuarto de resolución
+    if (!ftmp || w2 < 4 || h2 < 4) { blit(&login_bg, 0, 0, &wall, 0, 0, W, H); return; }
+    u32 *sm = ftmp + W * 4; Surf half; s_init(&half, sm, w2, h2, w2);
+    for (int y = 0; y < h2; y++) { u32 *o = sm + (long)y * w2;
+        for (int x = 0; x < w2; x++) { u32 rb = 0, g = 0;
+            for (int j = 0; j < F; j++) { const u32 *a = wall.px + (long)(F * y + j) * wall.stride + F * x; for (int i = 0; i < F; i++) { rb += a[i] & 0xFF00FF; g += a[i] & 0xFF00; } }
+            o[x] = (rb >> 4 & 0xFF00FF) | (g >> 4 & 0xFF00); } }
+    blur(&half, 6, 2, ftmp);
+    long R2 = (long)W * W / 64 + 1;
+    for (int y = 0; y < H; y++) { u32 *r = login_bg.px + (long)y * login_bg.stride; long dy = y - H / 2;
+        int sy = (y * 256 + 128) / F - 128; if (sy < 0) sy = 0; int y0 = sy >> 8, fy = sy & 255; if (y0 >= h2 - 1) { y0 = h2 - 2; fy = 255; }
+        const u32 *r0 = sm + (long)y0 * w2, *r1 = r0 + w2;
+        int vy = (int)(dy * dy * 3 / R2);
+        for (int x = 0; x < W; x++) {
+            int sx = (x * 256 + 128) / F - 128; if (sx < 0) sx = 0; int x0 = sx >> 8, fx = sx & 255; if (x0 >= w2 - 1) { x0 = w2 - 2; fx = 255; }
+            u32 c = mix(mix(r0[x0], r0[x0 + 1], fx), mix(r1[x0], r1[x0 + 1], fx), fy);
+            long dx = x - W / 2; long d = dx * dx / R2 + vy; int k = 70 + (int)(d > 60 ? 60 : d); r[x] = mix(c, 0x000000, k); } }   // viñeta suave
 }
+static u32 wall_key = 0xFFFFFFFF;                                   // fondo ya hecho con estos datos: no repetirlo
 static void make_wallpaper(void) {
-    if (ui_wallpaper == 5) { if (photo_wallpaper()) { login_bg_make(); return; } ui_wallpaper = 0; }
+    if (ui_wallpaper == 5) { wall_key = 0xFFFFFFFF; if (photo_wallpaper()) { login_bg_dirty = 1; return; } ui_wallpaper = 0; }
     int W = screen_w, H = screen_h, cx = W / 2, cy = -H / 3, R = W;
     u32 glow = wall_glow[ui_wallpaper % 5]; int strength = ui_wallpaper ? 1 : 3;   // los de color, bien visibles
     if (ui_wallpaper == 6) { glow = sky_glow(&sky_last); strength = 1; }
+    u32 key = (glow ^ C_BG * 2654435761u) + (u32)ui_wallpaper * 7 + (u32)strength;
+    if (key == wall_key) return;
+    wall_key = key; login_bg_dirty = 1;
+    u32 lut[29]; for (int t = 0; t <= 28; t++) lut[t] = mix(C_BG, glow, t * 255 / 28 / strength);
+    u64 K = ((u64)28 << 40) / ((u64)R * R);                         // t = 28 - 28·(dx²+dy²)/R², con una multiplicación
     for (int y = 0; y < H; y++) {
-        u32 *row = wall.px + (long)y * wall.stride;
-        for (int x = 0; x < W; x++) {
-            long dx = x - cx, dy = (y - cy) * 2, d = (dx * dx + dy * dy) / (R > 0 ? R : 1);
-            int t = d >= R ? 0 : (int)(28 - 28 * d / R);          // 0..28: apenas perceptible
-            row[x] = mix(C_BG, glow, t * 255 / 28 / strength);
+        u32 *row = wall.px + (long)y * wall.stride; long dy = (y - cy) * 2; u64 dy2 = (u64)(dy * dy);
+        for (int x = 0; x < cx; x++) {                              // simétrico: la mitad y espejo
+            long dx = x - cx; u64 k = ((u64)(dx * dx) + dy2) * K >> 40;
+            u32 c = lut[k >= 28 ? 0 : 28 - k]; row[x] = c; row[W - 1 - x] = c;
         }
+        if (W & 1) { u64 k = dy2 * K >> 40; row[cx] = lut[k >= 28 ? 0 : 28 - k]; }
     }
-    login_bg_make();
 }
 
 // Panel: superficie lisa con filo de 1 px y una sombra suave (sin cristal)
@@ -324,6 +345,7 @@ static int fade_begin(Surf *s, int x, int y, int w, int h); static void fade_end
 static struct anim lgan, lxan, lkan;                         // aparecer el login · login → escritorio · escritorio → bloqueo
 static u32 *lsnap;                                           // foto de la pantalla para las transiciones
 static void draw_login_raw(Surf *s) {
+    if (login_bg_dirty) login_bg_make();
     blit(s, 0, 0, &login_bg, 0, 0, screen_w, screen_h);
     char t[16], d[64];
     clock_str(t, 0); date_str(d);
@@ -1335,6 +1357,44 @@ static void draw_desktop(Surf *s) {
     }
 }
 
+// ---- Sesión que se recupera (1.25): las ventanas abiertas se apuntan en ~/.sesion y vuelven al entrar ----
+static u32 sess_hash;
+static void session_save(void) {
+    if (state != ST_DESKTOP) return;
+    char b[1600]; int o = 0; u32 h = 2166136261u; char n[16];
+    for (int a = 0; a < APP_COUNT; a++) { struct win *w = &wins[a];
+        if (!w->open || w->closing == 1 || a == APP_WELCOME || a == APP_MEI) continue;
+        int v[8] = { a, w->snap ? w->rx : w->x, w->snap ? w->ry : w->y, w->snap ? w->rw : w->w, w->snap ? w->rh : w->h, w->desk, w->snap, w->minimized || w->closing == 2 };
+        for (int k = 0; k < 8 && o < 1500; k++) { const char *t = itoa_u(n, (u64)(v[k] < 0 ? 0 : v[k])); while (*t) b[o++] = *t++; b[o++] = k == 7 ? '\n' : ' '; h = (h ^ (u32)v[k]) * 16777619u; }
+    }
+    b[o] = 0;
+    if (h == sess_hash) return;
+    sess_hash = h;
+    int hm = fs_home(), e, f = fs_lookup(hm, ".sesion"); if (f < 0) f = fs_create(hm, ".sesion", 0, &e);
+    if (f >= 0 && fs_write(f, b, o, 0) >= 0) fs_mark_dirty();
+}
+static void session_restore(void) {
+    if (!cfg_get("recuperar_sesion", 1)) return;
+    for (int a = 0; a < APP_COUNT; a++) if (wins[a].open) return;      // ya hay ventanas (se bloqueó y se vuelve): nada que hacer
+    int f = fs_lookup(fs_home(), ".sesion"); struct fnode *fn = f >= 0 ? fs_node(f) : 0; if (!fn || !fn->data) return;
+    extern int app_installed(int);
+    const char *d = fn->data; int i = 0, len = fn->size, keep = cur_desk;
+    while (i < len) {
+        int v[8] = { 0 }, k = 0;
+        while (i < len && d[i] != '\n' && k < 8) { while (i < len && d[i] == ' ') i++; int x = 0, any = 0; while (i < len && d[i] >= '0' && d[i] <= '9') { x = x * 10 + d[i++] - '0'; any = 1; } if (any) v[k++] = x; else if (i < len && d[i] != '\n') i++; }
+        while (i < len && d[i] != '\n') i++; i++;
+        int a = v[0]; if (k < 8 || a <= 0 || a >= APP_COUNT || a == APP_WELCOME || a == APP_MEI || !app_installed(a)) continue;
+        cur_desk = v[5] < NDESK ? v[5] : 0;
+        win_open(a); struct win *w = &wins[a];
+        if (v[3] >= 200 && v[4] >= 120 && v[3] <= screen_w && v[4] <= screen_h) { w->w = v[3]; w->h = v[4]; }
+        if (v[1] + 80 < screen_w && v[2] + 40 < screen_h - ISLA_H) { w->x = v[1]; w->y = v[2]; }
+        if (v[6]) { w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h; w->snap = v[6];
+            if (v[6] == 3) { w->x = 0; w->y = 0; w->w = screen_w; w->h = screen_h - ISLA_H - 20; }
+            else { w->w = screen_w / 2; w->h = screen_h - ISLA_H - 20; w->y = 0; w->x = v[6] == 2 ? screen_w / 2 : 0; } }
+        if (v[7]) { w->minimized = 1; }
+    }
+    cur_desk = keep; extern void ui_damage_all(void); ui_damage_all();
+}
 static void desktop_enter(void) {
     state = ST_DESKTOP;
     { extern void snd_chime(void); snd_chime(); }            // sonido de bienvenida
@@ -1360,6 +1420,7 @@ static void desktop_enter(void) {
     for (int i = 0; t[i]; i++) if (t[i] == ',') { t[i] = 0; break; }
     ustrcat(b, " · Ctrl+Espacio para buscar", 96);
     notify(t, b);
+    session_restore(); sess_hash = 0;
     anim_start(&ian, 1, 420);
     damage_all();
 }
@@ -1701,7 +1762,7 @@ static void on_tick(void) {
     info_refresh();
     night_update();
     theme_tick();
-    if (state == ST_DESKTOP) backup_auto_tick();
+    if (state == ST_DESKTOP) { backup_auto_tick(); session_save(); }
     if (ui_wallpaper == 6) { int m; sky_glow(&m); if (m / 10 != sky_last / 10) { make_wallpaper(); damage_all(); } }   // cada 10 minutos
     if (state == ST_DESKTOP && ui_autolock > 0 && last_input && now_ms() - last_input > (u64)ui_autolock * 60000) {
         extern int snd_state(void);
@@ -1773,11 +1834,10 @@ int main(void) {
     u64 px = (u64)screen_w * screen_h * 4;
     s_init(&back, ui_alloc(px), screen_w, screen_h, screen_w);
     s_init(&wall, ui_alloc(px), screen_w, screen_h, screen_w);
-    s_init(&glass, ui_alloc(px), screen_w, screen_h, screen_w);
     s_init(&login_bg, ui_alloc(px), screen_w, screen_h, screen_w);
     lsnap = ui_alloc(px);
     ftmp = ui_alloc(px);
-    if (!back.px || !wall.px || !glass.px || !login_bg.px || !ftmp) { logmsg("bega-ui: sin memoria\n"); return 1; }
+    if (!back.px || !wall.px || !login_bg.px || !ftmp) { logmsg("bega-ui: sin memoria\n"); return 1; }
     make_wallpaper();
     anim_start(&lgan, 1, 700);                          // la pantalla de entrada aparece suave
     isla_layout();
