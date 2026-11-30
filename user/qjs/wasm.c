@@ -28,7 +28,7 @@ void wasm_free_all(void) {
 typedef struct { const u8 *p, *e; int bad; } Rd;
 static u8 rb(Rd *r) { if (r->p >= r->e) { r->bad = 1; return 0; } return *r->p++; }
 static u64 ruleb(Rd *r, int bits) { u64 v = 0; int s = 0; for (;;) { u8 b = rb(r); if (r->bad) return 0; if (s < 64) v |= (u64)(b & 0x7F) << s; s += 7; if (!(b & 0x80)) break; if (s > bits + 7) { r->bad = 1; return 0; } } return v; }
-static i64 rsleb(Rd *r, int bits) { i64 v = 0; int s = 0; u8 b; do { b = rb(r); if (r->bad) return 0; if (s < 64) v |= (i64)(b & 0x7F) << s; s += 7; if (s > bits + 7) { r->bad = 1; return 0; } } while (b & 0x80); if (s < 64 && (b & 0x40)) v |= -((i64)1 << s); return v; }
+static i64 rsleb(Rd *r, int bits) { u64 v = 0; int s = 0; u8 b; do { b = rb(r); if (r->bad) return 0; if (s < 64) v |= (u64)(b & 0x7F) << s; s += 7; if (s > bits + 7) { r->bad = 1; return 0; } } while (b & 0x80); if (s < 64 && (b & 0x40)) v |= ~(u64)0 << s; return (i64)v; }   // sin desplazar con signo (comportamiento indefinido en C)
 static u32 ru32(Rd *r) { return (u32)ruleb(r, 32); }
 static char *rname(Rd *r) { u32 n = ru32(r); if (r->bad || (u64)(r->e - r->p) < n) { r->bad = 1; return 0; } char *s = wa(n + 1); if (!s) { r->bad = 1; return 0; } memcpy(s, r->p, n); s[n] = 0; r->p += n; return s; }
 
@@ -366,6 +366,8 @@ static int compile(WModule *m, WFunc *f, char *err, int errmax) {
 // ---------------- Intérprete ----------------
 #define VSTACK (1u << 20)                     // 1M celdas (8 MB)
 static u64 *vstack; static u32 depth;
+static char *stack_base;                       // pila nativa al entrar en wasm (para no agotarla con recursión)
+#define WASM_NSTACK (4u << 20)
 static char *terr; static int terrmax;
 static int trap(const char *m) { if (terr) snprintf(terr, (size_t)terrmax, "%s", m); return 1; }
 
@@ -427,11 +429,14 @@ static int invoke(WFuncInst *fi, u64 *fp);
 
 // ejecuta la función definida f con su marco en fp (parámetros ya en fp[0..np)).
 static u64 *vtop;                             // por encima de aquí la pila de valores está libre (llamadas wasm -> JS -> wasm)
+static __attribute__((noinline)) int compile_once(WModule *m, WFunc *f) {     // primera llamada: traducir el código
+    char e[160]; if (!compile(m, f, e, sizeof e)) { f->state = 2; trap(e); return 1; } f->state = 1; return 0;
+}
 static int exec1(WInst *in, WFunc *f, u64 *fp) {
     WType *ft = &in->m->types[f->type];
-    if (f->state == 0) { char e[160]; if (!compile(in->m, f, e, sizeof e)) { f->state = 2; return trap(e); } f->state = 1; }
+    if (f->state == 0) { if (compile_once(in->m, f)) return 1; }
     else if (f->state == 2) return trap("función que no se pudo compilar");
-    if (fp + f->nlocals + f->maxh + 16 > vstack + VSTACK || depth > 20000) return trap("Maximum call stack size exceeded");
+    { char here; if (fp + f->nlocals + f->maxh + 16 > vstack + VSTACK || depth > 20000 || (stack_base && (unsigned long)(stack_base - &here) > WASM_NSTACK)) return trap("Maximum call stack size exceeded"); }
     for (u32 i = ft->np; i < f->nlocals; i++) fp[i] = 0;
     u64 *ob = fp + f->nlocals, *sp = ob;
     vtop = ob + f->maxh;
@@ -620,8 +625,8 @@ static int exec1(WInst *in, WFunc *f, u64 *fp) {
 }
 
 static int exec(WInst *in, WFunc *f, u64 *fp) { u64 *save = vtop; int r = exec1(in, f, fp); vtop = save; return r; }
-static int invoke(WFuncInst *fi, u64 *fp) {
-    if (fi->host) {
+static __attribute__((noinline)) int invoke_host(WFuncInst *fi, u64 *fp) {   // aparte: sus búferes no engordan cada llamada wasm
+    {
         WInst *owner = fi->inst; (void)owner;
         u64 args[64], res[16]; u32 np = fi->type->np, nr = fi->type->nr;
         if (np > 64 || nr > 16) return trap("demasiados parámetros");
@@ -632,6 +637,9 @@ static int invoke(WFuncInst *fi, u64 *fp) {
         memcpy(fp, res, (size_t)nr * 8);
         return 0;
     }
+}
+static int invoke(WFuncInst *fi, u64 *fp) {
+    if (fi->host) return invoke_host(fi, fp);
     WInst *in = fi->inst;
     return exec(in, &in->m->funcs[fi->idx - in->m->nifunc], fp);
 }
@@ -642,12 +650,13 @@ int wasm_call(WFuncInst *f, const uint64_t *args, uint64_t *res, char *err, int 
     u64 *fp = vtop ? vtop : vstack;                // las llamadas anidadas se apilan encima de las que siguen vivas
     u32 np = f->type->np, nr = f->type->nr;
     if (fp + np + nr + 64 > vstack + VSTACK) { snprintf(err, (size_t)errmax, "Maximum call stack size exceeded"); return 1; }
-    memcpy(fp, args, (size_t)np * 8);
+    if (np) memcpy(fp, args, (size_t)np * 8);
+    char here0, *sb = stack_base; if (!vtop) stack_base = &here0;   // la llamada de fuera marca la base de la pila
     char *se = terr; int sm = terrmax; terr = err; terrmax = errmax; err[0] = 0;
     u64 *save = vtop; vtop = fp + (np > nr ? np : nr);
     int r = invoke(f, fp);
-    vtop = save; terr = se; terrmax = sm;
-    if (!r) memcpy(res, fp, (size_t)nr * 8);
+    vtop = save; terr = se; terrmax = sm; stack_base = sb;
+    if (!r && nr) memcpy(res, fp, (size_t)nr * 8);
     return r;
 }
 
