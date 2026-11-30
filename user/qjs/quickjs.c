@@ -32349,6 +32349,22 @@ static JSValue js_dynamic_import(JSContext *ctx, JSValueConst specifier, JSValue
     specifier_str = JS_ToString(ctx, specifier);
     if (JS_IsException(specifier_str))
         goto exception;
+    {   /* Bega: import() lo resuelve la página (descarga el módulo y sus dependencias antes de cargarlo) */
+        JSValue g = JS_GetGlobalObject(ctx), hk = JS_GetPropertyStr(ctx, g, "__bega_dynimp");
+        JS_FreeValue(ctx, g);
+        if (JS_IsFunction(ctx, hk)) {
+            JSValueConst a2[2] = { basename_val, specifier_str };
+            JSValue pr = JS_Call(ctx, hk, JS_UNDEFINED, 2, a2);
+            JS_FreeValue(ctx, hk);
+            if (JS_IsException(pr)) goto exception;
+            ret = JS_Call(ctx, resolving_funcs[0], JS_UNDEFINED, 1, (JSValueConst *)&pr);
+            JS_FreeValue(ctx, ret); JS_FreeValue(ctx, pr);
+            JS_FreeValue(ctx, specifier_str); JS_FreeValue(ctx, basename_val);
+            JS_FreeValue(ctx, resolving_funcs[0]); JS_FreeValue(ctx, resolving_funcs[1]);
+            return promise;
+        }
+        JS_FreeValue(ctx, hk);
+    }
     
     if (!JS_IsUndefined(options)) {
         if (!JS_IsObject(options)) {

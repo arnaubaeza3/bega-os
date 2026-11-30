@@ -156,7 +156,27 @@ function makeStyle(el) {
     set(t, k, v) { if (k === 'cssText') { t.cssText = v; return true; } const o = parse(); o[kebab(String(k))] = v == null ? '' : String(v); write(o); return true; },
   });
 }
+// <a> y <area>: protocol, host, pathname… como en Chrome (HTMLHyperlinkElementUtils)
+const HYPER = ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash', 'origin', 'username', 'password'];
+function hyperURL(el) { const h = el.getAttribute('href'); if (h == null) return null; try { return new URL_(absURL(h)); } catch (e) { return null; } }
 const REFLECT = ['id', 'title', 'lang', 'dir', 'name', 'type', 'alt', 'src', 'href', 'rel', 'target', 'action', 'method', 'placeholder', 'role', 'for', 'content', 'charset', 'width', 'height', 'colspan', 'rowspan', 'min', 'max', 'step', 'pattern', 'accept', 'autocomplete', 'tabIndex'];
+// innerText: como en Chrome, sin <script>/<style> y con saltos de línea entre bloques
+const IT_SKIP = new Set(['script', 'style', 'template', 'noscript', 'head', 'title', 'meta', 'link']);
+const IT_BLOCK = new Set(['p', 'div', 'section', 'article', 'header', 'footer', 'main', 'nav', 'aside', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'ul', 'ol', 'tr', 'table', 'form', 'blockquote', 'pre', 'figure', 'figcaption', 'dl', 'dt', 'dd', 'address', 'fieldset', 'hr', 'details', 'summary', 'dialog', 'body', 'html']);
+function innerTextOf(el) {
+  let o = '';
+  const go = n => {
+    if (n.nodeType === 3) { o += n.data.replace(/\s+/g, ' '); return; }
+    if (n.nodeType !== 1 && n.nodeType !== 9 && n.nodeType !== 11) return;
+    const t = n.localName; if (IT_SKIP.has(t) || (n.hasAttribute && n.hasAttribute('hidden'))) return;
+    if (t === 'br') { o += '\n'; return; }
+    const b = IT_BLOCK.has(t); if (b && o && !o.endsWith('\n')) o += '\n';
+    for (const c of n.childNodes) go(c);
+    if (t === 'td' || t === 'th') o += '\t'; else if (b && !o.endsWith('\n')) o += '\n';
+  };
+  for (const c of el.childNodes) go(c);
+  return o.replace(/[ \t]*\n[ \t]*/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\n+$/g, '');
+}
 class Element_ extends Node_ {
   constructor(name) { const n = String(name).toLowerCase(); super(1, n.toUpperCase()); this.localName = n; this._attrs = []; this._style = null; }
   get tagName() { return this.nodeName; }
@@ -175,7 +195,7 @@ class Element_ extends Node_ {
   get style() { return this._style || (this._style = makeStyle(this)); } set style(v) { this.setAttribute('style', v); }
   get dataset() {
     const el = this;
-    return new Proxy({}, { get(t, k) { return typeof k === 'string' ? el.getAttribute('data-' + kebab(k)) ?? undefined : undefined; },
+    return new Proxy(Object.create(DOMStringMap_.prototype), { get(t, k) { return typeof k === 'string' ? el.getAttribute('data-' + kebab(k)) ?? undefined : k === Symbol.toStringTag ? 'DOMStringMap' : undefined; }, getPrototypeOf() { return DOMStringMap_.prototype; },
       set(t, k, v) { el.setAttribute('data-' + kebab(String(k)), v); return true; }, deleteProperty(t, k) { el.removeAttribute('data-' + kebab(String(k))); return true; },
       has(t, k) { return el.hasAttribute('data-' + kebab(String(k))); },
       ownKeys() { return el._attrs.filter(a => a[0].startsWith('data-')).map(a => camel(a[0].slice(5))); },
@@ -191,7 +211,7 @@ class Element_ extends Node_ {
   set innerHTML(v) { for (const c of this.childNodes) c.parentNode = null; this.childNodes = []; parseInto(this, String(v == null ? '' : v)); touch(); }
   get outerHTML() { return ser(this); }
   set outerHTML(v) { const f = document.createDocumentFragment(); parseInto(f, String(v)); this.replaceWith(f); }
-  get innerText() { return this.textContent; } set innerText(v) { this.textContent = v; }
+  get innerText() { return innerTextOf(this); } set innerText(v) { this.textContent = v; }
   get outerText() { return this.textContent; }
   insertAdjacentHTML(pos, html) { const f = document.createDocumentFragment(); parseInto(f, String(html)); this.insertAdjacentElement(pos, f); }
   insertAdjacentText(pos, t) { this.insertAdjacentElement(pos, document.createTextNode(t)); }
@@ -248,8 +268,9 @@ class Element_ extends Node_ {
   get options() { return this.querySelectorAll('option'); }
   get selectedIndex() { return Math.max(0, this.querySelectorAll('option').findIndex(o => o.selected)); }
   get form() { return this.closest('form'); }
-  get elements() { return this.querySelectorAll('input,select,textarea,button'); }
-  submit() { defaultAction(this); } reset() {}
+  get elements() { const l = this.querySelectorAll('input,select,textarea,button,fieldset,output,object'); l.namedItem = n => l.find(e => e.getAttribute('id') === n || e.getAttribute('name') === n) || null; for (const e of l) { const k = e.getAttribute('name') || e.getAttribute('id'); if (k && !(k in l)) l[k] = e; } return l; }
+  submit() { formSubmit(this, false); } requestSubmit(sb) { formSubmit(this, true, sb); } reset() { this.dispatchEvent(new Event_('reset', { bubbles: true, cancelable: true })); }
+  checkValidity() { return true; } reportValidity() { return true; }
   get text() { return this.textContent; } set text(v) { this.textContent = v; }
   get content() { if (this.localName !== 'template') return this.getAttribute('content'); const f = document.createDocumentFragment(); for (const c of this.childNodes) f.appendChild(c.cloneNode(true)); return f; }
   get complete() { return true; } get naturalWidth() { return +this.getAttribute('width') || 0; } get naturalHeight() { return +this.getAttribute('height') || 0; }
@@ -261,6 +282,9 @@ for (const p of REFLECT) {
   const a = p === 'tabIndex' ? 'tabindex' : p === 'for' ? 'for' : p;
   if (!Object.getOwnPropertyDescriptor(Element_.prototype, p)) Object.defineProperty(Element_.prototype, p, { get() { const v = this.getAttribute(a); if (p === 'href' || p === 'src' || p === 'action') return v == null ? '' : absURL(v); return v == null ? '' : v; }, set(v) { this.setAttribute(a, v); }, configurable: true });
 }
+for (const k of HYPER) if (!Object.getOwnPropertyDescriptor(Element_.prototype, k)) Object.defineProperty(Element_.prototype, k, {
+  get() { if (this.localName !== 'a' && this.localName !== 'area') return undefined; const u = hyperURL(this); return u ? u[k] : (k === 'origin' ? 'null' : ''); },
+  set(v) { if (this.localName !== 'a' && this.localName !== 'area') return; const u = hyperURL(this) || new URL_(B.url); if (k === 'origin') return; if (k === 'hash') u.hash = v ? (String(v)[0] === '#' ? v : '#' + v) : ''; else if (k === 'search') u.search = v ? (String(v)[0] === '?' ? v : '?' + v) : ''; else if (k === 'protocol') u.protocol = String(v).replace(/:?$/, ':'); else u[k] = v; if (k === 'hostname' || k === 'port') u.host = u.hostname + (u.port ? ':' + u.port : ''); if (k === 'host') { u.hostname = String(v).replace(/:\d+$/, ''); u.port = (String(v).match(/:(\d+)$/) || [])[1] || ''; } this.setAttribute('href', u.href); }, configurable: true });
 Object.defineProperty(Element_.prototype, 'htmlFor', { get() { return this.getAttribute('for') || ''; }, set(v) { this.setAttribute('for', v); } });
 for (const ev of ['click', 'load', 'error', 'change', 'input', 'submit', 'keydown', 'keyup', 'mouseover', 'mouseout', 'focus', 'blur', 'scroll', 'resize', 'mousedown', 'mouseup', 'touchstart']) {
   const d = { get() { return this['_on' + ev] || null; }, set(f) { this['_on' + ev] = f; if (ev === 'click' || ev === 'mousedown' || ev === 'touchstart') this._clickable && this._clickable(); if (ev === 'load' && f && this.localName === 'img') imgLoadSoon(this); }, configurable: true };
@@ -362,16 +386,141 @@ function newScripts(list) {
     for (const sc of ss) {
       if (sc._started || !sc.isConnected) continue;
       const t = (sc.getAttribute('type') || '').toLowerCase();
-      if (t && !/javascript|ecmascript/.test(t)) continue;
+      if (t === 'importmap') { sc._started = true; addImportMap(sc.textContent); continue; }
+      if (t && !/javascript|ecmascript|^module$/.test(t)) continue;
       const src = sc.getAttribute('src');
       if (!src && !sc.textContent.trim()) continue;
       sc._started = true;
-      const run = code => { const prev = curScript; curScript = sc; try { (0, eval)(code); } catch (e) { if (e instanceof SyntaxError) B.log('Error: ' + e.message + ' en ' + (src || 'script en línea').slice(0, 120) + ' «' + String(code).slice(0, 40) + '»'); else report(e); } curScript = prev; };
+      if (t === 'module') { const u = src ? absURL(src) : B.url.replace(/#.*$/, '') + '#bega-mod-' + (++modInline); modRun(u, src ? null : sc.textContent).then(() => { if (src) sc.dispatchEvent(new Event_('load')); }, e => { report(e); if (src) sc.dispatchEvent(new Event_('error')); }); continue; }
+      const run = code => { const prev = curScript; curScript = sc; try { B.run(code, src ? absURL(src) : B.url.replace(/[?#].*$/, '') + ' (script en línea)'); } catch (e) { if (e instanceof SyntaxError) B.log('Error: ' + e.message + ' en ' + (src || 'script en línea').slice(0, 120) + ' «' + String(code).slice(0, 40) + '»'); else report(e); } curScript = prev; };
       if (src) netRequest(absURL(src), 'GET').then(r => { if (r.status >= 200 && r.status < 300) { run(r.body); sc.dispatchEvent(new Event_('load')); } else sc.dispatchEvent(new Event_('error')); }, () => sc.dispatchEvent(new Event_('error')));
       else run(sc.textContent);
     }
   }
 }
+
+// ---------------- Módulos ES (<script type=module>, import, import()) ----------------
+// Se descarga el grafo de imports estáticos en paralelo, el código se guarda en C (B.mod_put)
+// y QuickJS lo compila como módulo; import() dinámico pasa por __bega_dynimp.
+const imap = {}; let modInline = 0; const modDepsP = new Map();
+function addImportMap(txt) { try { const j = JSON.parse(txt); if (j && j.imports) for (const k in j.imports) imap[k] = absURL(j.imports[k]); } catch (e) {} }
+function modResolve(spec, base) {
+  spec = String(spec);
+  if (imap[spec]) return imap[spec];
+  for (const k in imap) if (k.endsWith('/') && spec.startsWith(k)) return imap[k] + spec.slice(k.length);
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(base || '')) base = B.url;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(spec)) return spec;
+  if (!/^(\.{0,2}\/)/.test(spec)) return spec;               // especificador «desnudo» sin importmap
+  try { return new URL_(spec, base.replace(/#.*$/, '')).href; } catch (e) { return spec; }
+}
+G.__bega_modres = function (base, name) { return modResolve(name, base); };
+function modScan(code, url) {
+  const out = [], re = /(?:^|[^\w$.])(?:import|export)\s*(?:[\w$*{}\s,]*?from\s*)?(["'])([^"'\n\\]{1,300})\1/g; let m;
+  while ((m = re.exec(code))) out.push(modResolve(m[2], url));
+  return out;
+}
+function modDeps(url, src) {          // promesa con las dependencias directas (cada URL se descarga una vez)
+  let p = modDepsP.get(url); if (p) return p;
+  const get = src != null ? Promise.resolve({ status: 200, body: src }) : netRequest(url, 'GET');
+  p = get.then(r => { if (r.status < 200 || r.status >= 300 || typeof r.body !== 'string') return []; B.mod_put(url, r.body); return modScan(r.body, url); }, () => []);
+  modDepsP.set(url, p); return p;
+}
+function modGraph(url, src) {
+  return new Promise(res => {
+    const seen = new Set(); let pend = 0;
+    const visit = (u, s) => { if (seen.has(u)) return; seen.add(u); pend++; modDeps(u, s).then(ds => { for (const d of ds) visit(d); if (--pend === 0) res(); }); };
+    visit(url, src);
+  });
+}
+function modRun(url, src) { return modGraph(url, src).then(() => B.mod_load(B.url, url)); }
+G.__bega_dynimp = function (base, spec) { const u = modResolve(spec, base); return modGraph(u, null).then(() => B.mod_load(B.url, u)); };
+
+// ---------------- Web Crypto: getRandomValues, randomUUID, subtle.digest (SHA-1/256/384/512) ----------------
+class PluginArray_ { get length() { return 0; } item() { return null; } namedItem() { return null; } refresh() {} [Symbol.iterator]() { return [][Symbol.iterator](); } }
+class MimeTypeArray_ { get length() { return 0; } item() { return null; } namedItem() { return null; } [Symbol.iterator]() { return [][Symbol.iterator](); } }
+function bytesOf(d) {
+  if (d instanceof ArrayBuffer) return new Uint8Array(d);
+  if (ArrayBuffer.isView(d)) return new Uint8Array(d.buffer, d.byteOffset, d.byteLength);
+  throw new TypeError("Failed to execute 'digest' on 'SubtleCrypto': parameter 2 is not of type 'BufferSource'.");
+}
+function pad64(m, lenBytes, big) {          // relleno MD para bloques de 64 o 128 bytes
+  const bs = big ? 128 : 64, ll = big ? 16 : 8;
+  const n = Math.ceil((m.length + 1 + ll) / bs) * bs, b = new Uint8Array(n); b.set(m); b[m.length] = 0x80;
+  const bits = m.length * 8; const dv = new DataView(b.buffer);
+  dv.setUint32(n - 4, bits >>> 0); dv.setUint32(n - 8, Math.floor(bits / 4294967296));
+  return b;
+}
+const K256 = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+function sha256(m) {
+  const b = pad64(m), dv = new DataView(b.buffer), w = new Uint32Array(64);
+  let h = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+  const r = (x, n) => x >>> n | x << 32 - n;
+  for (let o = 0; o < b.length; o += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(o + i * 4);
+    for (let i = 16; i < 64; i++) { const a = w[i - 15], c = w[i - 2]; w[i] = (w[i - 16] + (r(a, 7) ^ r(a, 18) ^ a >>> 3) + w[i - 7] + (r(c, 17) ^ r(c, 19) ^ c >>> 10)) >>> 0; }
+    let [A, B_, C, D, E, F, G_, H] = h;
+    for (let i = 0; i < 64; i++) {
+      const t1 = (H + (r(E, 6) ^ r(E, 11) ^ r(E, 25)) + (E & F ^ ~E & G_) + K256[i] + w[i]) >>> 0, t2 = ((r(A, 2) ^ r(A, 13) ^ r(A, 22)) + (A & B_ ^ A & C ^ B_ & C)) >>> 0;
+      H = G_; G_ = F; F = E; E = D + t1 >>> 0; D = C; C = B_; B_ = A; A = t1 + t2 >>> 0;
+    }
+    h = h.map((x, i) => x + [A, B_, C, D, E, F, G_, H][i] >>> 0);
+  }
+  const out = new Uint8Array(32), od = new DataView(out.buffer); h.forEach((x, i) => od.setUint32(i * 4, x)); return out;
+}
+function sha1(m) {
+  const b = pad64(m), dv = new DataView(b.buffer), w = new Uint32Array(80);
+  let h = [0x67452301,0xefcdab89,0x98badcfe,0x10325476,0xc3d2e1f0]; const r = (x, n) => x << n | x >>> 32 - n;
+  for (let o = 0; o < b.length; o += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(o + i * 4);
+    for (let i = 16; i < 80; i++) w[i] = r(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+    let [a, b2, c, d, e] = h;
+    for (let i = 0; i < 80; i++) {
+      const f = i < 20 ? b2 & c | ~b2 & d : i < 40 ? b2 ^ c ^ d : i < 60 ? b2 & c | b2 & d | c & d : b2 ^ c ^ d;
+      const k = i < 20 ? 0x5a827999 : i < 40 ? 0x6ed9eba1 : i < 60 ? 0x8f1bbcdc : 0xca62c1d6;
+      const t = r(a, 5) + f + e + k + w[i] >>> 0; e = d; d = c; c = r(b2, 30) >>> 0; b2 = a; a = t;
+    }
+    h = h.map((x, i) => x + [a, b2, c, d, e][i] >>> 0);
+  }
+  const out = new Uint8Array(20), od = new DataView(out.buffer); h.forEach((x, i) => od.setUint32(i * 4, x)); return out;
+}
+let K512;
+function sha512(m, is384) {
+  const M = (1n << 64n) - 1n, r = (x, n) => (x >> n | x << 64n - n) & M;
+  if (!K512) K512 = ['428a2f98d728ae22','7137449123ef65cd','b5c0fbcfec4d3b2f','e9b5dba58189dbbc','3956c25bf348b538','59f111f1b605d019','923f82a4af194f9b','ab1c5ed5da6d8118','d807aa98a3030242','12835b0145706fbe','243185be4ee4b28c','550c7dc3d5ffb4e2','72be5d74f27b896f','80deb1fe3b1696b1','9bdc06a725c71235','c19bf174cf692694','e49b69c19ef14ad2','efbe4786384f25e3','0fc19dc68b8cd5b5','240ca1cc77ac9c65','2de92c6f592b0275','4a7484aa6ea6e483','5cb0a9dcbd41fbd4','76f988da831153b5','983e5152ee66dfab','a831c66d2db43210','b00327c898fb213f','bf597fc7beef0ee4','c6e00bf33da88fc2','d5a79147930aa725','06ca6351e003826f','142929670a0e6e70','27b70a8546d22ffc','2e1b21385c26c926','4d2c6dfc5ac42aed','53380d139d95b3df','650a73548baf63de','766a0abb3c77b2a8','81c2c92e47edaee6','92722c851482353b','a2bfe8a14cf10364','a81a664bbc423001','c24b8b70d0f89791','c76c51a30654be30','d192e819d6ef5218','d69906245565a910','f40e35855771202a','106aa07032bbd1b8','19a4c116b8d2d0c8','1e376c085141ab53','2748774cdf8eeb99','34b0bcb5e19b48a8','391c0cb3c5c95a63','4ed8aa4ae3418acb','5b9cca4f7763e373','682e6ff3d6b2b8a3','748f82ee5defb2fc','78a5636f43172f60','84c87814a1f0ab72','8cc702081a6439ec','90befffa23631e28','a4506cebde82bde9','bef9a3f7b2c67915','c67178f2e372532b','ca273eceea26619c','d186b8c721c0c207','eada7dd6cde0eb1e','f57d4f7fee6ed178','06f067aa72176fba','0a637dc5a2c898a6','113f9804bef90dae','1b710b35131c471b','28db77f523047d84','32caab7b40c72493','3c9ebe0a15c9bebc','431d67c49c100d4c','4cc5d4becb3e42b6','597f299cfc657e2a','5fcb6fab3ad6faec','6c44198c4a475817'].map(x => BigInt('0x' + x));
+  const b = pad64(m, 0, true), dv = new DataView(b.buffer), w = new Array(80);
+  let h = (is384 ? ['cbbb9d5dc1059ed8','629a292a367cd507','9159015a3070dd17','152fecd8f70e5939','67332667ffc00b31','8eb44a8768581511','db0c2e0d64f98fa7','47b5481dbefa4fa4'] : ['6a09e667f3bcc908','bb67ae8584caa73b','3c6ef372fe94f82b','a54ff53a5f1d36f1','510e527fade682d1','9b05688c2b3e6c1f','1f83d9abfb41bd6b','5be0cd19137e2179']).map(x => BigInt('0x' + x));
+  for (let o = 0; o < b.length; o += 128) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getBigUint64(o + i * 8);
+    for (let i = 16; i < 80; i++) { const a = w[i - 15], c = w[i - 2]; w[i] = (w[i - 16] + (r(a, 1n) ^ r(a, 8n) ^ a >> 7n) + w[i - 7] + (r(c, 19n) ^ r(c, 61n) ^ c >> 6n)) & M; }
+    let [A, B_, C, D, E, F, G_, H] = h;
+    for (let i = 0; i < 80; i++) {
+      const t1 = (H + (r(E, 14n) ^ r(E, 18n) ^ r(E, 41n)) + (E & F ^ ~E & M & G_) + K512[i] + w[i]) & M, t2 = ((r(A, 28n) ^ r(A, 34n) ^ r(A, 39n)) + (A & B_ ^ A & C ^ B_ & C)) & M;
+      H = G_; G_ = F; F = E; E = D + t1 & M; D = C; C = B_; B_ = A; A = t1 + t2 & M;
+    }
+    h = h.map((x, i) => x + [A, B_, C, D, E, F, G_, H][i] & M);
+  }
+  const n = is384 ? 6 : 8, out = new Uint8Array(n * 8), od = new DataView(out.buffer); for (let i = 0; i < n; i++) od.setBigUint64(i * 8, h[i]); return out;
+}
+const subtle_ = {
+  digest(alg, data) {
+    try {
+      const a = String(typeof alg === 'object' && alg ? alg.name : alg).toUpperCase().replace(/^SHA(\d)/, 'SHA-$1'), m = bytesOf(data);
+      const f = { 'SHA-1': sha1, 'SHA-256': sha256, 'SHA-384': x => sha512(x, true), 'SHA-512': x => sha512(x, false) }[a];
+      if (!f) return Promise.reject(new DOMException_('Algorithm: Unrecognized name', 'NotSupportedError'));
+      return Promise.resolve(f(m).buffer);
+    } catch (e) { return Promise.reject(e); }
+  },
+};
+for (const k of ['encrypt','decrypt','sign','verify','generateKey','deriveKey','deriveBits','importKey','exportKey','wrapKey','unwrapKey'])
+  subtle_[k] = () => Promise.reject(new DOMException_('Bega todavía no admite crypto.subtle.' + k, 'NotSupportedError'));
+const crypto_ = {
+  subtle: subtle_,
+  getRandomValues(a) {
+    if (!ArrayBuffer.isView(a) || a instanceof Float32Array || a instanceof Float64Array) throw new TypeError("Failed to execute 'getRandomValues' on 'Crypto': The provided ArrayBufferView is not an integer array.");
+    const u = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); for (let i = 0; i < u.length; i++) u[i] = Math.random() * 256 | 0; return a;
+  },
+  randomUUID: () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : r & 3 | 8).toString(16); }),
+};
 function parseInto(root, html, doc) {
   const stack = [root];
   const top = () => stack[stack.length - 1];
@@ -493,7 +642,8 @@ class Worker_ extends EventTarget_ {
 }
 // ---------------- document ----------------
 class Document_ extends Node_ {
-  constructor() { super(9, '#document'); this.readyState = 'loading'; this.activeElement = null; this._cookie = ''; this.visibilityState = 'visible'; this.hidden = false; this.characterSet = 'UTF-8'; this.compatMode = 'CSS1Compat'; this.referrer = B.referrer || ''; this.fullscreenElement = null; this.webkitFullscreenElement = null; this.fullscreenEnabled = true; this.webkitFullscreenEnabled = true; }
+  constructor() { super(9, '#document'); this.readyState = 'loading'; this.activeElement = null; this._cookie = ''; this.visibilityState = 'visible'; this.hidden = false; this.characterSet = 'UTF-8'; this.compatMode = 'CSS1Compat'; this.referrer = B.referrer || ''; this.fullscreenElement = null; this.webkitFullscreenElement = null; this.fullscreenEnabled = true; this.webkitFullscreenEnabled = true;
+    this.fonts = Object.assign(new EventTarget_(), { status: 'loaded', ready: Promise.resolve(), _s: new Set(), check() { return true; }, load() { return Promise.resolve([]); }, add(f) { this._s.add(f); return this; }, delete(f) { return this._s.delete(f); }, has(f) { return this._s.has(f); }, clear() { this._s.clear(); }, forEach(fn) { this._s.forEach(x => fn(x, x, this)); }, get size() { return this._s.size; }, [Symbol.iterator]() { return this._s[Symbol.iterator](); }, onloading: null, onloadingdone: null }); this.fonts.ready = Promise.resolve(this.fonts); }
   get styleSheets() { const a = []; for (const n of walk(this)) if (n.nodeType === 1 && (n.localName === 'style' || n.localName === 'link')) { const sh = sheetOf(n); if (sh) a.push(sh); } a.item = i => a[i] || null; return a; }
   get adoptedStyleSheets() { return this._adopted || (this._adopted = []); } set adoptedStyleSheets(v) { this._adopted = Array.from(v || []); touch(); }
   exitFullscreen() { return exitFs(); } webkitExitFullscreen() { return exitFs(); } webkitCancelFullScreen() { return exitFs(); }
@@ -560,7 +710,25 @@ class URL_ {
 URL_.createObjectURL = o => { if (o && typeof o._attach === 'function') { const u = 'blob:bega-mse-' + (blobN++); blobs.set(u, o); return u; } return 'blob:bega'; };
 URL_.revokeObjectURL = u => { blobs.delete(String(u)); };
 URL_.canParse = (u, b) => { try { new URL_(u, b); return true; } catch (e) { return false; } };
+class DOMStringMap_ {}
+// structuredClone de verdad: Map, Set, Date, RegExp, ArrayBuffer, arrays tipados, ciclos...
+function sclone(v, seen) {
+  if (v === null || typeof v !== 'object') { if (typeof v === 'function' || typeof v === 'symbol') throw new DOMException_('No se puede clonar', 'DataCloneError'); return v; }
+  if (seen.has(v)) return seen.get(v);
+  let o;
+  if (v instanceof Date) o = new Date(v.getTime());
+  else if (v instanceof RegExp) o = new RegExp(v.source, v.flags);
+  else if (v instanceof ArrayBuffer) o = v.slice(0);
+  else if (ArrayBuffer.isView(v)) o = new v.constructor(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));
+  else if (v instanceof Map) { o = new Map(); seen.set(v, o); for (const [k, x] of v) o.set(sclone(k, seen), sclone(x, seen)); return o; }
+  else if (v instanceof Set) { o = new Set(); seen.set(v, o); for (const x of v) o.add(sclone(x, seen)); return o; }
+  else if (Array.isArray(v)) { o = []; seen.set(v, o); for (let i = 0; i < v.length; i++) o[i] = sclone(v[i], seen); return o; }
+  else if (v instanceof Error) { o = new Error(v.message); o.name = v.name; }
+  else { o = {}; seen.set(v, o); for (const k of Object.keys(v)) o[k] = sclone(v[k], seen); return o; }
+  seen.set(v, o); return o;
+}
 class URLSearchParams_ {
+  [Symbol.iterator]() { return this._l.map(x => [x[0], x[1]])[Symbol.iterator](); } entries() { return this[Symbol.iterator](); } keys() { return this._l.map(x => x[0])[Symbol.iterator](); } values() { return this._l.map(x => x[1])[Symbol.iterator](); } forEach(f) { this._l.forEach(x => f(x[1], x[0], this)); } get size() { return this._l.length; } sort() { this._l.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0); }
   constructor(s) { this._l = []; if (s && typeof s === 'object') { for (const k of Object.keys(s)) this._l.push([k, String(s[k])]); return; }
     s = String(s || '').replace(/^\?/, ''); if (s) for (const p of s.split('&')) { const i = p.indexOf('='); const d = x => { try { return decodeURIComponent(x.replace(/\+/g, ' ')); } catch (e) { return x; } }; this._l.push(i < 0 ? [d(p), ''] : [d(p.slice(0, i)), d(p.slice(i + 1))]); } }
   get(k) { const e = this._l.find(x => x[0] === k); return e ? e[1] : null; } getAll(k) { return this._l.filter(x => x[0] === k).map(x => x[1]); }
@@ -590,6 +758,13 @@ function clearTimer(id) { timers = timers.filter(t => t.id !== id); }
 // peticiones de red (fetch y XMLHttpRequest): el C las hace en segundo plano y avisa
 const pending = new Map(); let reqId = 1;
 function netRequest(url, method, body, headers) {
+  if (/^data:/i.test(String(url))) {                         // data:... sin red
+    try { url = String(url); const c = url.indexOf(','), meta = url.slice(5, c), raw = url.slice(c + 1); let bytes;
+      if (/;base64/i.test(meta)) { const bs = G.atob(raw.replace(/\s/g, '')); bytes = new Uint8Array(bs.length); for (let i = 0; i < bs.length; i++) bytes[i] = bs.charCodeAt(i); }
+      else bytes = new TextEncoder_().encode(decodeURIComponent(raw));
+      return Promise.resolve({ status: 200, body: new TextDecoder_().decode(bytes), headers: { 'content-type': meta.split(';')[0] || 'text/plain' }, url, bytes: bytes.buffer });
+    } catch (e) { return Promise.reject(new TypeError('Failed to fetch')); }
+  }
   let hs = ''; if (headers) for (const k of Object.keys(headers)) { const kl = k.toLowerCase(); if (kl === 'host' || kl === 'content-length' || kl === 'cookie' || kl === 'connection') continue; hs += k + ': ' + String(headers[k]).replace(/[\r\n]/g, ' ') + '\r\n'; }
   if (body != null && typeof body === 'object' && !(headers && Object.keys(headers).some(k => k.toLowerCase() === 'content-type'))) { if (body instanceof URLSearchParams_) { hs += 'Content-Type: application/x-www-form-urlencoded\r\n'; } }
   if (body != null && typeof body === 'string' && method && method !== 'GET' && !/content-type:/i.test(hs)) hs += 'Content-Type: text/plain;charset=UTF-8\r\n';
@@ -598,8 +773,8 @@ function netRequest(url, method, body, headers) {
   return new Promise((res, rej) => { const id = reqId++; pending.set(id, { res, rej }); B.fetch(id, absURL(url), method || 'GET', bin ? '' : body == null ? '' : String(body), hs, bin); });
 }
 class Headers_ { constructor(h) { this._m = new Map(); if (h) { if (h instanceof Headers_) h.forEach((v, k) => this.set(k, v)); else if (Array.isArray(h)) h.forEach(([k, v]) => this.set(k, v)); else for (const k of Object.keys(h)) this.set(k, h[k]); } }
-  get(k) { return this._m.get(String(k).toLowerCase()) ?? null; } set(k, v) { this._m.set(String(k).toLowerCase(), String(v)); } append(k, v) { this.set(k, v); } has(k) { return this._m.has(String(k).toLowerCase()); } delete(k) { this._m.delete(String(k).toLowerCase()); }
-  forEach(f) { this._m.forEach((v, k) => f(v, k, this)); } entries() { return this._m.entries(); } [Symbol.iterator]() { return this._m.entries(); } }
+  get(k) { return this._m.get(String(k).toLowerCase()) ?? null; } set(k, v) { this._m.set(String(k).toLowerCase(), String(v)); } append(k, v) { k = String(k).toLowerCase(); const o = this._m.get(k); this._m.set(k, o != null ? o + ', ' + v : String(v)); } has(k) { return this._m.has(String(k).toLowerCase()); } delete(k) { this._m.delete(String(k).toLowerCase()); }
+  forEach(f, t) { this._m.forEach((v, k) => f.call(t, v, k, this)); } entries() { return this._m.entries(); } keys() { return this._m.keys(); } values() { return this._m.values(); } getSetCookie() { const v = this._m.get('set-cookie'); return v ? [v] : []; } [Symbol.iterator]() { return this._m.entries(); } }
 class ReadableStream_ { constructor(chunks) { this._c = chunks || []; this.locked = false; }
   getReader() { this.locked = true; const c = this._c; return { read: () => Promise.resolve(c.length ? { done: false, value: c.shift() } : { done: true, value: undefined }), releaseLock: () => { this.locked = false; }, cancel: () => Promise.resolve(), closed: Promise.resolve() }; }
   cancel() { return Promise.resolve(); } [Symbol.asyncIterator]() { const r = this.getReader(); return { next: () => r.read() }; } }
@@ -814,6 +989,8 @@ function mqMatch(q) {
     const conds = p.replace(/^only\s+/, '').split(/\s+and\s+/); let ok = true;
     for (let c of conds) { c = c.trim(); if (!c) continue;
       if (c === 'screen' || c === 'all') continue; if (c === 'print' || c === 'speech') { ok = false; continue; }
+      const rg = /^\(\s*(width|height)\s*(<=|>=|<|>|=)\s*([\d.]+)(px|r?em)?\s*\)$/.exec(c);
+      if (rg) { const x = rg[1] === 'width' ? vw : vh, n = parseFloat(rg[3]) * (rg[4] && rg[4].endsWith('em') ? 16 : 1), o = rg[2]; ok = ok && (o === '<=' ? x <= n : o === '>=' ? x >= n : o === '<' ? x < n : o === '>' ? x > n : x === n); continue; }
       const m = /^\(\s*([a-z-]+)\s*(?::\s*([^)]+))?\)$/.exec(c); if (!m) { ok = false; continue; }
       const f = m[1], v = (m[2] || '').trim(), px = parseFloat(v) * (/em$/.test(v) ? 16 : 1);
       if (f === 'min-width') ok = ok && vw >= px; else if (f === 'max-width') ok = ok && vw <= px;
@@ -1027,8 +1204,8 @@ function mediaTick() { for (const el of medias) try { el._poll(false); } catch (
 const W = G;
 const props = {
   window: G, self: G, top: G, parent: G, frames: G, globalThis: G, document,
-  navigator: { userAgent: 'Mozilla/5.0 (Bega OS; BegaWeb) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36', language: 'es-ES', languages: ['es-ES', 'es'], platform: 'Bega', vendor: 'Bega', cookieEnabled: true, onLine: true, hardwareConcurrency: 4, maxTouchPoints: 0, doNotTrack: '1',
-    sendBeacon: () => true, clipboard: { writeText: () => Promise.resolve(), readText: () => Promise.resolve('') }, serviceWorker: undefined, mediaDevices: undefined, userAgentData: { brands: [], mobile: false, platform: 'Bega' }, permissions: { query: () => Promise.resolve({ state: 'denied' }) },
+  navigator: { plugins: new PluginArray_(), mimeTypes: new MimeTypeArray_(), pdfViewerEnabled: false, userAgent: 'Mozilla/5.0 (Bega OS; BegaWeb) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36', language: 'es-ES', languages: ['es-ES', 'es'], platform: 'Bega', vendor: 'Bega', cookieEnabled: true, onLine: true, hardwareConcurrency: 4, maxTouchPoints: 0, doNotTrack: '1',
+    sendBeacon: () => true, clipboard: { writeText: () => Promise.resolve(), readText: () => Promise.resolve('') }, userAgentData: { brands: [], mobile: false, platform: 'Bega' }, permissions: { query: () => Promise.resolve({ state: 'denied' }) },
     mediaCapabilities: { decodingInfo: c => { const v = c && c.video, a = c && c.audio; let ok = true, smooth = true;
       if (v) { ok = typeOK(v.contentType) === 2; if ((v.width || 0) > 1280 || (v.height || 0) > 720 || (v.framerate || 0) > 31) smooth = false; }
       if (a) ok = ok && typeOK(a.contentType) === 2;
@@ -1052,7 +1229,7 @@ const props = {
   fetch: fetch_, XMLHttpRequest: XHR_, Headers: Headers_, Response: Response_, Request: Request_,
   URL: URL_, URLSearchParams: URLSearchParams_, Event: Event_, CustomEvent: CustomEvent_, MouseEvent: MouseEvent_, KeyboardEvent: KeyboardEvent_, FocusEvent: Event_, InputEvent: Event_, PointerEvent: MouseEvent_, TouchEvent: Event_, UIEvent: Event_, ErrorEvent: Event_, PopStateEvent: Event_, HashChangeEvent: Event_, MessageEvent: MessageEvent_, StorageEvent: Event_, AnimationEvent: Event_, TransitionEvent: Event_, PageTransitionEvent: Event_, ProgressEvent: Event_,
   EventTarget: EventTarget_, Node: Node_, Element: Element_, HTMLElement: Element_, SVGElement: Element_, Text: Text_, Comment: Comment_, DocumentFragment: Fragment_, Document: Document_, HTMLDocument: Document_,
-  HTMLDivElement: Element_, HTMLSpanElement: Element_, HTMLAnchorElement: Element_, HTMLImageElement: Element_, HTMLInputElement: Element_, HTMLButtonElement: Element_, HTMLFormElement: Element_, HTMLScriptElement: Element_, HTMLIFrameElement: Element_, HTMLTemplateElement: Element_, HTMLCanvasElement: Element_, HTMLVideoElement: Element_, HTMLMediaElement: Element_, HTMLSelectElement: Element_, HTMLTextAreaElement: Element_, HTMLLinkElement: Element_, HTMLStyleElement: Element_, HTMLMetaElement: Element_, HTMLBodyElement: Element_, HTMLHeadElement: Element_, HTMLHtmlElement: Element_, HTMLUListElement: Element_, HTMLLIElement: Element_, HTMLParagraphElement: Element_, HTMLTableElement: Element_, HTMLLabelElement: Element_, HTMLOptionElement: Element_, HTMLHeadingElement: Element_, HTMLUnknownElement: Element_, HTMLSlotElement: Element_,
+  HTMLDivElement: Element_, HTMLSpanElement: Element_, HTMLAnchorElement: Element_, HTMLImageElement: Element_, HTMLInputElement: Element_, HTMLButtonElement: Element_, HTMLFormElement: Element_, HTMLScriptElement: Element_, HTMLIFrameElement: Element_, HTMLTemplateElement: Element_, HTMLCanvasElement: Element_, HTMLVideoElement: Element_, HTMLMediaElement: Element_, HTMLSelectElement: Element_, HTMLTextAreaElement: Element_, HTMLLinkElement: Element_, HTMLStyleElement: Element_, HTMLMetaElement: Element_, HTMLBodyElement: Element_, HTMLHeadElement: Element_, HTMLHtmlElement: Element_, HTMLUListElement: Element_, HTMLLIElement: Element_, HTMLParagraphElement: Element_, HTMLTableElement: Element_, HTMLLabelElement: Element_, HTMLOptionElement: Element_, HTMLHeadingElement: Element_, HTMLUnknownElement: Element_, HTMLSlotElement: Element_, HTMLPictureElement: Element_, HTMLSourceElement: Element_, HTMLAudioElement: Element_, HTMLTableRowElement: Element_, HTMLTableCellElement: Element_, HTMLTableSectionElement: Element_, HTMLTableCaptionElement: Element_, HTMLTableColElement: Element_, HTMLHRElement: Element_, HTMLBRElement: Element_, HTMLPreElement: Element_, HTMLQuoteElement: Element_, HTMLDialogElement: Element_, HTMLDetailsElement: Element_, HTMLFieldSetElement: Element_, HTMLLegendElement: Element_, HTMLOListElement: Element_, HTMLDListElement: Element_, HTMLProgressElement: Element_, HTMLOutputElement: Element_, HTMLDataElement: Element_, HTMLTimeElement: Element_, HTMLMapElement: Element_, HTMLAreaElement: Element_, HTMLObjectElement: Element_, HTMLEmbedElement: Element_, HTMLTrackElement: Element_, HTMLModElement: Element_, HTMLTitleElement: Element_, HTMLBaseElement: Element_, HTMLMenuElement: Element_, HTMLOptGroupElement: Element_, HTMLDataListElement: Element_, HTMLMeterElement: Element_, HTMLParamElement: Element_, HTMLFrameElement: Element_, HTMLFrameSetElement: Element_, HTMLMarqueeElement: Element_, HTMLFontElement: Element_, HTMLDirectoryElement: Element_, HTMLNoScriptElement: Element_, SVGSVGElement: Element_, SVGPathElement: Element_, SVGGraphicsElement: Element_, SVGGElement: Element_, SVGUseElement: Element_, SVGImageElement: Element_, SVGTextElement: Element_, SVGRectElement: Element_, SVGCircleElement: Element_, SVGTitleElement: Element_, DOMStringMap: DOMStringMap_, FontFace: class { constructor(f, src, d) { this.family = f; this.status = 'loaded'; this.loaded = Promise.resolve(this); Object.assign(this, d || {}); } load() { return Promise.resolve(this); } },
   NodeList: Array, HTMLCollection: Array, DOMParser: class { parseFromString(s) { const d = new Document_(); parseInto(d, String(s)); return d; } }, XMLSerializer: class { serializeToString(n) { return ser(n); } },
   Image: class extends Element_ { constructor(w, h) { super('img'); if (w) this.setAttribute('width', w); if (h) this.setAttribute('height', h); } },
   Audio: class extends Element_ { constructor(u) { super('audio'); if (u) this.setAttribute('src', u); } },
@@ -1061,14 +1238,14 @@ const props = {
   CSS: { supports: () => false, escape: s => String(s).replace(/([^\w-])/g, '\\$1') },
   Blob: Blob_, File: class extends Blob_ { constructor(p, n, o) { super(p, o); this.name = n; this.lastModified = Date.now(); } }, ReadableStream: ReadableStream_,
   MediaSource: MediaSource_, ManagedMediaSource: undefined, SourceBuffer: SourceBuffer_, TimeRanges: TimeRanges_, DOMException: DOMException_,
-  FormData: class { constructor() { this._l = []; } append(k, v) { this._l.push([k, v]); } get(k) { const e = this._l.find(x => x[0] === k); return e ? e[1] : null; } entries() { return this._l[Symbol.iterator](); } },
+  FormData: class { constructor(f) { this._l = []; if (f && f.querySelectorAll) for (const i of f.querySelectorAll('input[name],select[name],textarea[name]')) { const t = i.getAttribute('type'); if ((t === 'checkbox' || t === 'radio') && !i.checked) continue; this._l.push([i.getAttribute('name'), i.value]); } } append(k, v) { this._l.push([String(k), v]); } set(k, v) { this.delete(k); this._l.push([String(k), v]); } delete(k) { this._l = this._l.filter(x => x[0] !== k); } has(k) { return this._l.some(x => x[0] === k); } get(k) { const e = this._l.find(x => x[0] === k); return e ? e[1] : null; } getAll(k) { return this._l.filter(x => x[0] === k).map(x => x[1]); } entries() { return this._l[Symbol.iterator](); } keys() { return this._l.map(x => x[0])[Symbol.iterator](); } values() { return this._l.map(x => x[1])[Symbol.iterator](); } forEach(f) { this._l.forEach(x => f(x[1], x[0], this)); } [Symbol.iterator]() { return this._l[Symbol.iterator](); } },
   AbortController: AbortController_, AbortSignal: AbortSignal_, MessageChannel: MessageChannel_, MessagePort: MessagePort_, postMessage: winPostMessage,
-  TextEncoder: TextEncoder_,
+  TextEncoder: TextEncoder_, PluginArray: PluginArray_, MimeTypeArray: MimeTypeArray_, Plugin: class Plugin {}, MimeType: class MimeType {}, Crypto: class Crypto {}, SubtleCrypto: class SubtleCrypto {},
   TextDecoder: TextDecoder_,
   atob: s => { const c = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'; s = String(s).replace(/[^A-Za-z0-9+/]/g, ''); let o = '', b = 0, n = 0; for (const ch of s) { b = b << 6 | c.indexOf(ch); n += 6; if (n >= 8) { n -= 8; o += String.fromCharCode(b >> n & 255); } } return o; },
   btoa: s => { const c = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'; s = String(s); let o = ''; for (let i = 0; i < s.length; i += 3) { const a = s.charCodeAt(i), b = s.charCodeAt(i + 1), d = s.charCodeAt(i + 2); const v = a << 16 | (b || 0) << 8 | (d || 0); o += c[v >> 18 & 63] + c[v >> 12 & 63] + (i + 1 < s.length ? c[v >> 6 & 63] : '=') + (i + 2 < s.length ? c[v & 63] : '='); } return o; },
-  crypto: { getRandomValues: a => { for (let i = 0; i < a.length; i++) a[i] = Math.floor(Math.random() * 256); return a; }, randomUUID: () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : r & 3 | 8).toString(16); }) },
-  structuredClone: v => JSON.parse(JSON.stringify(v)),
+  crypto: crypto_,
+  structuredClone: v => sclone(v, new Map()),
   getSelection: () => ({ toString: () => '', removeAllRanges() {}, addRange() {}, rangeCount: 0 }),
   origin: '', isSecureContext: true, name: '', status: '', closed: false, length: 0, opener: null, frameElement: null, onload: null, onerror: null,
 };
@@ -1080,15 +1257,24 @@ G.removeEventListener = (t, f) => EventTarget_.prototype.removeEventListener.cal
 G.dispatchEvent = function (ev) { ev.target = G; G._fire(ev); return !ev.defaultPrevented; }; G._fire = EventTarget_.prototype._fire;
 
 // ---------------- acciones por defecto (enlaces, formularios) ----------------
+function formSubmit(f, withEvent, sb) {
+  if (withEvent) { const ev = new Event_('submit', { bubbles: true, cancelable: true }); ev.submitter = sb || null; if (!f.dispatchEvent(ev)) return; }
+  const pairs = f.querySelectorAll('input[name],select[name],textarea[name]').filter(i => !i.hasAttribute('disabled') && !['checkbox', 'radio', 'submit', 'button', 'image', 'reset', 'file'].includes(i.getAttribute('type')) || ((i.getAttribute('type') === 'checkbox' || i.getAttribute('type') === 'radio') && i.checked)).map(i => [i.getAttribute('name'), i.value]);
+  if (sb && sb.getAttribute('name')) pairs.push([sb.getAttribute('name'), sb.getAttribute('value') || '']);
+  const q = pairs.map(([k, v]) => encodeURIComponent(k).replace(/%20/g, '+') + '=' + encodeURIComponent(v).replace(/%20/g, '+')).join('&');
+  const act = absURL((sb && sb.getAttribute('formaction')) || f.getAttribute('action') || B.url.replace(/#.*$/, ''));
+  const meth = String((sb && sb.getAttribute('formmethod')) || f.getAttribute('method') || 'get').toLowerCase();
+  if (meth === 'dialog') return;
+  if (meth === 'post' && B.navpost) { B.navpost(act, q); return; }
+  B.nav(act.replace(/[?#].*$/, '') + '?' + q);
+}
+
 function defaultAction(el) {
   for (let n = el; n && n.nodeType === 1; n = n.parentNode) {
     if (n.localName === 'a' && n.getAttribute('href')) { const h = n.getAttribute('href'); if (!h.startsWith('javascript:') && h !== '#') B.nav(absURL(h)); return; }
     if ((n.localName === 'button' && (n.getAttribute('type') || 'submit') === 'submit') || n.localName === 'form') {
       const f = n.localName === 'form' ? n : n.closest('form'); if (!f) return;
-      const ev = new Event_('submit', { bubbles: true, cancelable: true }); if (!f.dispatchEvent(ev)) return;
-      const q = f.querySelectorAll('input[name],select[name],textarea[name]').filter(i => !['checkbox', 'radio'].includes(i.getAttribute('type')) || i.checked).map(i => encodeURIComponent(i.getAttribute('name')) + '=' + encodeURIComponent(i.value)).join('&');
-      const act = absURL(f.getAttribute('action') || B.url.replace(/[?#].*$/, ''));
-      B.nav(act + (act.indexOf('?') < 0 ? '?' : '&') + q); return;
+      formSubmit(f, true, n.localName === 'button' ? n : null); return;
     }
   }
 }
@@ -1108,6 +1294,7 @@ G.__bega_load = function (html) {
   for (const s of walk(document)) if (s.localName === 'script') {
     s._started = true;
     const t = (s.getAttribute('type') || '').toLowerCase();
+    if (t === 'importmap') { addImportMap(s.textContent); continue; }
     if (t && !/javascript|ecmascript|^module$|^text\/babel$/.test(t)) continue;
     if (s.hasAttribute('nomodule')) continue;
     scripts.push({ el: s, src: s.getAttribute('src') ? absURL(s.getAttribute('src')) : '', module: t === 'module', defer: s.hasAttribute('defer') || s.hasAttribute('async') || t === 'module' });
@@ -1117,8 +1304,9 @@ G.__bega_load = function (html) {
 };
 G.__bega_run = function (i, code) {
   const s = G.__bega_scripts[i]; if (!s) return;
+  if (s.module) { modRun(s.src || B.url.replace(/#.*$/, '') + '#bega-mod-' + (++modInline), String(code)).catch(report); return; }
   curScript = s.el;
-  try { (0, eval)(code); } catch (e) { report(e); }
+  try { B.run(code, s.src || B.url.replace(/[?#].*$/, '') + ' (script en línea ' + i + ')'); } catch (e) { report(e); }
   curScript = null;
 };
 G.__bega_inline = function (i) { const s = G.__bega_scripts[i]; return s ? s.el.textContent : ''; };

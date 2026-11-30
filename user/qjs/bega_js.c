@@ -112,6 +112,60 @@ static const unsigned char *bytes_of(JSContext *c, JSValueConst v, size_t *n) {
     if (!p || off + len > tot) { *n = 0; return 0; }
     *n = len; return p + off;
 }
+
+// ---------------- Módulos ES: el código lo descarga dom.js y se guarda aquí hasta compilarlo ----------------
+struct modsrc { struct modsrc *next; char *url; char *src; size_t len; };
+static struct modsrc *mods;
+static void mods_free(void) { while (mods) { struct modsrc *n = mods->next; free(mods->url); free(mods->src); free(mods); mods = n; } }
+static JSValue n_mod_put(JSContext *c, JSValueConst t, int argc, JSValueConst *v) {
+    (void)t; if (argc < 2) return JS_UNDEFINED;
+    const char *u = JS_ToCString(c, v[0]); size_t l; const char *s = JS_ToCStringLen(c, &l, v[1]);
+    if (u && s) {
+        struct modsrc *m = mods; while (m && strcmp(m->url, u)) m = m->next;
+        if (!m) { m = calloc(1, sizeof *m); if (m) { m->url = strdup(u); m->next = mods; mods = m; } }
+        if (m && !m->src) { m->src = malloc(l + 1); if (m->src) { memcpy(m->src, s, l); m->src[l] = 0; m->len = l; } }
+    }
+    if (u) JS_FreeCString(c, u); if (s) JS_FreeCString(c, s);
+    return JS_UNDEFINED;
+}
+static char *mod_norm(JSContext *c, const char *base, const char *name, void *op) {
+    (void)op; JSValue a[2] = { JS_NewString(c, base ? base : ""), JS_NewString(c, name) };
+    JSValue g = JS_GetGlobalObject(c), f = JS_GetPropertyStr(c, g, "__bega_modres"), r = JS_UNDEFINED;
+    if (JS_IsFunction(c, f)) r = JS_Call(c, f, g, 2, a);
+    JS_FreeValue(c, f); JS_FreeValue(c, g); JS_FreeValue(c, a[0]); JS_FreeValue(c, a[1]);
+    if (JS_IsException(r)) return 0;
+    const char *s = JS_IsString(r) ? JS_ToCString(c, r) : 0; char *o;
+    if (s) { o = js_strdup(c, s); JS_FreeCString(c, s); } else o = js_strdup(c, name);
+    JS_FreeValue(c, r); return o;
+}
+static JSModuleDef *mod_load(JSContext *c, const char *name, void *op) {
+    (void)op; struct modsrc *m = mods; while (m && strcmp(m->url, name)) m = m->next;
+    if (!m || !m->src) { JS_ThrowReferenceError(c, "no se pudo cargar el módulo %s", name); return 0; }
+    JSValue f = JS_Eval(c, m->src, m->len, name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    free(m->src); m->src = 0; m->len = 0;
+    if (JS_IsException(f)) return 0;
+    JSModuleDef *d = JS_VALUE_GET_PTR(f);
+    JSValue meta = JS_GetImportMeta(c, d);
+    if (!JS_IsException(meta)) { JS_SetPropertyStr(c, meta, "url", JS_NewString(c, name)); JS_SetPropertyStr(c, meta, "resolve", JS_UNDEFINED); }
+    JS_FreeValue(c, meta);
+    JS_FreeValue(c, f);
+    return d;
+}
+static JSValue n_mod_load(JSContext *c, JSValueConst t, int argc, JSValueConst *v) {   // (base, url) -> promesa con el namespace
+    (void)t; if (argc < 2) return JS_UNDEFINED;
+    const char *b = JS_ToCString(c, v[0]), *u = JS_ToCString(c, v[1]);
+    JSValue r = b && u ? JS_LoadModule(c, b, u) : JS_UNDEFINED;
+    if (b) JS_FreeCString(c, b); if (u) JS_FreeCString(c, u);
+    return r;
+}
+static JSValue n_run(JSContext *c, JSValueConst t, int argc, JSValueConst *v) {   // (código, nombre): como eval global, pero con el nombre del script en los errores
+    (void)t; if (argc < 1) return JS_UNDEFINED;
+    size_t l; const char *s = JS_ToCStringLen(c, &l, v[0]); if (!s) return JS_EXCEPTION;
+    const char *n = argc > 1 ? JS_ToCString(c, v[1]) : 0;
+    JSValue r = JS_Eval(c, s, l, n && *n ? n : "<script>", JS_EVAL_TYPE_GLOBAL);
+    JS_FreeCString(c, s); if (n) JS_FreeCString(c, n);
+    return r;
+}
 static JSValue n_mse_open(JSContext *c, JSValueConst t, int argc, JSValueConst *v) { (void)t; (void)argc; (void)v; web_mse_open(); return JS_NewInt32(c, 1); }
 static JSValue n_mse_append(JSContext *c, JSValueConst t, int argc, JSValueConst *v) {
     (void)t; if (argc < 2) return JS_NewInt32(c, -1);
@@ -162,6 +216,9 @@ static void add_native(JSContext *ctx, const char *url) {
     JS_SetPropertyStr(ctx, b, "mse_append", JS_NewCFunction(ctx, n_mse_append, "mse_append", 2));
     JS_SetPropertyStr(ctx, b, "mse", JS_NewCFunction(ctx, n_mse_op, "mse", 4));
     JS_SetPropertyStr(ctx, b, "media", JS_NewCFunction(ctx, n_media, "media", 2));
+    JS_SetPropertyStr(ctx, b, "run", JS_NewCFunction(ctx, n_run, "run", 2));
+    JS_SetPropertyStr(ctx, b, "mod_put", JS_NewCFunction(ctx, n_mod_put, "mod_put", 2));
+    JS_SetPropertyStr(ctx, b, "mod_load", JS_NewCFunction(ctx, n_mod_load, "mod_load", 2));
     JS_SetPropertyStr(ctx, b, "url", JS_NewString(ctx, url));
     JS_SetPropertyStr(ctx, b, "referrer", JS_NewString(ctx, page_referrer));
     JS_SetPropertyStr(ctx, b, "vw", JS_NewInt32(ctx, view_w)); JS_SetPropertyStr(ctx, b, "vh", JS_NewInt32(ctx, view_h));
@@ -209,6 +266,7 @@ static JSContext *new_ctx(JSRuntime **prt, const char *url, int with_dom) {
     JS_SetMaxStackSize(rt, 768u << 10);
     JS_SetInterruptHandler(rt, interrupt, 0);
     JS_SetHostPromiseRejectionTracker(rt, on_reject, 0);
+    JS_SetModuleLoaderFunc(rt, mod_norm, mod_load, 0);
     JSContext *ctx = JS_NewContext(rt); if (!ctx) { JS_FreeRuntime(rt); return 0; }
     add_native(ctx, url);
     if (with_dom) {
@@ -257,6 +315,7 @@ static JSRuntime *prt; static JSContext *pctx;
 static int nscripts; static char **ssrc;
 void bjs_page_end(void) {
     if (pctx) { JS_FreeContext(pctx); JS_FreeRuntime(prt); pctx = 0; prt = 0; }
+    mods_free();
     if (ssrc) { for (int i = 0; i < nscripts; i++) free(ssrc[i]); free(ssrc); ssrc = 0; }
     nscripts = 0;
     while (q_pop(&q_req, 0, 0, 0)) ;
