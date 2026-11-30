@@ -1,4 +1,4 @@
-// Generado por tools/js2c.py desde user/qjs/dom.js: no editar a mano.
+// Generado por tools/js2c.py desde /home/claude/bega/user/qjs/dom.js: no editar a mano.
 static const char dom_js[] = {
 47,47,32,66,101,103,97,32,79,83,32,226,128,148,32,101,108,32,68,79,77,32,100,101,
 32,66,101,103,97,32,87,101,98,44,32,101,115,99,114,105,116,111,32,101,110,32,74,97,

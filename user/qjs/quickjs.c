@@ -43054,8 +43054,7 @@ static JSValue js_error_set_stack(JSContext *ctx, JSValueConst this_val,
 
     if (!JS_IsObject(this_val))
         return JS_ThrowTypeErrorNotAnObject(ctx);
-    if (!JS_IsString(value))
-        return JS_ThrowTypeError(ctx, "Error.prototype.stack setter expects a string");
+    /* Bega: como en Chrome, se acepta cualquier valor (hay webs que ponen stack = undefined) */
     if (js_same_value(ctx, this_val, ctx->class_proto[JS_CLASS_ERROR]))
         return JS_ThrowTypeError(ctx, "Error.prototype.stack setter called on the home object");
     ret = JS_GetOwnPropertyInternal(ctx, NULL, JS_VALUE_GET_OBJ(this_val),
