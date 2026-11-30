@@ -423,7 +423,7 @@ static void try_login(void) {
 // ================= ESCRITORIO =================
 static struct win wins[APP_COUNT];
 static int zorder[APP_COUNT], nz;
-static int focus = -1, drag = -1, drag_dx, drag_dy;
+static int focus = -1, drag = -1, drag_dx, drag_dy, app_press = -1;   // app_press: app con el botón pulsado dentro
 static int launcher, lsel, launcher_dy; static char lq[64]; static int lqlen;
 static char toast_t[64], toast_b[96]; static int toast_ttl, toast_icon;
 
@@ -1479,7 +1479,7 @@ static void on_click(int x, int y) {
               if (x >= kx && x < kx + kw) { w->show_perms = !w->show_perms; damage(w->x - 80, w->y, w->w + 160, w->h + 220); return; }
               if (w->app == APP_WEB) { extern int web_tabs_click(int, int); if (web_tabs_click(x - w->x - 8, kx - w->x - 24)) { damage_win(w); return; } } }
             drag = w->app; drag_dx = x - w->x; drag_dy = y - w->y;
-        } else if (apps[w->app].click) apps[w->app].click(w, x - w->x - 1, y - w->y - TITLE_H - 1);
+        } else if (apps[w->app].click) { apps[w->app].click(w, x - w->x - 1, y - w->y - TITLE_H - 1); app_press = w->app; }
         return;
     }
 }
@@ -1725,6 +1725,9 @@ int main(void) {
             if (v != cc_vol) { cc_vol = v; cc_apply_volume(); cc_damage(); }
         }
         if (!buttons) cc_drag = 0;
+        if (!buttons) app_press = -1;
+        if (app_press >= 0 && buttons && (mx != omx || my != omy) && apps[app_press].drag && wins[app_press].open) {   // dibujar, arrastrar dentro de una app
+            struct win *w = &wins[app_press]; apps[app_press].drag(w, mx - w->x - 1, my - w->y - TITLE_H - 1); }
         if (drag >= 0 && buttons) {                        // arrastrar ventana
             struct win *w = &wins[drag];
             if (w->snap && (mx != omx || my != omy)) {        // al despegarla recupera su tamaño, bajo el ratón

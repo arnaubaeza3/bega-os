@@ -315,7 +315,7 @@ static int actions(const char *q, char *out, int max) {
         for (int r = 0; r < 3; r++) { static const char *art[] = { "el ", "la ", "los ", "las ", "un ", "una ", "juego ", "de ", 0 };
             for (int k = 0; art[k]; k++) if (!memcmp_s(ins, art[k])) { ins += ustrlen(art[k]); break; } }
         int a = store_install_by_name(ins);
-        if (a >= 0) { ustrcpy(out, "Instalado. Ya lo tienes en el dock: ", max); ustrcat(out, apps[a].name, max); ustrcat(out, ". Dime «abre ", max); ustrcat(out, apps[a].name, max); ustrcat(out, "» para jugar.", max); }   // sin abrirlo: puedes seguir hablando conmigo
+        if (a >= 0) { ustrcpy(out, "Instalado. Ya lo tienes en el dock: ", max); ustrcat(out, apps[a].name, max); ustrcat(out, ". Dime «abre ", max); ustrcat(out, apps[a].name, max); ustrcat(out, "» para abrirlo.", max); }   // sin abrirlo: puedes seguir hablando conmigo
         else { win_open(APP_STORE); ustrcpy(out, "Eso no está en la Tienda. Te la abro para que veas lo que hay.", max); }
         return 1;
     }
@@ -625,6 +625,8 @@ static void tidy(char *q) {
     for (unsigned f = 0; f < sizeof nums / sizeof nums[0]; f++) {
         int lw = ustrlen(nums[f].w), ld = ustrlen(nums[f].d);
         for (int i = 0; q[i]; i++) if ((i == 0 || q[i - 1] == ' ') && !memcmp_s(q + i, nums[f].w)) {
+            const char *nx = q + i + lw;                                   // solo delante de una unidad de tiempo («tres en raya» se queda igual)
+            if (f >= 3 && memcmp_s(nx, "min") && memcmp_s(nx, "seg") && memcmp_s(nx, "hora") && memcmp_s(nx, "h ") && memcmp_s(nx, "dia") && memcmp_s(nx, "semana") && memcmp_s(nx, "y media") && memcmp_s(nx, "y cuarto")) continue;
             int k = 0; for (int j = 0; j < i && k < 200; j++) t[k++] = q[j];
             for (int j = 0; j < ld && k < 200; j++) t[k++] = nums[f].d[j];
             for (int j = i + lw; q[j] && k < 200; j++) t[k++] = q[j];

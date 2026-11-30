@@ -23,7 +23,7 @@ const struct app apps[APP_COUNT] = {
     [APP_EDITOR]   = { "Editor", "Leer y escribir tus archivos de texto\nSin red", 900, 620, editor_open, editor_draw, editor_key, 0, editor_click, editor_scroll },
     [APP_MUSIC]    = { "Música", "Leer tus archivos MP3\nUsar el sonido\nSin red", 680, 560, music_open, music_draw, music_key, music_tick, music_click, music_scroll },
     [APP_CALENDAR] = { "Agenda", "Leer y escribir tu agenda\nAvisarte a la hora de cada cita\nSin red", 820, 520, cal_open, cal_draw, cal_key, 0, cal_click, 0 },
-    [APP_STORE]    = { "Tienda", "Instalar y quitar apps de Bega\nSin red", 760, 640, store_open, store_draw, 0, 0, store_click, 0 },
+    [APP_STORE]    = { "Tienda", "Instalar y quitar apps de Bega\nSin red", 820, 700, store_open, store_draw, 0, 0, store_click, store_scroll },
     [APP_SNAKE]    = { "Serpiente", "Nada: es un juego", 620, 500, snake_open, snake_draw, snake_key, 0 },
     [APP_2048]     = { "2048", "Nada: es un juego", 460, 540, g2048_open, g2048_draw, g2048_key, 0 },
     [APP_MINES]    = { "Buscaminas", "Nada: es un juego", 420, 530, mines_open, mines_draw, mines_key, 0, mines_click, 0 },
@@ -32,6 +32,8 @@ const struct app apps[APP_COUNT] = {
     [APP_NOTES]    = { "Notas", "Archivos: tu carpeta Notas", 900, 560, notes_open, notes_draw, notes_key, 0, notes_click, notes_scroll },
     [APP_SOLITAIRE] = { "Solitario", "Nada: es un juego", 760, 720, sol_open, sol_draw, sol_key, 0, sol_click, 0 },
     [APP_PHOTOS]   = { "Fotos", "Leer tus imágenes\nCambiar el fondo (si se lo pides)\nSin red", 980, 680, photos_open, photos_draw, photos_key, photos_tick, photos_click, photos_scroll },
+    [APP_TTT]      = { "Tres en raya", "Nada: es un juego", 520, 640, ttt_open, ttt_draw, ttt_key, 0, ttt_click, 0 },
+    [APP_PAINT]    = { "Pizarra", "Guardar dibujos en tu carpeta Imágenes\nSin red", 980, 680, paint_open, paint_draw, paint_key, 0, paint_click, 0, paint_drag },
     [APP_CLOCK]    = { "Reloj", "Leer la hora\nPoner avisos con Mei", 860, 560, clock_open, clock_draw, clock_key, clock_tick, clock_click, 0 },
 };
 

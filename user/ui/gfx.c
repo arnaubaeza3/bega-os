@@ -374,6 +374,16 @@ void icon_ex(Surf *s, int kind, int x, int y, int n, int active) {
         int b = n / 7; for (int i = 0; i < 3; i++) rrect(s, x + m - b * 3 / 2 + i * (b + 1) - b / 2, y + m - b, b, b, b / 4, w, 255);
         rrect(s, x + m - b / 2, y + m + 1, b, b, b / 4, w, 255);
         rrect(s, x + m - b / 2 + b + 1, y + m + b + 2, b, b, b / 4, 0x4FC3F7, 255); } break;
+    case 22: {                                            // tres en raya: rejilla con una X y una O
+        int g0 = x + n * 28 / 100, g1 = x + n * 72 / 100, h0 = y + n * 28 / 100, h1 = y + n * 72 / 100, a = (g1 - g0) / 3;
+        fill(s, g0 + a, h0, u, h1 - h0, w); fill(s, g0 + 2 * a, h0, u, h1 - h0, w); fill(s, g0, h0 + a, g1 - g0, u, w); fill(s, g0, h0 + 2 * a, g1 - g0, u, w);
+        for (int k = 2; k < a - 2; k++) { fill(s, g0 + k, h0 + k, u, u, w); fill(s, g0 + a - k, h0 + k, u, u, w); }
+        rrect_line(s, g0 + 2 * a + 3, h0 + 2 * a + 3, a - 5, a - 5, (a - 5) / 2, w, 255); } break;
+    case 23: {                                            // pizarra: un pincel en diagonal y una gota de color
+        int L = n * 46 / 100, x0 = x + n * 30 / 100, y0 = y + n * 70 / 100;
+        for (int k = 0; k < L; k++) fill(s, x0 + k, y0 - k, u + 2, u + 2, w);
+        rrect(s, x0 - u * 2, y0 - u, u * 4 + 2, u * 4 + 2, u * 2 + 1, w, 255);
+        rrect(s, x + n * 62 / 100, y + n * 60 / 100, n / 7, n / 7, n / 14, 0xE5484D, 255); } break;
     case 21: {                                            // fotos: un marco con una montaña y el sol
         int L = n * 30 / 100; rrect_line(s, x + m - L, y + m - L + u, 2 * L, 2 * L - 2 * u, u * 2, w, 255);
         int by = y + m + L - 2 * u;

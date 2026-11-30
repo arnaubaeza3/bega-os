@@ -9,66 +9,130 @@ static u32 rnd(void) { if (!rng) rng = (u32)bega_time() | 1; rng ^= rng << 13; r
 static u64 ms(void) { return bega_time() / 1000000ull; }
 
 // ---------------- Catálogo ----------------
-struct item { int app; const char *name, *desc, *size; };
+// cat: 0 juegos, 1 herramientas, 2 de serie. def: viene instalada (entonces su bit significa «quitada»)
+struct item { int app, bit, cat, def; const char *name, *desc, *size; };
 static const struct item CAT[] = {
-    { APP_SNAKE, "Serpiente", "El clásico: come, crece y no te muerdas. Flechas para moverte, espacio para pausar.", "9 KB" },
-    { APP_2048,  "2048", "Desliza las fichas con las flechas y junta números iguales hasta llegar a 2048.", "7 KB" },
-    { APP_MINES, "Buscaminas", "Descubre las casillas sin pisar ninguna de las 10 minas. Marca con banderas.", "8 KB" },
-    { APP_BLOCKS, "Bloques", "Encaja las piezas que caen y completa líneas. Flechas para mover y girar, espacio para soltar.", "9 KB" },
-    { APP_SOLITAIRE, "Solitario", "El de las cartas de toda la vida: ordénalas por palos del as al rey. Clic para elegir y clic para poner.", "11 KB" },
+    { APP_PAINT,  6, 1, 0, "Pizarra", "Dibuja con el ratón: colores, grosores y goma. Guarda el dibujo en Imágenes.", "12 KB" },
+    { APP_TTT,    5, 0, 0, "Tres en raya", "Contra Bega, que juega perfecto. ¿Consigues un empate? Ganarle es otra historia.", "6 KB" },
+    { APP_SNAKE,  0, 0, 0, "Serpiente", "El clásico: come, crece y no te muerdas. Flechas para moverte, espacio para pausar.", "9 KB" },
+    { APP_2048,   1, 0, 0, "2048", "Desliza las fichas con las flechas y junta números iguales hasta llegar a 2048.", "7 KB" },
+    { APP_MINES,  2, 0, 0, "Buscaminas", "Descubre las casillas sin pisar ninguna de las 10 minas. Marca con banderas.", "8 KB" },
+    { APP_BLOCKS, 3, 0, 0, "Bloques", "Encaja las piezas que caen y completa líneas. Flechas para mover y girar, espacio para soltar.", "9 KB" },
+    { APP_SOLITAIRE, 4, 0, 0, "Solitario", "El de las cartas de toda la vida: ordénalas por palos del as al rey.", "11 KB" },
+    { APP_NOTES,  8, 2, 1, "Notas", "Notas rápidas que se guardan solas en tu carpeta Notas.", "14 KB" },
+    { APP_EDITOR, 9, 2, 1, "Editor", "Editor de texto con números de línea, buscar y guardar.", "18 KB" },
+    { APP_MUSIC, 10, 2, 1, "Música", "Tus MP3, con lista, aleatorio y el control desde la pantalla de bloqueo.", "22 KB" },
+    { APP_CALENDAR, 11, 2, 1, "Agenda", "Citas con aviso a su hora, también las que se repiten cada semana.", "16 KB" },
+    { APP_PHOTOS, 12, 2, 1, "Fotos", "Tus imágenes en cuadrícula, pase de fotos y ponerlas de fondo.", "15 KB" },
+    { APP_CLOCK, 13, 1, 1, "Reloj", "Reloj, cronómetro y temporizador.", "6 KB" },
+    { APP_CALC,  14, 1, 1, "Calculadora", "Cuentas con prioridad de operadores, paréntesis y memoria.", "5 KB" },
 };
-#define NCAT 5
-static int bit_of(int a) { for (int i = 0; i < NCAT; i++) if (CAT[i].app == a) return 1 << i; return 0; }
-int app_installed(int a) { int b = bit_of(a); return !b || (fs_set[5] & b); }
+#define NCAT ((int)(sizeof CAT / sizeof CAT[0]))
+static const struct item *cat_of(int a) { for (int i = 0; i < NCAT; i++) if (CAT[i].app == a) return &CAT[i]; return 0; }
+int app_installed(int a) { const struct item *c = cat_of(a); if (!c) return 1; int on = (fs_set[5] >> c->bit) & 1; return c->def ? !on : on; }
 static void set_installed(int a, int on) {
-    int b = bit_of(a); if (on) fs_set[5] |= b; else { fs_set[5] &= ~b; win_close(a); }
+    const struct item *c = cat_of(a); if (!c) return;
+    int bit = 1 << c->bit, flag = c->def ? !on : on;
+    if (flag) fs_set[5] |= bit; else fs_set[5] &= ~bit;
+    if (!on) win_close(a);
     fs_mark_dirty(); extern void ui_dock_changed(void); ui_dock_changed();
 }
 
-struct store { int sel; char msg[96]; };
-void store_open(struct win *w) { if (!w->state) w->state = ui_alloc(sizeof(struct store)); }
-#define SROW 96
+// ---------------- La Tienda ----------------
+struct store { int tab, scroll, busy_i; u64 busy_t; char msg[96]; };
+static struct win *store_w; static u64 store_anim_until;          // mientras se instala, se redibuja cada fotograma
+void store_open(struct win *w) { if (!w->state) w->state = ui_alloc(sizeof(struct store)); struct store *st = w->state; if (st) st->busy_i = -1; }
+static const char *TABS[4] = { "Destacado", "Juegos", "Herramientas", "De serie" };
+static int in_tab(int i, int tab) { return tab == 0 || (tab == 1 && CAT[i].cat == 0) || (tab == 2 && CAT[i].cat == 1) || (tab == 3 && CAT[i].cat == 2); }
+#define SROW 92
+#define HERO 168
+static int list_top(int tab) { return 104 + (tab == 0 ? HERO + 16 : 0); }
+static void wrap2(Surf *s, int x, int y, int maxw, const char *t, u32 c) {   // como mucho dos líneas
+    char d[160]; ustrcpy(d, t, 160); int n = ustrlen(d), cut = n;
+    while (cut > 0 && text_w(&F16, d) > maxw) { cut--; while (cut > 0 && d[cut] != ' ') cut--; d[cut] = 0; }
+    text(s, &F16, x, y, d, c);
+    if (cut < n) { char e[160]; ustrcpy(e, t + cut + 1, 160); while (ustrlen(e) > 4 && text_w(&F16, e) > maxw) { int l = ustrlen(e); e[l - 4] = '.'; e[l - 3] = '.'; e[l - 2] = '.'; e[l - 1] = 0; } text(s, &F16, x, y + 20, e, c); }
+}
+static void btn(Surf *s, int bx, int by, int inst, int busy, u64 bt) {
+    if (busy) {                                               // instalando: un anillo que se llena
+        int p = (int)((ms() - bt) * 100 / 700); if (p > 100) p = 100;
+        rrect(s, bx, by, 112, 32, 16, C_PANEL, 255); rrect(s, bx, by, 112 * p / 100 < 32 ? 32 : 112 * p / 100, 32, 16, accent == C_TXT ? C_HOVER : accent, 255);
+        text_c(s, &B16, bx + 56, by + 7, "Instalando", C_TXT); return; }
+    if (inst) { rrect(s, bx, by, 112, 32, 16, C_TXT, 255); text_c(s, &B16, bx + 56, by + 7, "Abrir", C_BG); }
+    else { rrect(s, bx, by, 112, 32, 16, C_HOVER, 255); rrect_line(s, bx, by, 112, 32, 16, 0xFFFFFF, 30); text_c(s, &B16, bx + 56, by + 7, "Obtener", C_TXT); }
+}
 void store_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
     struct store *st = w->state; if (!st) return;
-    fill(s, x, y, ww, hh, C_PANEL);
-    text(s, &B24, x + 24, y + 18, "Tienda", C_TXT);
-    text(s, &F16, x + 24, y + 52, "Apps para Bega. Se instalan al momento y no usan la red.", C_TXT3);
-    for (int i = 0; i < NCAT; i++) {
-        int ry = y + 88 + i * SROW, inst = app_installed(CAT[i].app);
-        rrect(s, x + 16, ry, ww - 32, SROW - 12, 14, C_PANEL2, 255);
-        icon(s, CAT[i].app + 1, x + 30, ry + 14, 56);
-        text(s, &B16, x + 100, ry + 14, CAT[i].name, C_TXT);
-        text(s, &F16, x + 100 + text_w(&B16, CAT[i].name) + 10, ry + 14, CAT[i].size, C_TXT3);
-        // descripción en dos líneas como mucho
-        char d[120]; ustrcpy(d, CAT[i].desc, 120); int maxw = ww - 32 - 100 - 150, n = ustrlen(d), cut = n;
-        while (cut > 0 && text_w(&F16, d) > maxw) { cut--; while (cut > 0 && d[cut] != ' ') cut--; d[cut] = 0; }
-        text(s, &F16, x + 100, ry + 38, d, C_TXT2);
-        if (cut < n) { char e[120]; ustrcpy(e, CAT[i].desc + cut + 1, 120); while (text_w(&F16, e) > maxw) { int l = ustrlen(e); e[l - 4] = '.'; e[l - 3] = '.'; e[l - 2] = '.'; e[l - 1] = 0; } text(s, &F16, x + 100, ry + 58, e, C_TXT2); }
-        int bx = x + ww - 16 - 130, by = ry + 14;
-        if (inst) {
-            rrect(s, bx, by, 112, 30, 15, C_TXT, 255); text_c(s, &B16, bx + 56, by + 6, "Abrir", C_BG);
-            text_c(s, &F16, bx + 56, by + 40, "Desinstalar", C_TXT3);
-        } else { rrect(s, bx, by, 112, 30, 15, accent == C_TXT ? C_HOVER : accent, 255); text_c(s, &B16, bx + 56, by + 6, "Instalar", C_TXT); }
+    if (st->busy_i >= 0 && ms() - st->busy_t >= 700) {            // terminó de instalarse
+        int i = st->busy_i; st->busy_i = -1; set_installed(CAT[i].app, 1);
+        ustrcpy(st->msg, CAT[i].name, 96); ustrcat(st->msg, " ya está en el dock.", 96); notify("Tienda", st->msg);
     }
-    if (st->msg[0]) text(s, &F16, x + 24, y + hh - 34, st->msg, C_TXT3);
+    fill(s, x, y, ww, hh, C_PANEL);
+    text(s, &B32, x + 24, y + 16, "Tienda", C_TXT);
+    int tx = x + 24;
+    for (int t = 0; t < 4; t++) { int tw = text_w(&F16, TABS[t]) + 28; rrect(s, tx, y + 62, tw, 30, 15, t == st->tab ? C_TXT : C_PANEL2, 255); text(s, &F16, tx + 14, y + 68, TABS[t], t == st->tab ? C_BG : C_TXT2); tx += tw + 8; }
+    int ox0 = s->cx0, oy0 = s->cy0, ox1 = s->cx1, oy1 = s->cy1;
+    int clip0 = y + 100; if (clip0 > s->cy0) s->cy0 = clip0; if (s->cy0 > s->cy1) s->cy0 = s->cy1;
+    int yy = y + list_top(st->tab) - st->scroll;
+    if (st->tab == 0) {                                       // destacada: la Pizarra
+        int hy = y + 104 - st->scroll;
+        hgrad_rr(s, x + 16, hy, ww - 32, HERO, 20, mix(accent, 0x3E63DD, 150), mix(accent, 0x8E4EC6, 170));
+        icon(s, APP_PAINT + 1, x + 40, hy + 34, 100);
+        text(s, &F16, x + 164, hy + 30, "NUEVA EN LA TIENDA", 0xFFFFFF);
+        text(s, &B32, x + 164, hy + 52, "Pizarra", 0xFFFFFF);
+        wrap2(s, x + 164, hy + 94, ww - 32 - 164 - 150, "Dibuja con el ratón y guarda tus dibujos en Imágenes.", 0xEDEDF5);
+        int i0 = 0; btn(s, x + ww - 16 - 136, hy + 30, app_installed(CAT[i0].app), st->busy_i == i0, st->busy_t);
+    }
+    for (int i = 0; i < NCAT; i++) {
+        if (!in_tab(i, st->tab)) continue;
+        int ry = yy; yy += SROW;
+        if (ry + SROW < s->cy0 || ry > s->cy1) continue;
+        int inst = app_installed(CAT[i].app);
+        rrect(s, x + 16, ry, ww - 32, SROW - 12, 16, C_PANEL2, 255);
+        icon(s, CAT[i].app + 1, x + 30, ry + 12, 56);
+        text(s, &B16, x + 100, ry + 12, CAT[i].name, C_TXT);
+        text(s, &F16, x + 100 + text_w(&B16, CAT[i].name) + 10, ry + 12, CAT[i].size, C_TXT3);
+        wrap2(s, x + 100, ry + 34, ww - 32 - 100 - 150, CAT[i].desc, C_TXT2);
+        int bx = x + ww - 16 - 130, by = ry + 12;
+        btn(s, bx, by, inst, st->busy_i == i, st->busy_t);
+        if (inst && st->busy_i != i) text_c(s, &F16, bx + 56, by + 40, "Quitar", C_TXT3);
+    }
+    s->cx0 = ox0; s->cy0 = oy0; s->cx1 = ox1; s->cy1 = oy1;
+    if (st->msg[0]) { int mw = text_w(&F16, st->msg) + 32; rrect(s, x + (ww - mw) / 2, y + hh - 46, mw, 32, 16, C_PANEL2, 255); text_c(s, &F16, x + ww / 2, y + hh - 40, st->msg, C_TXT); }
+}
+static int content_h(int tab) { int n = 0; for (int i = 0; i < NCAT; i++) n += in_tab(i, tab); return list_top(tab) + n * SROW + 60; }
+void store_scroll(struct win *w, int d) {
+    struct store *st = w->state; if (!st) return;
+    int maxs = content_h(st->tab) - (w->h - TITLE_H - 7); if (maxs < 0) maxs = 0;
+    st->scroll += d * 48; if (st->scroll < 0) st->scroll = 0; if (st->scroll > maxs) st->scroll = maxs;
+    damage_win(w);
+}
+static void store_act(struct win *w, struct store *st, int i, int quit) {
+    int inst = app_installed(CAT[i].app);
+    if (quit) { if (inst) { set_installed(CAT[i].app, 0); ustrcpy(st->msg, CAT[i].name, 96); ustrcat(st->msg, " quitada. La puedes volver a instalar cuando quieras.", 96); } }
+    else if (inst) win_open(CAT[i].app);
+    else if (st->busy_i < 0) { st->busy_i = i; st->busy_t = ms(); store_w = w; store_anim_until = ms() + 800; }
+    damage_win(w);
 }
 void store_click(struct win *w, int x, int y) {
     struct store *st = w->state; if (!st) return;
     int ww = w->w - 2;
+    if (y >= 62 && y < 92) { int tx = 24; for (int t = 0; t < 4; t++) { int tw = text_w(&F16, TABS[t]) + 28; if (x >= tx && x < tx + tw) { st->tab = t; st->scroll = 0; st->msg[0] = 0; } tx += tw + 8; } damage_win(w); return; }
+    if (y < 100) return;
+    int bx = ww - 16 - 130;
+    if (st->tab == 0) { int hy = 104 - st->scroll; if (y >= hy + 30 && y < hy + 62 && x >= ww - 16 - 136 && x < ww - 16 - 136 + 112) { store_act(w, st, 0, 0); return; } }
+    int yy = list_top(st->tab) - st->scroll;
     for (int i = 0; i < NCAT; i++) {
-        int ry = 88 + i * SROW, bx = ww - 16 - 130, by = ry + 14;
+        if (!in_tab(i, st->tab)) continue;
+        int ry = yy; yy += SROW;
         if (x < bx || x >= bx + 112) continue;
-        int inst = app_installed(CAT[i].app);
-        if (y >= by && y < by + 30) {
-            if (inst) win_open(CAT[i].app);
-            else { set_installed(CAT[i].app, 1); ustrcpy(st->msg, CAT[i].name, 96); ustrcat(st->msg, " instalada: ya está en el dock.", 96); notify("Tienda", st->msg); }
-        } else if (inst && y >= by + 36 && y < by + 60) { set_installed(CAT[i].app, 0); ustrcpy(st->msg, CAT[i].name, 96); ustrcat(st->msg, " desinstalada.", 96); }
+        if (y >= ry + 12 && y < ry + 44) { store_act(w, st, i, 0); return; }
+        if (y >= ry + 48 && y < ry + 72) { store_act(w, st, i, 1); return; }
     }
-    damage_win(w);
 }
 // Para Mei: «instala el buscaminas»
 int store_install_by_name(const char *n) {
-    for (int i = 0; i < NCAT; i++) { const char *a = CAT[i].name; int k = 0; while (a[k] && ((a[k] | 32) == n[k])) k++; if (!a[k]) { if (!app_installed(CAT[i].app)) set_installed(CAT[i].app, 1); return CAT[i].app; } }
+    for (int i = 0; i < NCAT; i++) { const char *a = CAT[i].name; int k = 0; while (a[k] && ((a[k] | 32) == (n[k] | 32))) k++; if (!a[k]) { if (!app_installed(CAT[i].app)) set_installed(CAT[i].app, 1); return CAT[i].app; } }
     return -1;
 }
 
@@ -115,6 +179,7 @@ static u64 mines_sec;
 int blocks_poll(void);
 int games_poll(void) {                                    // desde el bucle principal: avanzar la serpiente
     struct snake *g = SN; extern int win_visible(int a);
+    if (store_w && store_anim_until) { if (ms() < store_anim_until) { damage_win(store_w); return 1; } store_anim_until = 0; damage_win(store_w); }
     int bb = blocks_poll();
     if (bb && (!g || g->dead || g->paused || !win_visible(APP_SNAKE))) return 1;
     if (MW && MW->state && win_visible(APP_MINES)) { struct mines *m = MW->state; if (m->started && !m->lost && !m->won && ms() / 1000 != mines_sec) { mines_sec = ms() / 1000; damage_win(MW); } }

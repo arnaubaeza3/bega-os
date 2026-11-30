@@ -95,7 +95,7 @@ void date_str(char *out);
 u64  ui_now_secs(void);
 
 // ---- Ventanas y apps (main.c / apps.c) ----
-enum { APP_TERMINAL, APP_MONITOR, APP_MEI, APP_ABOUT, APP_WEB, APP_FILES, APP_SETTINGS, APP_CALC, APP_CLOCK, APP_EDITOR, APP_MUSIC, APP_CALENDAR, APP_STORE, APP_SNAKE, APP_2048, APP_MINES, APP_BLOCKS, APP_WELCOME, APP_NOTES, APP_SOLITAIRE, APP_PHOTOS, APP_COUNT };
+enum { APP_TERMINAL, APP_MONITOR, APP_MEI, APP_ABOUT, APP_WEB, APP_FILES, APP_SETTINGS, APP_CALC, APP_CLOCK, APP_EDITOR, APP_MUSIC, APP_CALENDAR, APP_STORE, APP_SNAKE, APP_2048, APP_MINES, APP_BLOCKS, APP_WELCOME, APP_NOTES, APP_SOLITAIRE, APP_PHOTOS, APP_TTT, APP_PAINT, APP_COUNT };
 struct win;
 struct app {
     const char *name, *perms;              // nombre y permisos que usa (inspector)
@@ -106,7 +106,11 @@ struct app {
     void (*tick)(struct win *);
     void (*click)(struct win *, int x, int y);   // coordenadas dentro del contenido
     void (*scroll)(struct win *, int d);
+    void (*drag)(struct win *, int x, int y);    // arrastrar con el botón pulsado (dentro del contenido)
 };
+#ifndef TITLE_H
+#define TITLE_H 38                       // alto de la barra de título de las ventanas
+#endif
 struct anim { u64 t0; int dur, dir; };
 struct win {
     int app, x, y, w, h, open, minimized;
@@ -160,7 +164,9 @@ void editor_open(struct win *w); void editor_draw(struct win *w, Surf *s, int x,
 void term_click(struct win *w, int x, int y); void term_scroll(struct win *w, int d);
 void files_key(struct win *w, int cp, int code);
 void music_key(struct win *w, int cp, int code);
-void store_open(struct win *w); void store_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void store_click(struct win *w, int x, int y);
+void store_open(struct win *w); void store_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void store_click(struct win *w, int x, int y); void store_scroll(struct win *w, int d);
+void ttt_open(struct win *w); void ttt_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void ttt_key(struct win *w, int cp, int code); void ttt_click(struct win *w, int x, int y);
+void paint_open(struct win *w); void paint_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void paint_key(struct win *w, int cp, int code); void paint_click(struct win *w, int x, int y); void paint_drag(struct win *w, int x, int y);
 void snake_open(struct win *w); void snake_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void snake_key(struct win *w, int cp, int code);
 void g2048_open(struct win *w); void g2048_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void g2048_key(struct win *w, int cp, int code);
 void mines_open(struct win *w); void mines_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void mines_key(struct win *w, int cp, int code); void mines_click(struct win *w, int x, int y);
