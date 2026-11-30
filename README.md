@@ -1210,6 +1210,13 @@ Tercera versión de **pulido**, a partir de un fallo de las pruebas de la 0.97:
 - Seguridad entre hilos: los archivos (escribir, crear, guardar), el sonido y las zonas a redibujar tienen su propio cerrojo.
 - JavaScript: `error.stack` acepta cualquier valor, como en Chrome (Twitch y otras webs lo usaban y fallaban).
 
+### Versión 1.10 — Bega OS 1.10 — YouTube: controles propios, inicio con vídeos, canales y listas ✅
+
+- **Controles de vídeo de Bega**: al pasar el ratón por encima de un vídeo por streaming (YouTube y compañía) aparece abajo una barra con reproducir/pausa, el tiempo, la barra de progreso (pulsa para saltar) y pantalla completa. Todo se le pide al JavaScript de la propia web, así YouTube se entera y descarga lo que falte. Así siempre hay controles, aunque los de la web no se vean bien.
+- **Inicio de YouTube con vídeos**: si aún no has visto nada, enseña «Para empezar» con vídeos populares; cuando ves vídeos, «Vistos recientemente» y «Recomendados». **Se guarda** en tu carpeta (`.datos-web/.youtube-bega`): al reiniciar Bega sigue ahí.
+- **Canales, listas y shorts**: `youtube.com/@canal`, `/channel/...`, `/playlist?list=...`, `/feed/...` y `/hashtag/...` se ven como cuadrícula de vídeos; `/shorts/ID` se abre como un vídeo normal.
+- Búsquedas: también lee el formato nuevo de YouTube (`lockupViewModel`), por si cambia el de los resultados.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
