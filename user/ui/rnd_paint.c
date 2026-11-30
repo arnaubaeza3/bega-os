@@ -994,8 +994,9 @@ int rp_node_at(int x, int y, int scroll) {
     }
     return -1;
 }
+int rp_hit_dnode = -1;                     // el nodo de lo que se ha tocado (texto, imagen, caja): para dárselo al JavaScript
 int rp_hit(int x, int y, int scroll, int *node) {
-    *node = -1;
+    *node = -1; rp_hit_dnode = -1;
     for (int i = R.nd - 1; i >= 0; i--) {
         struct ditem *d = &R.d[i];
         int dy = d->fixed ? 0 : scroll;
@@ -1003,8 +1004,8 @@ int rp_hit(int x, int y, int scroll, int *node) {
         if (d->kind == DI_TEXT) iy = d->y - d->r - dy;
         if (x < ix - 1 || x >= ix + iw + 1 || y < iy || y >= iy + ih) continue;
         if (d->a >= 0) { struct clipr *c = &CL[d->a]; int cdy = c->fixed ? 0 : scroll; if (x < c->x0 || x >= c->x1 || y < c->y0 - cdy || y >= c->y1 - cdy) continue; }
-        if (d->kind == DI_FIELD || d->kind == DI_CHECK) { if (d->c >= 0 || d->kind == DI_CHECK || (R.n[d->node].tag == T_VIDEO || R.n[d->node].tag == T_AUDIO)) { *node = d->node; return d->link; } }
-        if (d->link >= 0) return d->link;
+        if (d->kind == DI_FIELD || d->kind == DI_CHECK) { if (d->c >= 0 || d->kind == DI_CHECK || (R.n[d->node].tag == T_VIDEO || R.n[d->node].tag == T_AUDIO)) { *node = d->node; rp_hit_dnode = d->node; return d->link; } }
+        if (d->link >= 0) { rp_hit_dnode = d->node; return d->link; }
         if (d->kind == DI_RECT || d->kind == DI_IMG || d->kind == DI_GRAD) {     // un fondo opaco tapa lo de debajo
             if (d->node >= 0) { int ln = R.n[d->node].link; if (ln >= 0) return ln; }
             if (d->node >= 0 && R.n[d->node].jsclick >= 0) return -2 - R.n[d->node].jsclick;

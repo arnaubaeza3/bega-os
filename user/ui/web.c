@@ -926,11 +926,20 @@ static void js_send_boxes(void) {
     bjs_set_boxes(jb_buf, k * 5, W->scroll);
 }
 // El elemento de la página bajo el puntero (el último en orden del documento que lo contiene: el de encima)
-static int js_node_at(int x, int y) {
+static int js_node_at2(int x, int y, int link);
+static int js_node_at(int x, int y) { return js_node_at2(x, y, -1); }
+// link >= 0: el enlace que se ve bajo el ratón (lo que está pintado encima). Se busca primero dentro de él: las
+// cajas sin fondo de más abajo en la página (columnas laterales de Moodle, por ejemplo) no le roban el clic
+static int js_node_at2(int x, int y, int link) {
     if (!jb_ax) return -1;
+    if (link >= 0 && rp_hit_dnode >= 0 && rp_hit_dnode < R.nn && rp_hit_dnode < jb_n) {   // lo que de verdad se ha pulsado: el enlace en línea, no la caja de fuera
+        for (int p = rp_hit_dnode; p >= 0; p = R.n[p].parent) if (R.n[p].type == N_ELEM && p < jb_n && jb_nid[p]) return p;
+    }
+    if (link >= 0) { int r = js_node_at2(x, y, -2 - link); if (r >= 0) return r; }
     float dx = (float)x, dy = (float)(y + W->scroll);
     for (int i = jb_n - 1; i >= 0; i--) {
         if (!jb_nid[i] || i >= R.nn) continue;
+        if (link <= -2 && R.n[i].link != -2 - link) continue;
         struct rnode *n = &R.n[i];
         if ((n->flags & NF_HIDDEN) || n->w <= 0 || n->h <= 0 || n->st < 0) continue;
         if (R.cs[n->st].display == D_NONE || R.cs[n->st].vis) continue;
@@ -3362,7 +3371,7 @@ static void webi_click(struct win *w, int x, int y) {
         int js_done = 0;
         if (J.active && J.ready && vbar_click(x, y - TOOL_H)) { damage_win(w); return; }   // controles de Bega del vídeo
         if (J.active && J.ready) {                                      // el ratón, para el JavaScript de la página
-            int jn = js_node_at(x, y - TOOL_H);
+            int jn = js_node_at2(x, y - TOOL_H, l);
             if (jn >= 0) {
                 int cid = 0; if (l >= 0) { const char *hr = W->hrefs + W->link_off[l]; if (pfx(hr, "bega-click:")) for (const char *q = hr + 11; *q >= '0' && *q <= '9'; q++) cid = cid * 10 + *q - '0'; }
                 int r = bjs_pointer("click", jb_nid[jn], x, y - TOOL_H, cid);

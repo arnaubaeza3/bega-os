@@ -1207,6 +1207,14 @@ static void offsets(int n, float pw, float ph) {
     for (int c = r->first; c >= 0; c = R.n[c].next) offsets(c, r->w, r->h);
 }
 static void reset_nodes(void) { for (int i = 0; i < R.nn; i++) { R.n[i].mn = R.n[i].mx = -1; R.n[i].x = R.n[i].y = R.n[i].w = R.n[i].h = 0; R.n[i].flags &= (u16)~NF_FIXED; R.n[i].ffirst = R.n[i].flast = -1; } }
+// Lo más bajo que llega el contenido: con html y body a height:100% (Moodle, muchos temas de Bootstrap) el
+// contenido se sale de <html>, y la página igualmente se desplaza hasta el final, como en los navegadores
+static float max_bottom(int n, float ay, int d) {
+    struct rnode *r = &R.n[n]; float y = ay + r->y, b = r->h > 0 ? y + r->h : y;
+    if ((r->flags & NF_CLIP) || (r->flags & NF_HIDDEN) || d > 200) return b;
+    for (int c = r->first; c >= 0; c = R.n[c].next) if (!(R.n[c].flags & NF_FIXED) && R.n[c].type == N_ELEM) { float cb = max_bottom(c, y, d + 1); if (cb > b) b = cb; }
+    return b;
+}
 void rl_layout(float vw, float vh) {
     R.vw = vw; R.vh = vh; R.nfr = 0; nabs = 0; nli = 0; nfl = 0; FL = 0; depth_guard = 0;
     reset_nodes();
@@ -1218,6 +1226,7 @@ void rl_layout(float vw, float vh) {
     place_abs(R.html);
     offsets(R.html, vw, vh);
     // alto de la página: lo más bajo que se dibuja
+    { float mb = max_bottom(R.html, 0, 0); if (mb > h && mb < h + 200000) h = mb; }
     R.page_h = h < vh ? vh : h;
     R.page_w = vw;
 }

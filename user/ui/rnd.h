@@ -148,6 +148,7 @@ float rl_text_w(int face, int px, const char *s, int n, float lsp);
 void rp_build(void);
 void rp_draw(Surf *s, int ox, int oy, int scroll, int vh, int hover_link, int focus_node, int caret_on);
 int  rp_hit(int x, int y, int scroll, int *node);
+extern int rp_hit_dnode;
 int  rp_node_at(int x, int y, int scroll);   // devuelve el enlace bajo el puntero (-1)
 int  rp_find(const char *q, int dir, int *count, float *y);   // buscar en la página: 1 si hay; y = dónde
 void rp_find_clear(void);
