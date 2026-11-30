@@ -163,7 +163,7 @@ static void finish_switch(void) {
         c->zombie = NULL;
         // Su espacio ya no está cargado aquí (lo cambiamos al saltar a la tarea
         // nueva), así que se puede liberar sin peligro
-        if (z->proc) proc_destroy(z->proc);
+        if (z->proc) proc_release(z->proc);
         kstack_free(z->stack_top);
         kfree(z);
     }

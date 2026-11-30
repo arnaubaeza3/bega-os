@@ -15,7 +15,7 @@ typedef uint64_t u64;
 typedef int32_t  i32;
 typedef int64_t  i64;
 
-#define BEGA_VERSION "1.7"
+#define BEGA_VERSION "1.8"
 #define BEGA_AUTHOR  "Arnau"
 
 #define MAX_CPUS     64
@@ -206,7 +206,11 @@ struct proc {
     u32 nmaps;
     struct handle handles[MAX_HANDLES];
     u32 color;
+    volatile u32 nthreads;            // hilos vivos del proceso (comparten todo)
+    volatile u32 dying;               // un hilo ha muerto por un fallo: mueren todos
+    spinlock_t mlock;                 // mem_alloc / vmo_map desde varios hilos a la vez
 };
+void proc_release(struct proc *p);    // un hilo menos; el último libera el proceso
 struct proc *proc_spawn(const char *name, const u8 *elf, u64 elf_len,
                         struct handle *give, u32 ngive, u32 color);
 __attribute__((noreturn)) void proc_kill(const char *why, u64 addr);
@@ -220,7 +224,7 @@ enum {
     SYS_EXIT = 0, SYS_WRITE, SYS_SLEEP, SYS_YIELD, SYS_TIME,
     SYS_MEM_ALLOC, SYS_HANDLE_DUP, SYS_HANDLE_CLOSE,
     SYS_CHANNEL_CREATE, SYS_SEND, SYS_RECV, SYS_CALL, SYS_VMO_CREATE, SYS_VMO_MAP,
-    SYS_INFO, SYS_POWER, SYS_NET, SYS_DISK, SYS_AUDIO,
+    SYS_INFO, SYS_POWER, SYS_NET, SYS_DISK, SYS_AUDIO, SYS_THREAD,
     SYS_COUNT
 };
 #define E_BADHANDLE (-1)

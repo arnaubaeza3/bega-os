@@ -275,7 +275,8 @@ long sys_vmo_map(struct proc *p, u64 h, u64 writable) {
     u32 need = R_MAP | (writable ? R_WRITE : 0);
     if ((p->handles[h].rights & need) != need) return E_DENIED;
     struct vmo *v = (struct vmo *)p->handles[h].obj;
-    if (p->nmaps >= 8) return E_QUOTA;
+    spin_lock(&p->mlock);
+    if (p->nmaps >= 8) { spin_unlock(&p->mlock); return E_QUOTA; }
     // El mapeo guarda su PROPIA referencia: aunque el programa cierre el
     // handle, las páginas no se liberan mientras sigan mapeadas (evita un
     // "use-after-free", fallo de seguridad clásico)
@@ -283,9 +284,10 @@ long sys_vmo_map(struct proc *p, u64 h, u64 writable) {
     p->maps[p->nmaps++] = &v->obj;
     u64 va = VMO_BASE + p->map_off;
     u32 fl = VMM_USER | VMM_SHARED | (writable ? VMM_WRITE : 0) | (v->owns ? 0 : VMM_WC);
-    for (u64 i = 0; i < v->npages; i++)
-        if (!vmm_map_in(p->root, va + i * PAGE_SIZE, v->pages[i], fl)) return E_QUOTA;
     p->map_off += (v->npages + 1) * PAGE_SIZE;             // +1: hueco de guarda
+    for (u64 i = 0; i < v->npages; i++)
+        if (!vmm_map_in(p->root, va + i * PAGE_SIZE, v->pages[i], fl)) { spin_unlock(&p->mlock); return E_QUOTA; }
+    spin_unlock(&p->mlock);
     return (long)va;
 }
 

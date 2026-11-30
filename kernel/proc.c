@@ -137,12 +137,13 @@ struct proc *proc_spawn(const char *name, const u8 *elf, u64 elf_len,
         p->handles[i] = give[i];
         if (give[i].obj) __atomic_add_fetch(&give[i].obj->refs, 1, __ATOMIC_RELAXED);
     }
-    p->entry = entry;
+    p->entry = entry; p->nthreads = 1;
     __atomic_add_fetch(&live_procs, 1, __ATOMIC_RELAXED);
     task_create(name, proc_main, p, 8, ANY_CPU);
     return p;
 }
 
+void proc_release(struct proc *p) { if (__atomic_sub_fetch(&p->nthreads, 1, __ATOMIC_ACQ_REL) == 0) proc_destroy(p); }
 void proc_destroy(struct proc *p) {
     __atomic_sub_fetch(&live_procs, 1, __ATOMIC_RELAXED);
     { extern struct proc *ui_proc; extern volatile int ui_died;       // ¿era la interfaz? que el guardián la relance
@@ -157,6 +158,7 @@ void proc_destroy(struct proc *p) {
 // Un programa ha hecho algo ilegal: muere SOLO él, el sistema sigue.
 void proc_kill(const char *why, u64 addr) {
     struct proc *p = task_proc();
+    p->dying = 1;                             // sus otros hilos terminan en su próxima llamada al sistema
     console_set_color(0xF87171);
     kprintf("[KILL] '%s' (pid %u) eliminado: %s en %p\n", p->name, (u64)p->pid, why, addr);
     console_set_color(0xE6E6E6);
@@ -228,14 +230,16 @@ static long sys_mem_alloc(struct proc *p, u64 h, u64 size) {
         if (size && pages <= (1u << 20)) __atomic_sub_fetch(&m->used, pages * PAGE_SIZE, __ATOMIC_RELAXED);
         return E_QUOTA;                     // cuota del objeto memoria superada
     }
+    spin_lock(&p->mlock);                     // otro hilo del proceso puede estar pidiendo memoria a la vez
     u64 va = USER_HEAP + p->heap_off;
+    p->heap_off += pages * PAGE_SIZE;
     for (u64 i = 0; i < pages; i++) {
         u64 pa = pmm_alloc();
-        if (!pa) return E_QUOTA;
+        if (!pa) { spin_unlock(&p->mlock); return E_QUOTA; }
         memset(phys_to_virt(pa), 0, PAGE_SIZE);   // nunca dar datos de otro proceso
         vmm_map_in(p->root, va + i * PAGE_SIZE, pa, VMM_USER | VMM_WRITE);
     }
-    p->heap_off += pages * PAGE_SIZE;
+    spin_unlock(&p->mlock);
     return (long)va;
 }
 
@@ -260,13 +264,37 @@ static long sys_handle_close(struct proc *p, u64 h) {
     return 0;
 }
 
+// ---------------- Hilos: otra tarea en el MISMO proceso (misma memoria y handles) ----------------
+struct thread_start { struct proc *p; u64 entry, sp; };
+static void thread_main(void *arg) {
+    struct thread_start ts = *(struct thread_start *)arg; kfree(arg);
+    task_set_proc(ts.p);
+    u64 f = arch_irq_save(); u64 top = this_cpu()->kstack_top; arch_irq_restore(f);
+#if defined(__x86_64__)
+    arch_enter_user(ts.entry, ts.sp - 8, top);
+#else
+    arch_enter_user(ts.entry, ts.sp, top);
+#endif
+}
+static long sys_thread(struct proc *p, u64 entry, u64 stack_top) {
+    if (entry < 0x400000 || entry >= USER_TOP || stack_top < 0x10000 || stack_top >= USER_TOP) return E_FAULT;
+    if (p->nthreads >= 8) return E_QUOTA;
+    struct thread_start *ts = kmalloc(sizeof *ts); if (!ts) return E_QUOTA;
+    ts->p = p; ts->entry = entry; ts->sp = stack_top & ~15ull;
+    __atomic_add_fetch(&p->nthreads, 1, __ATOMIC_ACQ_REL);
+    task_create(p->name, thread_main, ts, 8, ANY_CPU);
+    return 0;
+}
+
 long syscall_dispatch(u64 num, u64 a0, u64 a1, u64 a2, u64 a3) {
     struct proc *p = task_proc();
+    if (p->dying) task_exit();                // otro hilo de este proceso ha muerto: este también
     switch (num) {
     case SYS_EXIT:
         console_set_color(0x9CA3AF);
         kprintf("[ -- ] '%s' (pid %u) ha terminado con codigo %d\n", p->name, (u64)p->pid, (long)a0);
         console_set_color(0xE6E6E6);
+        p->dying = 1;                         // salir = salir todo el proceso
         task_exit();
     case SYS_WRITE:        return sys_write(p, a0, a1, a2);
     case SYS_SLEEP:        task_sleep(a0 > 3600000 ? 3600000 : a0); return 0;
@@ -286,6 +314,7 @@ long syscall_dispatch(u64 num, u64 a0, u64 a1, u64 a2, u64 a3) {
     case SYS_NET:          return sys_net(p, a0, a1, a2, a3);
     case SYS_DISK:         return sys_disk(p, a0 & 0xFFFF, a0 >> 16, a1, a2, a3);
     case SYS_AUDIO:        return sys_audio(p, a0 & 0xFFFF, a0 >> 16, a1, a2);
+    case SYS_THREAD:       return sys_thread(p, a0, a1);
     default:               return E_NOSYS;
     }
 }
