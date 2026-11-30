@@ -215,7 +215,10 @@ static void spawn_ui(void) {
     // La pantalla es un VMO: memoria que la interfaz mapea y pinta directamente
     struct object *disp = vmo_from_phys((u64)f->address - hhdm_offset, f->pitch * f->height);
     struct object *mem = obj_new(OBJ_MEMORY);
-    mem->quota = 448ull << 20;                  // interfaz + navegador con JavaScript
+    {   // interfaz + navegador con JavaScript: 448 MiB como mínimo y, si hay RAM, hasta la mitad (máx. 1,5 GiB)
+        u64 half = pmm_total_pages() * PAGE_SIZE / 2;
+        mem->quota = half > (1536ull << 20) ? (1536ull << 20) : half > (448ull << 20) ? half : (448ull << 20);
+    }
     // Lo ÚNICO que recibe la interfaz antes del login:
     struct handle give[] = {
         { disp, R_MAP | R_WRITE },          // 0: pantalla
