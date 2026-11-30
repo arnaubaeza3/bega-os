@@ -281,10 +281,21 @@ struct sock {
     u8 *rxb; u32 rx_head, rx_len;                         // datos recibidos aún no leídos
     u8 *txb; u32 tx_len;                                  // datos enviados aún sin ACK (desde snd_una)
     u64 rto_t; int tries; int fin_sent;
+    int syn_retry;                                        // reintentos tras un RST al SYN
     u64 used;                                             // última vez que su dueño la tocó (para recuperar las abandonadas)
 };
 static struct sock socks[NSOCK];
-static u16 next_port = 49152;
+// Puerto local de cada conexión: al azar (49152-65000) y sin repetir uno en uso. Antes se empezaba siempre en 49152,
+// y al reiniciar Bega se repetían los puertos del arranque anterior: el servidor (o el router) aún los recordaba y
+// contestaba con RST («El servidor no acepta la conexión»).
+static u16 pick_port(void) {
+    for (int k = 0; k < 64; k++) {
+        u16 p = (u16)(49152 + (u32)arch_random() % 15848);
+        int used = 0; for (int i = 0; i < NSOCK; i++) if (socks[i].st != T_FREE && socks[i].lport == p) used = 1;
+        if (!used) return p;
+    }
+    return (u16)(49152 + (u32)arch_time_ns() % 15848);
+}
 
 static void tcp_out(struct sock *s, u8 flags, u32 seq, const u8 *data, u32 n) {
     u8 *t = frame + 34;
@@ -320,7 +331,16 @@ static void tcp_input(u32 src, const u8 *t, u32 n) {
     struct sock *s = 0;
     for (int i = 0; i < NSOCK; i++) if (socks[i].st != T_FREE && socks[i].lport == dp && socks[i].rport == sp && socks[i].rip == src) s = &socks[i];
     if (!s) return;
-    if (fl & 4) { s->st = T_ERR; s->err = -1; return; }   // RST: conexión rechazada/cortada
+    if (fl & 4) {                                          // RST: conexión rechazada/cortada
+        if (s->st == T_SYN && s->syn_retry < 2) {          // rechazo al primer paquete: otro puerto y otra vez (el viejo lo recordaban)
+            s->syn_retry++; s->lport = pick_port();
+            u32 iss = (u32)arch_random() ^ (u32)arch_time_ns();
+            s->snd_una = iss; s->snd_nxt = iss; s->tries = 0;
+            tcp_out(s, 0x02, iss, 0, 0); s->snd_nxt = iss + 1; s->rto_t = now_ms() + 1000;
+            return;
+        }
+        s->st = T_ERR; s->err = -1; return;
+    }
     if (s->st == T_SYN) {
         if ((fl & 0x12) == 0x12 && ack == s->snd_nxt) {   // SYN+ACK
             s->rcv_nxt = seq + 1; s->snd_una = ack; s->peer_win = rd16(t + 14);
@@ -495,8 +515,7 @@ long sys_net(struct proc *p, u64 h, u64 opsock, u64 a, u64 b) {
               struct sock *s = &socks[i];
               if (!s->rxb) { s->rxb = kmalloc(RXB); s->txb = kmalloc(TXB); }
               if (!s->rxb || !s->txb) break;
-              s->st = T_SYN; s->err = 0; s->rip = (u32)a; s->rport = (u16)b; s->lport = next_port++;
-              if (next_port > 65000) next_port = 49152;
+              s->st = T_SYN; s->err = 0; s->rip = (u32)a; s->rport = (u16)b; s->st = T_FREE; s->lport = pick_port(); s->st = T_SYN; s->syn_retry = 0;
               u32 iss = (u32)arch_random() ^ (u32)arch_time_ns();
               s->snd_una = iss; s->snd_nxt = iss; s->rcv_nxt = 0; s->peer_win = 1400;
               s->rx_head = s->rx_len = 0; s->tx_len = 0; s->tries = 0; s->fin_sent = 0; s->used = now_ms();
