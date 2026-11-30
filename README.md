@@ -1404,6 +1404,13 @@ This version is about not breaking. The web renderer and the JavaScript engine w
 - Mei instala y abre apps de la tienda: «instala tres en raya».
 - Mei entiende mejor los números dichos con palabras.
 
+### Versión 1.22 — Claro y oscuro automático ✅
+
+- **Tema automático**: oscuro de noche y claro de día. Tú eliges las horas en Ajustes → Apariencia (por defecto, oscuro de 20:00 a 08:00).
+- Cambiar de tema ya no es un salto: toda la pantalla se funde suavemente del tema viejo al nuevo.
+- Las webs siguen el tema del sistema (`prefers-color-scheme` y `matchMedia`), como en Chrome.
+- Mei: «pon el tema automático», «modo oscuro», «modo claro».
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
