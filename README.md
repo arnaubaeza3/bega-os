@@ -1486,6 +1486,14 @@ Resumen de la 1.1 a la 2.0: navegador con WebAssembly, WebSocket, canvas 2D y CS
   - una tabla con alto fijo reparte el sobrante entre sus filas, así que `display:table` + `vertical-align:middle` centra en vertical (la caja del login queda en el centro).
 - Comprobado: 59 de 60 páginas guardadas se dibujan igual que antes píxel a píxel; la otra mejora. Knockout 3.5, jQuery 3.7 y las pruebas de `MutationObserver` pasan.
 
+### Versión 2.0.6 — Formularios POST de verdad (login de Microsoft) ✅
+
+- **Arreglado «AADSTS900561: The endpoint only accepts POST requests» en el login de Microsoft.** Cuando una página enviaba un formulario desde JavaScript (`form.submit()`), Bega lo mandaba **siempre como GET**, con los campos en la dirección, aunque el formulario dijera `method="post"`. Ahora va como POST de verdad, con los datos en el cuerpo.
+- **Formularios POST mucho más grandes**: de 1 KB a 16 KB de datos. Los de Microsoft llevan un `flowToken` largo.
+- **Direcciones de hasta 2048 caracteres** (antes se cortaban en 300, y la ruta en 400). Las de los inicios de sesión suelen pasar de 1000.
+- **Las peticiones largas por `http://` llegan enteras.** El núcleo acepta 2 KB por envío, y Bega enviaba solo el primer trozo; el resto se perdía y la página se quedaba «Descargando…». Pasaba en el navegador y en `fetch()`.
+- Probado en Bega: un `form.submit()` con 4 KB de campos ocultos a una dirección de 921 caracteres llega como POST, completo y sin cortes.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
