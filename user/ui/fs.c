@@ -232,6 +232,29 @@ int fs_disk_status(char *out, int max) {           // texto para Ajustes / Archi
 }
 static int dread(u64 lba, u8 *b, u64 n) { while (n) { u64 k = n > 2048 ? 2048 : n; if (bega_disk_read(H_DISK, lba, b, k) < 0) return -1; lba += k; b += k * di.secsize; n -= k; } return 0; }
 static int dwrite(u64 lba, const u8 *b, u64 n) { while (n) { u64 k = n > 2048 ? 2048 : n; if (bega_disk_write(H_DISK, lba, b, k) < 0) return -1; lba += k; b += k * di.secsize; n -= k; } return 0; }
+static int fs_unpack(const u8 *b, u32 blen, int with_set) {    // de bytes al árbol (al arrancar o al restaurar una copia)
+    if (blen < 36 || mcmp_(b, "SET1", 4)) return 0;
+    char hn[FS_NAME]; hn[0] = 0; if (home >= 0 && N[home].used) ustrcpy(hn, N[home].name, FS_NAME);
+    for (int i = 0; i < FS_MAXN; i++) N[i].used = 0;
+    if (with_set) for (int i = 0; i < 8; i++) fs_set[i] = (int)r32(b + 4 + 4 * i);
+    u32 p = 36; root = home = -1;
+    while (p + 12 <= blen) {
+        int idx = (int)(r32(b + p) & 0xFFFF), par = (int)(r32(b + p) >> 16) - 1, dir = b[p + 4], nl = b[p + 5];
+        u32 sz = r32(b + p + 8); p += 12;
+        if (idx >= FS_MAXN || nl >= FS_NAME || p + nl + sz > blen) break;
+        struct fnode *f = &N[idx];
+        f->used = 1; f->dir = dir; f->parent = par; f->data = 0; f->size = f->cap = 0; f->mtime = 0;
+        mcpy(f->name, b + p, (u64)nl); f->name[nl] = 0; p += nl;
+        if (sz) { f->cap = (int)sz + 1 < 256 ? 256 : (int)sz + 1; f->data = palloc(f->cap); if (f->data) { mcpy(f->data, b + p, sz); f->size = (int)sz; f->data[sz] = 0; } }
+        p += sz;
+        if (par < 0) root = idx;
+    }
+    if (root < 0) return 0;
+    for (int i = 0; i < FS_MAXN; i++) if (N[i].used && N[i].parent >= 0 && N[N[i].parent].parent == root && !ustrcmp_(N[N[i].parent].name, "home") && (!hn[0] || !ustrcmp_(N[i].name, hn))) { home = i; break; }
+    if (home < 0) for (int i = 0; i < FS_MAXN; i++) if (N[i].used && N[i].parent >= 0 && N[N[i].parent].parent == root && !ustrcmp_(N[N[i].parent].name, "home")) { home = i; break; }
+    if (home < 0) home = root;
+    return 1;
+}
 static int fs_load(void) {
     if (!disk_ready()) return 0;
     if (bega_disk_read(H_DISK, 0, dbuf, 1) < 0 || mcmp_(dbuf, "BEGADISK", 8)) return 0;
@@ -245,42 +268,28 @@ static int fs_load(void) {
     if (bs < 0) return 0;
     u64 secs = (blen + di.secsize - 1) / di.secsize;
     if (dread(slot_lba(bs) + 1, dbuf, secs) < 0 || fsum(dbuf, blen) != bsum) return 0;
-    // reconstruir
-    for (int i = 0; i < FS_MAXN; i++) N[i].used = 0;
-    u32 p = 0;
-    if (p + 36 > blen || mcmp_(dbuf, "SET1", 4)) return 0;
-    for (int i = 0; i < 8; i++) fs_set[i] = (int)r32(dbuf + 4 + 4 * i);
-    p = 36; root = home = -1;
-    while (p + 12 <= blen) {
-        int idx = (int)(r32(dbuf + p) & 0xFFFF), par = (int)(r32(dbuf + p) >> 16) - 1, dir = dbuf[p + 4], nl = dbuf[p + 5];
-        u32 sz = r32(dbuf + p + 8); p += 12;
-        if (idx >= FS_MAXN || nl >= FS_NAME || p + nl + sz > blen) break;
-        struct fnode *f = &N[idx];
-        f->used = 1; f->dir = dir; f->parent = par; f->data = 0; f->size = f->cap = 0; f->mtime = 0;
-        mcpy(f->name, dbuf + p, (u64)nl); f->name[nl] = 0; p += nl;
-        if (sz) { f->cap = (int)sz + 1 < 256 ? 256 : (int)sz + 1; f->data = palloc(f->cap); if (f->data) { mcpy(f->data, dbuf + p, sz); f->size = (int)sz; f->data[sz] = 0; } }
-        p += sz;
-        if (par < 0) root = idx;
-    }
-    if (root < 0) return 0;
-    for (int i = 0; i < FS_MAXN; i++) if (N[i].used && N[i].parent >= 0 && N[N[i].parent].parent == root && !ustrcmp_(N[N[i].parent].name, "home")) { home = i; break; }
-    if (home < 0) home = root;
+    if (!fs_unpack(dbuf, blen, 1)) return 0;
     gen = best; slot = bs ^ 1; dirty = 0;
     return 1;
+}
+static u32 fs_pack(u8 *b, u32 max) {                           // el árbol entero en bytes (0 si no cabe)
+    u32 p = 0;
+    mcpy(b, "SET1", 4); for (int i = 0; i < 8; i++) w32(b + 4 + 4 * i, (u32)fs_set[i]); p = 36;
+    for (int i = 0; i < FS_MAXN; i++) if (N[i].used) {
+        struct fnode *f = &N[i]; int nl = ustrlen(f->name); u32 sz = f->dir ? 0 : (u32)f->size;
+        if (p + 12 + (u32)nl + sz > max) return 0;
+        w32(b + p, (u32)i | (u32)(f->parent + 1) << 16); b[p + 4] = (u8)f->dir; b[p + 5] = (u8)nl; b[p + 6] = b[p + 7] = 0; w32(b + p + 8, sz); p += 12;
+        mcpy(b + p, f->name, (u64)nl); p += (u32)nl;
+        if (sz) { mcpy(b + p, f->data, sz); p += sz; }
+    }
+    return p;
 }
 static int fs_save_(void);
 int fs_save(void) { bega_lock(&FSL); int r = fs_save_(); bega_unlock(&FSL); return r; }
 static int fs_save_(void) {
     if (!disk_ready() || !di.writable || root < 0) return -1;
-    u8 *b = dbuf + 0; u32 p = 0;                                 // contenido (la cabecera va aparte)
-    mcpy(b, "SET1", 4); for (int i = 0; i < 8; i++) w32(b + 4 + 4 * i, (u32)fs_set[i]); p = 36;
-    for (int i = 0; i < FS_MAXN; i++) if (N[i].used) {
-        struct fnode *f = &N[i]; int nl = ustrlen(f->name); u32 sz = f->dir ? 0 : (u32)f->size;
-        if (p + 12 + (u32)nl + sz > (u32)dbuf_max - 1024) return -2;   // no cabe
-        w32(b + p, (u32)i | (u32)(f->parent + 1) << 16); b[p + 4] = (u8)f->dir; b[p + 5] = (u8)nl; b[p + 6] = b[p + 7] = 0; w32(b + p + 8, sz); p += 12;
-        mcpy(b + p, f->name, (u64)nl); p += (u32)nl;
-        if (sz) { mcpy(b + p, f->data, sz); p += sz; }
-    }
+    u8 *b = dbuf + 0; u32 p = fs_pack(b, (u32)dbuf_max - 1024);   // contenido (la cabecera va aparte)
+    if (!p) return -2;                                           // no cabe
     u32 secs = (p + di.secsize - 1) / di.secsize;
     for (u32 i = p; i < secs * di.secsize; i++) b[i] = 0;
     // marca de disco (solo la primera vez)
@@ -304,6 +313,138 @@ static int fs_save_(void) {
     return 0;
 }
 void fs_mark_dirty(void) { dirty = 1; }
+
+// ======================= Copias de seguridad (1.23) =======================
+// Detrás de las dos ranuras de trabajo hay hasta 7 ranuras de copia, del mismo tamaño. Cada una:
+//   sector 0  "BEGACP01", hora (segundos), longitud, suma, nº de archivos, bytes de archivos
+//   sector 1… el árbol entero, en el mismo formato que la ranura de trabajo
+// Una copia nueva va a la ranura libre o a la más vieja. Restaurar comprueba la suma antes de tocar nada.
+static u64 bk_lba(int k) { return (u64)((1u << 20) + 2ull * SLOT_BYTES + (u64)k * SLOT_BYTES) / di.secsize; }
+int fs_backup_slots(void) {
+    if (!disk_ready() || !di.writable) return 0;
+    u64 start = (1u << 20) + 2ull * SLOT_BYTES, total = (u64)di.sectors * di.secsize;
+    if (total <= start) return 0;
+    u64 n = (total - start) / SLOT_BYTES; return n > FS_NBACK ? FS_NBACK : (int)n;
+}
+int fs_backup_list(struct fs_backup *out) {                   // las copias que hay, de la más nueva a la más vieja
+    int ns = fs_backup_slots(), n = 0; static u8 hb[4096];
+    bega_lock(&FSL);
+    for (int k = 0; k < ns; k++) {
+        if (bega_disk_read(H_DISK, bk_lba(k), hb, 1) < 0 || mcmp_(hb, "BEGACP01", 8)) continue;
+        struct fs_backup *b = &out[n++]; b->slot = k; b->time = (u64)r32(hb + 8) | (u64)r32(hb + 12) << 32;
+        b->len = r32(hb + 16); b->files = (int)r32(hb + 24); b->bytes = r32(hb + 28);
+    }
+    bega_unlock(&FSL);
+    for (int i = 1; i < n; i++) for (int j = i; j > 0 && out[j].time > out[j - 1].time; j--) { struct fs_backup t = out[j]; out[j] = out[j - 1]; out[j - 1] = t; }
+    return n;
+}
+int fs_backup_make(int avoid) {                               // hacer una copia ahora. avoid: ranura que no se puede pisar (-1 ninguna)
+    int ns = fs_backup_slots(); if (!ns) return -1;
+    struct fs_backup L[FS_NBACK]; int n = fs_backup_list(L);
+    int used[FS_NBACK] = { 0 }; for (int i = 0; i < n; i++) used[L[i].slot] = 1;
+    int k = -1; for (int i = 0; i < ns; i++) if (!used[i] && i != avoid) { k = i; break; }
+    if (k < 0) for (int i = n - 1; i >= 0; i--) if (L[i].slot != avoid) { k = L[i].slot; break; }   // la más vieja
+    if (k < 0) return -1;
+    bega_lock(&FSL);
+    u32 p = fs_pack(dbuf, (u32)dbuf_max - 1024); if (!p || p > SLOT_BYTES - 4096) { bega_unlock(&FSL); return -2; }
+    int files = 0; u32 bytes = 0; for (int i = 0; i < FS_MAXN; i++) if (N[i].used && !N[i].dir && N[i].name[0] != '.') { files++; bytes += (u32)N[i].size; }
+    u32 secs = (p + di.secsize - 1) / di.secsize; for (u32 i = p; i < secs * di.secsize; i++) dbuf[i] = 0;
+    static u8 hd[4096]; for (int i = 0; i < 4096; i++) hd[i] = 0;
+    int r = 0;
+    if (bega_disk_write(H_DISK, bk_lba(k), hd, 1) < 0) r = -3;          // primero se anula la vieja: nunca queda una a medias
+    if (!r && dwrite(bk_lba(k) + 1, dbuf, secs) < 0) r = -3;
+    u64 t = ui_now_secs();
+    mcpy(hd, "BEGACP01", 8); w32(hd + 8, (u32)t); w32(hd + 12, (u32)(t >> 32)); w32(hd + 16, p); w32(hd + 20, fsum(dbuf, p)); w32(hd + 24, (u32)files); w32(hd + 28, bytes);
+    if (!r && bega_disk_write(H_DISK, bk_lba(k), hd, 1) < 0) r = -3;
+    bega_unlock(&FSL);
+    return r;
+}
+static int bk_read(int k, u32 *len) {                         // leer una copia a dbuf y comprobarla (con el cerrojo puesto)
+    static u8 hb[4096];
+    if (k < 0 || k >= fs_backup_slots()) return 0;
+    if (bega_disk_read(H_DISK, bk_lba(k), hb, 1) < 0 || mcmp_(hb, "BEGACP01", 8)) return 0;
+    u32 l = r32(hb + 16), sum = r32(hb + 20); if (l > (u32)dbuf_max - 512 || l > SLOT_BYTES) return 0;
+    if (dread(bk_lba(k) + 1, dbuf, (l + di.secsize - 1) / di.secsize) < 0 || fsum(dbuf, l) != sum) return 0;
+    *len = l; return 1;
+}
+int fs_backup_files(int k, char (*paths)[FS_PATHMAX], int *sizes, int max) {   // qué archivos hay en una copia (rutas completas)
+    bega_lock(&FSL); u32 l; if (!bk_read(k, &l)) { bega_unlock(&FSL); return -1; }
+    static short par[FS_MAXN]; static char nm[FS_MAXN][FS_NAME]; static char isd[FS_MAXN], has[FS_MAXN]; static int sz[FS_MAXN];
+    for (int i = 0; i < FS_MAXN; i++) has[i] = 0;
+    u32 p = 36;
+    while (p + 12 <= l) {
+        int idx = (int)(r32(dbuf + p) & 0xFFFF), pa = (int)(r32(dbuf + p) >> 16) - 1, nl = dbuf[p + 5]; u32 z = r32(dbuf + p + 8);
+        if (idx >= FS_MAXN || nl >= FS_NAME || p + 12 + nl + z > l) break;
+        has[idx] = 1; par[idx] = (short)pa; isd[idx] = (char)dbuf[p + 4]; sz[idx] = (int)z; mcpy(nm[idx], dbuf + p + 12, (u64)nl); nm[idx][nl] = 0;
+        p += 12 + nl + z;
+    }
+    bega_unlock(&FSL);
+    int n = 0;
+    for (int i = 0; i < FS_MAXN && n < max; i++) if (has[i] && !isd[i] && nm[i][0] != '.') {     // los ocultos (.ajustes…) no se listan
+        int chain[32], c = 0, j = i; while (j >= 0 && j < FS_MAXN && has[j] && par[j] >= 0 && c < 32) { chain[c++] = j; j = par[j]; }
+        char *o = paths[n]; o[0] = 0; for (int q = c - 1; q >= 0; q--) { ustrcat(o, "/", FS_PATHMAX); ustrcat(o, nm[chain[q]], FS_PATHMAX); }
+        if (sizes) sizes[n] = sz[i]; n++;
+    }
+    for (int i = 1; i < n; i++) for (int j = i; j > 0 && cmpn(paths[j], paths[j - 1]) < 0; j--) {   // en orden
+        char t[FS_PATHMAX]; ustrcpy(t, paths[j], FS_PATHMAX); ustrcpy(paths[j], paths[j - 1], FS_PATHMAX); ustrcpy(paths[j - 1], t, FS_PATHMAX);
+        if (sizes) { int z = sizes[j]; sizes[j] = sizes[j - 1]; sizes[j - 1] = z; } }
+    return n;
+}
+int fs_backup_restore_all(int k) {                            // volver a como estaba todo. Antes guarda el estado de ahora
+    if (!fs_backup_slots()) return -1;
+    { u32 l; bega_lock(&FSL); int ok = bk_read(k, &l); bega_unlock(&FSL); if (!ok) return -2; }
+    fs_backup_make(k);                                        // «antes de restaurar» (sin pisar la que vamos a usar)
+    bega_lock(&FSL); u32 l; int r = -2;
+    if (bk_read(k, &l)) { int keep[8]; for (int i = 0; i < 8; i++) keep[i] = fs_set[i];
+        pool_used = 0;                                        // el árbol viejo se va entero: su memoria se reaprovecha
+        r = fs_unpack(dbuf, l, 0) ? 0 : -2; for (int i = 0; i < 8; i++) fs_set[i] = keep[i]; }
+    bega_unlock(&FSL);
+    if (!r) { dirty = 1; fs_save(); }
+    return r;
+}
+int fs_backup_restore_file(int k, const char *path, char *got, int gmax) {   // recuperar un archivo suelto; got: dónde quedó
+    bega_lock(&FSL); u32 l; if (!bk_read(k, &l)) { bega_unlock(&FSL); return -2; }
+    static short par[FS_MAXN]; static char nm[FS_MAXN][FS_NAME]; static char has[FS_MAXN]; static u32 off[FS_MAXN], sz[FS_MAXN];
+    for (int i = 0; i < FS_MAXN; i++) has[i] = 0;
+    u32 p = 36;
+    while (p + 12 <= l) {
+        int idx = (int)(r32(dbuf + p) & 0xFFFF), pa = (int)(r32(dbuf + p) >> 16) - 1, nl = dbuf[p + 5]; u32 z = r32(dbuf + p + 8);
+        if (idx >= FS_MAXN || nl >= FS_NAME || p + 12 + nl + z > l) break;
+        has[idx] = 1; par[idx] = (short)pa; mcpy(nm[idx], dbuf + p + 12, (u64)nl); nm[idx][nl] = 0; off[idx] = p + 12 + nl; sz[idx] = z;
+        p += 12 + nl + z;
+    }
+    int hit = -1;
+    for (int i = 0; i < FS_MAXN && hit < 0; i++) if (has[i]) {
+        char o[FS_PATHMAX]; int chain[32], c = 0, j = i; while (j >= 0 && j < FS_MAXN && has[j] && par[j] >= 0 && c < 32) { chain[c++] = j; j = par[j]; }
+        o[0] = 0; for (int q = c - 1; q >= 0; q--) { ustrcat(o, "/", FS_PATHMAX); ustrcat(o, nm[chain[q]], FS_PATHMAX); }
+        if (eqs(o, path)) hit = i;
+    }
+    if (hit < 0) { bega_unlock(&FSL); return -3; }
+    // las carpetas que falten, se crean; si el archivo existe, el recuperado va al lado con otro nombre
+    char dir[FS_PATHMAX], leaf[FS_NAME]; ustrcpy(dir, path, FS_PATHMAX); int e = ustrlen(dir); while (e > 0 && dir[e - 1] != '/') e--;
+    ustrcpy(leaf, dir + e, FS_NAME); dir[e > 1 ? e - 1 : 1] = 0;
+    int d = root; char part[FS_NAME]; int q = 1;
+    while (dir[q - 1] && dir[q]) { int z = 0; while (dir[q] && dir[q] != '/') { if (z < FS_NAME - 1) part[z++] = dir[q]; q++; } part[z] = 0; if (dir[q] == '/') q++;
+        if (!z) break; int c = child(d, part); if (c < 0) c = new_node(part, d, 1); if (c < 0) { bega_unlock(&FSL); return -4; } d = c; }
+    char name[FS_NAME]; ustrcpy(name, leaf, FS_NAME);
+    if (child(d, name) >= 0) {
+        char base[FS_NAME], ext[16]; ustrcpy(base, leaf, FS_NAME); ext[0] = 0; int dt = ustrlen(base); while (dt > 0 && base[dt - 1] != '.') dt--;
+        if (dt > 1 && ustrlen(base) - dt < 12) { ustrcpy(ext, base + dt - 1, 16); base[dt - 1] = 0; }
+        for (int v = 1; v < 50; v++) { char nb[8]; ustrcpy(name, base, FS_NAME); ustrcat(name, v == 1 ? " (recuperado)" : " (recuperado ", FS_NAME);
+            if (v > 1) { ustrcat(name, itoa_u(nb, (u64)v), FS_NAME); ustrcat(name, ")", FS_NAME); } ustrcat(name, ext, FS_NAME); if (child(d, name) < 0) break; }
+    }
+    int f = new_node(name, d, 0); int r = -4;
+    if (f >= 0) r = fs_write_(f, (const char *)dbuf + off[hit], (int)sz[hit], 0);
+    if (got) { got[0] = 0; char t[FS_PATHMAX]; int pc[32], c = 0, j = f; while (j >= 0 && N[j].parent >= 0 && c < 32) { pc[c++] = j; j = N[j].parent; }
+        for (int i = c - 1; i >= 0; i--) { ustrcat(got, "/", gmax); ustrcat(got, N[pc[i]].name, gmax); } (void)t; }
+    bega_unlock(&FSL);
+    return r;
+}
+int fs_backup_delete(int k) {
+    if (k < 0 || k >= fs_backup_slots()) return -1;
+    static u8 hd[4096]; for (int i = 0; i < 4096; i++) hd[i] = 0;
+    bega_lock(&FSL); int r = bega_disk_write(H_DISK, bk_lba(k), hd, 1) < 0 ? -3 : 0; bega_unlock(&FSL); return r;
+}
 void fs_tick(void) { if (dirty && root >= 0) fs_save(); }
 
 // ---- Ajustes con nombre: ~/.ajustes, una línea «clave=número» por ajuste ----

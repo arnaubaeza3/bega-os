@@ -384,6 +384,11 @@ void icon_ex(Surf *s, int kind, int x, int y, int n, int active) {
         for (int k = 0; k < L; k++) fill(s, x0 + k, y0 - k, u + 2, u + 2, w);
         rrect(s, x0 - u * 2, y0 - u, u * 4 + 2, u * 4 + 2, u * 2 + 1, w, 255);
         rrect(s, x + n * 62 / 100, y + n * 60 / 100, n / 7, n / 7, n / 14, 0xE5484D, 255); } break;
+    case 24: {                                            // copias: un reloj con una flecha que vuelve atrás
+        int R = n * 26 / 100; rrect_line(s, x + m - R, y + m - R, 2 * R, 2 * R, R, w, 255); rrect_line(s, x + m - R + 1, y + m - R + 1, 2 * R - 2, 2 * R - 2, R - 1, w, 255);
+        fill(s, x + m - u / 2, y + m - R * 6 / 10, u, R * 6 / 10, w); fill(s, x + m - u / 2, y + m - u / 2, R / 2, u, w);
+        { int ax = x + m - R, ay = y + m - R / 6; for (int k = 0; k <= R / 3; k++) fill(s, ax - k, ay - R / 3 + k, 2 * k + u, u, w); }   // punta de flecha sobre el borde
+        rrect(s, x + m + R * 5 / 10, y + m + R * 5 / 10, n / 7, n / 7, n / 14, 0x34C27A, 255); } break;
     case 21: {                                            // fotos: un marco con una montaña y el sol
         int L = n * 30 / 100; rrect_line(s, x + m - L, y + m - L + u, 2 * L, 2 * L - 2 * u, u * 2, w, 255);
         int by = y + m + L - 2 * u;

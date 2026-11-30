@@ -144,3 +144,144 @@ void paint_drag(struct win *w, int x, int y) {
     damage(w->x + 1, w->y + TITLE_H + 1 + PTOP, w->w - 2, w->h - TITLE_H - 7 - PTOP);
 }
 void paint_key(struct win *w, int cp, int code) { (void)w; (void)cp; (void)code; }
+
+// =================== Copias de seguridad (1.23) ===================
+// Lista de copias a la izquierda; a la derecha, los archivos de la copia elegida.
+// Hacer copia, recuperar un archivo suelto o volver a como estaba todo (con una copia previa por si acaso).
+#define BK_MAXF 400
+struct bkapp {
+    struct fs_backup L[FS_NBACK]; int n, sel, fsel, nf, scroll, confirm, loaded;
+    char (*paths)[FS_PATHMAX]; int *sizes; char msg[120];
+};
+static void bk_date(u64 t, char *o, int max) {                  // «lun 30 nov, 08:12»
+    static const char *wd[] = { "jue", "vie", "sáb", "dom", "lun", "mar", "mié" };
+    static const char *mo[] = { "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic" };
+    long z = (long)(t / 86400) + 719468, era = z / 146097; long doe = z - era * 146097, yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    long doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153, d = doy - (153 * mp + 2) / 5 + 1, m = mp < 10 ? mp + 3 : mp - 9;
+    char n[8]; o[0] = 0; ustrcat(o, wd[(t / 86400) % 7], max); ustrcat(o, " ", max); ustrcat(o, itoa_u(n, (u64)d), max); ustrcat(o, " ", max); ustrcat(o, mo[m - 1], max);
+    ustrcat(o, ", ", max); u64 h = t / 3600 % 24, mi = t / 60 % 60; char hm[6] = { (char)('0' + h / 10), (char)('0' + h % 10), ':', (char)('0' + mi / 10), (char)('0' + mi % 10), 0 }; ustrcat(o, hm, max);
+}
+static void bk_size(u32 b, char *o, int max) {
+    char n[16]; o[0] = 0;
+    if (b < 1024) { ustrcat(o, itoa_u(n, b), max); ustrcat(o, " B", max); }
+    else if (b < (1u << 20)) { ustrcat(o, itoa_u(n, (b + 512) >> 10), max); ustrcat(o, " KB", max); }
+    else { u32 t = (u32)((u64)b * 10 >> 20); ustrcat(o, itoa_u(n, t / 10), max); ustrcat(o, ",", max); ustrcat(o, itoa_u(n, t % 10), max); ustrcat(o, " MB", max); }
+}
+static void bk_reload(struct bkapp *a) {
+    a->n = fs_backup_list(a->L); if (a->sel >= a->n) a->sel = a->n - 1; if (a->sel < 0 && a->n) a->sel = 0;
+    a->nf = 0; a->fsel = -1; a->scroll = 0; a->confirm = 0;
+    if (a->sel >= 0 && a->paths) { int r = fs_backup_files(a->L[a->sel].slot, a->paths, a->sizes, BK_MAXF); a->nf = r < 0 ? 0 : r; if (r < 0) ustrcpy(a->msg, "Esa copia no se puede leer.", 120); }
+    a->loaded = 1;
+}
+void backup_open(struct win *w) {
+    if (!w->state) { struct bkapp *a = ui_alloc(sizeof *a); w->state = a; if (!a) return;
+        a->paths = ui_alloc(sizeof(char[FS_PATHMAX]) * BK_MAXF); a->sizes = ui_alloc(sizeof(int) * BK_MAXF); a->sel = 0; }
+    struct bkapp *a = w->state; a->msg[0] = 0; bk_reload(a);
+}
+#define BK_LW 280
+void backup_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
+    struct bkapp *a = w->state; if (!a) return;
+    if (!a->loaded) bk_reload(a);
+    fill(s, x, y, ww, hh, C_PANEL);
+    text(s, &B24, x + 24, y + 20, "Copias de seguridad", C_TXT);
+    int ns = fs_backup_slots();
+    char st[120];
+    if (!ns) ustrcpy(st, "Hace falta un disco para guardar copias. Sin disco, los archivos duran hasta que apagas.", 120);
+    else if (!a->n) ustrcpy(st, "Aún no hay copias. La primera se hace sola hoy, o pulsa «Hacer copia ahora».", 120);
+    else { char d[40]; bk_date(a->L[0].time, d, 40); ustrcpy(st, "Última copia: ", 120); ustrcat(st, d, 120); ustrcat(st, " · caben ", 120); char n[8]; ustrcat(st, itoa_u(n, (u64)ns), 120); ustrcat(st, ", la más vieja deja sitio a la nueva", 120); }
+    text(s, &F16, x + 24, y + 56, a->msg[0] ? a->msg : st, a->msg[0] ? C_TXT : C_TXT3);
+    // botones de arriba
+    int by = y + 88;
+    rrect(s, x + 24, by, 180, 34, 17, ns ? C_TXT : C_PANEL2, 255); text_c(s, &B16, x + 114, by + 8, "Hacer copia ahora", ns ? C_BG : C_TXT3);
+    int au = cfg_get("copia_auto", 1);
+    rrect(s, x + 216, by, 210, 34, 17, C_PANEL2, 255);
+    rrect(s, x + 228, by + 9, 30, 16, 8, au ? (ui_accent ? accent : 0x34C27A) : C_LINE, 255); rrect(s, x + (au ? 244 : 230), by + 11, 12, 12, 6, 0xFFFFFF, 255);
+    text(s, &F16, x + 268, by + 8, "Copia diaria sola", C_TXT);
+    // lista de copias
+    int ly = y + 140, lh = hh - 140 - 64;
+    fill(s, x + 24, ly, BK_LW, lh, C_BG); round_corners(s, x + 24, ly, BK_LW, lh, 12, C_PANEL);
+    for (int i = 0; i < a->n && 12 + i * 62 + 56 < lh; i++) {
+        int cy = ly + 8 + i * 62, sel = i == a->sel;
+        if (sel) rrect(s, x + 32, cy, BK_LW - 16, 56, 10, C_HOVER, 255);
+        char d[40], z[24], line[64], n[8]; bk_date(a->L[i].time, d, 40);
+        u64 nd = ui_now_secs() / 86400, bd = a->L[i].time / 86400;
+        if (nd == bd || nd == bd + 1) { char hm[8]; ustrcpy(hm, d + ustrlen(d) - 5, 8); ustrcpy(d, nd == bd ? "Hoy, " : "Ayer, ", 40); ustrcat(d, hm, 40); }
+        text(s, &B16, x + 46, cy + 8, d, C_TXT);
+        if (i == 0) { int tw = text_w(&B16, d); rrect(s, x + 54 + tw, cy + 8, 84, 20, 10, accent, 60); text_c(s, &F16, x + 96 + tw, cy + 9, "reciente", C_TXT2); }
+        line[0] = 0;
+        ustrcat(line, itoa_u(n, (u64)a->L[i].files), 64); ustrcat(line, " archivos · ", 64); bk_size(a->L[i].bytes, z, 24); ustrcat(line, z, 64);
+        text(s, &F16, x + 46, cy + 30, line, C_TXT2);
+    }
+    // archivos de la copia
+    int rx = x + 24 + BK_LW + 16, rw = ww - (rx - x) - 24;
+    fill(s, rx, ly, rw, lh, C_BG); round_corners(s, rx, ly, rw, lh, 12, C_PANEL);
+    if (a->sel >= 0 && a->n) {
+        int rows = (lh - 16) / 30;
+        for (int i = 0; i < rows && a->scroll + i < a->nf; i++) {
+            int k = a->scroll + i, ry = ly + 8 + i * 30;
+            if (k == a->fsel) rrect(s, rx + 6, ry, rw - 12, 28, 8, C_HOVER, 255);
+            Surf c = *s; c.cx0 = rx + 14 > c.cx0 ? rx + 14 : c.cx0; c.cx1 = rx + rw - 90 < c.cx1 ? rx + rw - 90 : c.cx1;
+            text(&c, &F16, rx + 16, ry + 5, a->paths[k], k == a->fsel ? C_TXT : C_TXT2);
+            char z[24]; bk_size((u32)a->sizes[k], z, 24); text(s, &F16, rx + rw - 16 - text_w(&F16, z), ry + 5, z, C_TXT3);
+        }
+        if (!a->nf) text(s, &F16, rx + 16, ly + 14, "Esta copia no tiene archivos.", C_TXT3);
+    } else text_c(s, &F16, rx + rw / 2, ly + lh / 2 - 8, ns ? "Elige una copia para ver lo que guarda." : "Conecta un disco a Bega para usar copias.", C_TXT3);
+    // botones de abajo
+    int fy = y + hh - 50;
+    int canf = a->fsel >= 0, cana = a->sel >= 0 && a->n;
+    rrect(s, rx, fy, 190, 34, 17, canf ? C_TXT : C_PANEL2, 255); text_c(s, &B16, rx + 95, fy + 8, "Recuperar archivo", canf ? C_BG : C_TXT3);
+    rrect(s, rx + 200, fy, 200, 34, 17, a->confirm ? 0xE5484D : C_PANEL2, 255);
+    text_c(s, &B16, rx + 300, fy + 8, a->confirm ? "¿Seguro? Pulsa otra vez" : "Volver a esta copia", a->confirm ? 0xFFFFFF : cana ? C_TXT : C_TXT3);
+    rrect(s, rx + 410, fy, 96, 34, 17, C_PANEL2, 255); text_c(s, &F16, rx + 458, fy + 8, "Borrar", cana ? C_TXT2 : C_TXT3);
+}
+void backup_click(struct win *w, int x, int y) {
+    struct bkapp *a = w->state; if (!a) return;
+    int ww = w->w - 2, hh = w->h - TITLE_H - 7, ns = fs_backup_slots();
+    int by = 88, ly = 140, lh = hh - 140 - 64, rx = 24 + BK_LW + 16, rw = ww - rx - 24, fy = hh - 50;
+    int was = a->confirm; a->confirm = 0;
+    if (y >= by && y < by + 34) {
+        if (x >= 24 && x < 204 && ns) { ustrcpy(a->msg, "Haciendo la copia…", 120); damage_win(w);
+            int r = fs_backup_make(-1); ustrcpy(a->msg, r ? (r == -2 ? "No cabe: hay demasiados datos para una copia." : "No se pudo escribir en el disco.") : "Copia hecha.", 120); a->sel = 0; bk_reload(a); }
+        else if (x >= 216 && x < 426) cfg_set("copia_auto", !cfg_get("copia_auto", 1));
+    }
+    else if (x >= 24 && x < 24 + BK_LW && y >= ly && y < ly + lh) {
+        int i = (y - ly - 8) / 62; if (i >= 0 && i < a->n && i != a->sel) { a->sel = i; a->msg[0] = 0; bk_reload(a); }
+    }
+    else if (x >= rx && x < rx + rw && y >= ly && y < ly + lh) {
+        int i = (y - ly - 8) / 30 + a->scroll; if (i >= 0 && i < a->nf) a->fsel = i;
+    }
+    else if (y >= fy && y < fy + 34 && a->sel >= 0 && a->n) {
+        int k = a->L[a->sel].slot;
+        if (x >= rx && x < rx + 190 && a->fsel >= 0) {
+            char got[FS_PATHMAX]; int r = fs_backup_restore_file(k, a->paths[a->fsel], got, FS_PATHMAX);
+            if (!r) { ustrcpy(a->msg, "Recuperado en ", 120); ustrcat(a->msg, got, 120); } else ustrcpy(a->msg, "No se pudo recuperar ese archivo.", 120);
+        }
+        else if (x >= rx + 200 && x < rx + 400) {
+            if (!was) a->confirm = 1;
+            else { ustrcpy(a->msg, "Restaurando…", 120); damage_win(w); int r = fs_backup_restore_all(k);
+                ustrcpy(a->msg, r ? "No se pudo restaurar: la copia está dañada." : "Hecho: todo está como en esa copia (y lo de antes, guardado en otra).", 120);
+                extern void ui_damage_all(void); ui_damage_all(); a->sel = 0; bk_reload(a); if (!r) ustrcpy(a->msg, "Hecho: todo está como en esa copia. Lo de antes quedó en otra copia.", 120); }
+        }
+        else if (x >= rx + 410 && x < rx + 506) { fs_backup_delete(k); ustrcpy(a->msg, "Copia borrada.", 120); bk_reload(a); }
+    }
+    damage_win(w);
+}
+void backup_scroll(struct win *w, int d) {
+    struct bkapp *a = w->state; if (!a) return;
+    a->scroll += d > 0 ? 3 : -3; if (a->scroll > a->nf - 5) a->scroll = a->nf - 5; if (a->scroll < 0) a->scroll = 0; damage_win(w);
+}
+void backup_key(struct win *w, int cp, int code) {
+    struct bkapp *a = w->state; if (!a) return; (void)cp;
+    if (code == K_DOWN && a->fsel + 1 < a->nf) a->fsel++; else if (code == K_UP && a->fsel > 0) a->fsel--; else return;
+    damage_win(w);
+}
+// Copia diaria automática: la llama la interfaz cada minuto
+void backup_auto_tick(void) {
+    static u64 last_try;
+    u64 now = ui_now_secs(); if (!now || now - last_try < 600) return;   // como mucho un intento cada 10 minutos
+    if (!fs_backup_slots() || !cfg_get("copia_auto", 1)) return;
+    last_try = now;
+    struct fs_backup L[FS_NBACK]; int n = fs_backup_list(L);
+    if (n && now - L[0].time < 24 * 3600) return;
+    if (!fs_backup_make(-1)) notify("Copia de seguridad hecha", "Tus archivos están a salvo. Ábrela en «Copias».");
+}

@@ -100,6 +100,7 @@ static void damage_(int x, int y, int w, int h) {
     dr[ndr].x0 = x0; dr[ndr].y0 = y0; dr[ndr].x1 = x1; dr[ndr].y1 = y1; ndr++;
 }
 static void damage_all(void) { damage(0, 0, screen_w, screen_h); }
+void ui_damage_all(void) { damage_all(); }
 
 // ---------- Fondo Grafito: carbón casi liso, con una luz muy suave arriba ----------
 int ui_wallpaper = 0, ui_widgets_on = 1;
@@ -1603,6 +1604,7 @@ static void on_tick(void) {
     info_refresh();
     night_update();
     theme_tick();
+    if (state == ST_DESKTOP) backup_auto_tick();
     if (ui_wallpaper == 6) { int m; sky_glow(&m); if (m / 10 != sky_last / 10) { make_wallpaper(); damage_all(); } }   // cada 10 minutos
     if (state == ST_DESKTOP && ui_autolock > 0 && last_input && now_ms() - last_input > (u64)ui_autolock * 60000) {
         extern int snd_state(void);

@@ -34,4 +34,15 @@ void fs_mark_dirty(void);
 void fs_tick(void);
 int  cfg_get(const char *key, int def);     // ajustes con nombre en ~/.ajustes
 void cfg_set(const char *key, int v);
+// Copias de seguridad en el disco (1.23)
+#define FS_NBACK 7
+#define FS_PATHMAX 160
+struct fs_backup { int slot, files; u64 time; u32 len, bytes; };
+int  fs_backup_slots(void);                                 // cuántas caben (0 sin disco)
+int  fs_backup_list(struct fs_backup *out);                 // de la más nueva a la más vieja
+int  fs_backup_make(int avoid);                             // 0 bien
+int  fs_backup_files(int k, char (*paths)[FS_PATHMAX], int *sizes, int max);
+int  fs_backup_restore_all(int k);
+int  fs_backup_restore_file(int k, const char *path, char *got, int gmax);
+int  fs_backup_delete(int k);
 #endif

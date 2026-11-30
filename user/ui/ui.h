@@ -95,7 +95,7 @@ void date_str(char *out);
 u64  ui_now_secs(void);
 
 // ---- Ventanas y apps (main.c / apps.c) ----
-enum { APP_TERMINAL, APP_MONITOR, APP_MEI, APP_ABOUT, APP_WEB, APP_FILES, APP_SETTINGS, APP_CALC, APP_CLOCK, APP_EDITOR, APP_MUSIC, APP_CALENDAR, APP_STORE, APP_SNAKE, APP_2048, APP_MINES, APP_BLOCKS, APP_WELCOME, APP_NOTES, APP_SOLITAIRE, APP_PHOTOS, APP_TTT, APP_PAINT, APP_COUNT };
+enum { APP_TERMINAL, APP_MONITOR, APP_MEI, APP_ABOUT, APP_WEB, APP_FILES, APP_SETTINGS, APP_CALC, APP_CLOCK, APP_EDITOR, APP_MUSIC, APP_CALENDAR, APP_STORE, APP_SNAKE, APP_2048, APP_MINES, APP_BLOCKS, APP_WELCOME, APP_NOTES, APP_SOLITAIRE, APP_PHOTOS, APP_TTT, APP_PAINT, APP_BACKUP, APP_COUNT };
 struct win;
 struct app {
     const char *name, *perms;              // nombre y permisos que usa (inspector)
@@ -164,6 +164,7 @@ void editor_open(struct win *w); void editor_draw(struct win *w, Surf *s, int x,
 void term_click(struct win *w, int x, int y); void term_scroll(struct win *w, int d);
 void files_key(struct win *w, int cp, int code);
 void music_key(struct win *w, int cp, int code);
+void backup_open(struct win *w); void backup_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void backup_click(struct win *w, int x, int y); void backup_scroll(struct win *w, int d); void backup_key(struct win *w, int cp, int code); void backup_auto_tick(void);
 void store_open(struct win *w); void store_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void store_click(struct win *w, int x, int y); void store_scroll(struct win *w, int d);
 void ttt_open(struct win *w); void ttt_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void ttt_key(struct win *w, int cp, int code); void ttt_click(struct win *w, int x, int y);
 void paint_open(struct win *w); void paint_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void paint_key(struct win *w, int cp, int code); void paint_click(struct win *w, int x, int y); void paint_drag(struct win *w, int x, int y);

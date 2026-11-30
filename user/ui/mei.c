@@ -376,6 +376,9 @@ static int actions(const char *q, char *out, int max) {
         ui_set_access(c, m, k); return 1;
     }
     if (has(q, "fondo") && (has(q, "dinamico") || has(q, "segun la hora") || has(q, "cielo"))) { extern void ui_set_wallpaper(int); ui_set_wallpaper(6); ustrcpy(out, "Fondo dinámico puesto: cambia de color con la hora del día.", max); return 1; }
+    if ((has(q, "copia de seguridad") || has(q, "copia de mis archivos") || has(q, "haz una copia")) && !has(q, "restaura")) {
+        if (!fs_backup_slots()) { ustrcpy(out, "Para hacer copias hace falta un disco en Bega.", max); return 1; }
+        ustrcpy(out, fs_backup_make(-1) ? "No he podido hacer la copia." : "Copia de seguridad hecha. Las tienes en «Copias».", max); return 1; }
     if (has(q, "automatico") || has(q, "automático")) if (has(q, "modo") || has(q, "tema")) { void ui_set_theme_auto(int, int, int); extern int ui_dark_from, ui_dark_to;
         ui_set_theme_auto(1, ui_dark_from, ui_dark_to); ustrcpy(out, "Tema automático: oscuro de noche y claro de día.", max); return 1; }
     if (has(q, "modo oscuro") || has(q, "tema oscuro")) { void ui_set_theme_auto(int, int, int); extern int ui_dark_from, ui_dark_to; ui_set_theme_auto(0, ui_dark_from, ui_dark_to); ui_set_theme_fade(0, ui_accent); ustrcpy(out, "Tema oscuro puesto.", max); return 1; }

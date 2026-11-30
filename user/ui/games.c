@@ -24,6 +24,7 @@ static const struct item CAT[] = {
     { APP_MUSIC, 10, 2, 1, "Música", "Tus MP3, con lista, aleatorio y el control desde la pantalla de bloqueo.", "22 KB" },
     { APP_CALENDAR, 11, 2, 1, "Agenda", "Citas con aviso a su hora, también las que se repiten cada semana.", "16 KB" },
     { APP_PHOTOS, 12, 2, 1, "Fotos", "Tus imágenes en cuadrícula, pase de fotos y ponerlas de fondo.", "15 KB" },
+    { APP_BACKUP, 15, 1, 1, "Copias", "Copias de seguridad de tus archivos: una al día sola, y recuperar un archivo o todo.", "13 KB" },
     { APP_CLOCK, 13, 1, 1, "Reloj", "Reloj, cronómetro y temporizador.", "6 KB" },
     { APP_CALC,  14, 1, 1, "Calculadora", "Cuentas con prioridad de operadores, paréntesis y memoria.", "5 KB" },
 };
