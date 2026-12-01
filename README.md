@@ -1522,6 +1522,37 @@ Resumen de la 1.1 a la 2.0: navegador con WebAssembly, WebSocket, canvas 2D y CS
 - **Las páginas con `html` y `body` a `height: 100%` ya se desplazan hasta el final.** Bega creía que la página medía lo que la ventana (Moodle y muchos temas de Bootstrap), y no dejaba bajar. Ahora cuenta hasta lo más bajo que llega el contenido.
 - Probado en Bega: en Caronte, «DEGREE IN ARTIFICIAL INTELLIGENCE» abre la categoría con sus asignaturas.
 
+### Versión 2.1.0 — Visor de archivos (PDF, Word, PowerPoint, Excel) y webs más rápidas ✅
+
+**Bega ya abre todo tipo de archivos, y las webs pesadas van bastante más rápido.**
+
+### Visor (app nueva)
+- **PDF**: Bega lee el PDF entero (también los de Word y PowerPoint guardados como PDF, los de LaTeX y los formularios). Muestra el texto en su sitio, con letra con o sin serifa, monoespaciada, negrita y cursiva según el PDF; las ligaduras («fi», «ti»…), el texto girado, las fotos JPEG, las imágenes PNG con transparencia, los rectángulos, las líneas, las curvas y los colores. Páginas seguidas, con zoom (−, +, Ajustar) y «Página X de N».
+- **Word (.docx), PowerPoint (.pptx), Excel (.xlsx)** y **LibreOffice (.odt, .odp, .ods)**: el texto con su forma. Títulos y apartados, negritas, tablas en filas, una tarjeta por diapositiva con su título y viñetas, y una tarjeta por hoja de cálculo.
+- **ZIP**: lo que lleva dentro y cuánto ocupa cada archivo. **RTF**: el texto.
+- Lo que aún no sabe abrir: qué es, cuánto ocupa y cómo empieza.
+- **Al descargar un PDF o un documento, se abre solo en el Visor**, como en Chrome. La página de la descarga tiene un botón **Abrir**.
+- **Abrir, en toda Bega, manda cada archivo a su app**: el texto al Editor, las fotos a Fotos (esa foto, en grande), los MP3 a Música (sonando esa canción) y lo demás al Visor. Funciona en Archivos (Intro, doble clic o el botón «Abrir») y en el buscador.
+- En Archivos, los archivos que no son texto ya no se enseñan como letras raras: sale cuánto ocupan y el botón «Abrir».
+
+### Más rápido
+- **Estilos de las webs entre 3 y 13 veces más rápidos** (Caronte: de 66 a 18 ms por repintado; GitHub: de 1,3 s a 0,1 s):
+  - las clases de cada elemento se calculan una vez y no cada vez que se comprueba una regla;
+  - las reglas del tipo «.a .b» se descartan sin subir por el árbol si ningún antepasado tiene .a;
+  - las reglas `[atributo]` solo se miran en los elementos que tienen ese atributo;
+  - las variables CSS (`--x`) se buscan con caché;
+  - las declaraciones se ordenan con un método que no se vuelve lento cuando hay muchas.
+  - Probado con 65 páginas guardadas: se pintan exactamente igual, píxel a píxel.
+- **Cuando una página cambia con JavaScript, sus hojas de estilo ya no se vuelven a leer** si no han cambiado (en Moodle eran 730 KB cada vez).
+- **El motor de JavaScript está compilado para ir rápido** (-O2 en vez de -Os): Caronte carga en 1,3 s en vez de 1,6 s en el emulador.
+
+### Versión 2.1.1 — Llavero de contraseñas y logos de Caronte ✅
+
+- **Llavero de contraseñas en Bega Web**: al iniciar sesión en una web, Bega pregunta «¿Guardar la contraseña?» (Guardar · Ahora no · Nunca). La próxima vez rellena solo el usuario y la contraseña, también en inicios de sesión en dos pasos como el de Microsoft.
+- Se guardan cifradas (AES-128-GCM) en `~/.claves`, con una llave sacada de tu contraseña de Bega (PBKDF2-HMAC-SHA256, 20 000 vueltas): solo se abren dentro de tu sesión.
+- Funciona en páginas con y sin JavaScript; no toca formularios de alta o cambio de contraseña.
+- Pie de Caronte (Moodle UAB) bien cuadrado: el texto escondido con `text-indent` negativo ya no aparece en líneas centradas, y los logotipos SVG sin tamaño (solo `viewBox`) se dibujan enteros como fondo.
+
 ### Resumen de 0.51 a 0.60
 Portapapeles en todo Bega, un lanzador que busca tus archivos y hace cuentas, tu foto de fondo, bloqueo automático, el juego Bloques, luz nocturna, Archivos con carpetas, renombrar y Papelera, deshacer y buscar en el Editor, el tiempo de tu ciudad y la guía de bienvenida.
 
