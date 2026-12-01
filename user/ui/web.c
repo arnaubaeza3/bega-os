@@ -99,7 +99,7 @@ static struct web {
 // ---------------- Imágenes de la página ----------------
 #define NIMG 400
 #define NFZ 6                                     // descargas a la vez
-struct pimg { char url[300]; int aw, ah, state, w, h, pw, ph, tries; u32 *px; u32 *spx; int sw, sh; char *durl; };   // durl: imagen data: (larga)   // state: 0 en cola, 1 bajando, 2 lista, 3 fallo
+struct pimg { char url[300]; int aw, ah, state, w, h, pw, ph, tries; u32 *px; u32 *spx; int sw, sh; char *durl; int ratio_only; };   // durl: imagen data: (larga)   // state: 0 en cola, 1 bajando, 2 lista, 3 fallo
 static struct pimg imgs[NIMG]; static int nimgs;
 static long img_bytes;                            // memoria usada por las imágenes de la página
 static struct sheet { char url[1100]; int state, tries; char *txt; int len; } sheets[72];
@@ -114,7 +114,7 @@ static void imgs_reset(void) {
 static int img_slot(const char *url, int aw, int ah) {
     for (int i = 0; i < nimgs; i++) if (!ustrcmp_(imgs[i].url, url)) return i;
     if (nimgs >= NIMG) return -1;
-    struct pimg *m = &imgs[nimgs]; ustrcpy(m->url, url, 300); m->aw = aw; m->ah = ah; m->state = 0; m->tries = 0; m->px = 0; m->spx = 0; m->sw = m->sh = 0; m->durl = 0;
+    struct pimg *m = &imgs[nimgs]; ustrcpy(m->url, url, 300); m->aw = aw; m->ah = ah; m->state = 0; m->tries = 0; m->px = 0; m->spx = 0; m->sw = m->sh = 0; m->durl = 0; m->ratio_only = 0;
     return nimgs++;
 }
 // Imágenes «data:image/png;base64,...» (iconos pequeños, muy comunes): se guardan enteras y se decodifican sin red
@@ -131,6 +131,7 @@ static int img_slot_data(const char *d, int len, int aw, int ah) {
 }
 int web_img_slot_data(const char *d, int len, int aw, int ah) { return img_slot_data(d, len, aw, ah); }
 static void wdamage(void) { if (W && W->w) damage_win(W->w); }
+static void kc_js_fill(void); static void kc_offer(const char *user, const char *pass); static void kc_user_seen(const char *user); static void kc_fill_native(void);
 static void tdamage(void) { if (W && W->w) damage(W->w->x, W->w->y, W->w->w, 38 + TOOL_H + 6); }   // solo la barra
 
 // ---------------- Maquetación ----------------
@@ -953,7 +954,7 @@ static int js_node_at2(int x, int y, int link) {
     }
     return -1;
 }
-static int js_fs; static volatile int js_fs_req = -1;   // la página está en pantalla completa (y lo que hay que pedirle a la ventana)
+static int js_fs; static volatile int js_fs_req = -1, open_req = -1;   // open_req: archivo que hay que abrir (lo pide el motor, lo hace la interfaz)   // la página está en pantalla completa (y lo que hay que pedirle a la ventana)
 int web_node_rect(int node, int *x, int *y, int *w, int *h) {     // caja de un nodo en la ventana (para redibujar solo eso)
     if (node < 0 || node >= R.nn) return 0;
     float ax = 0, ay = 0;
@@ -991,7 +992,7 @@ static int js_poll(void) {
         } else { bjs_script_run_inline(J.next); J.ran++; J.next++; }
         js_status(); tdamage();
     }
-    if (J.next >= J.n && !J.ready) { bjs_page_ready(); J.ready = 1; js_status(); tdamage(); }
+    if (J.next >= J.n && !J.ready) { bjs_page_ready(); J.ready = 1; kc_js_fill(); js_status(); tdamage(); }
     // 2) temporizadores y promesas
     if (J.ready) bjs_tick();
     { int bjs_canvas_dirty(void); static u64 cvt; if (now - cvt >= 6 && W && W->w && bjs_canvas_dirty()) { cvt = now; damage(W->w->x, W->w->y + 38 + TOOL_H, W->w->w, W->w->h - 38 - TOOL_H); } }   // <canvas> que se ha dibujado
@@ -1047,6 +1048,16 @@ static int js_poll(void) {
         if (ws_count()) { ws_poll(bjs_ws_event); busy = 1; }
     }
     // 4) lo que pide la página: navegar, avisos
+    char msg[160];
+    while (bjs_take_notify(msg, sizeof msg)) {
+        if (msg[0] == 1 && msg[1] == 'c' && (msg[2] == 'r' || msg[2] == 'u') && msg[3] == ':') {   // el llavero: contraseña enviada / usuario escrito
+            char u[64]; int a = 4, b = 0; while (msg[a] && msg[a] != 2 && b < 63) u[b++] = msg[a++]; u[b] = 0;
+            if (msg[2] == 'r' && msg[a] == 2) kc_offer(u, msg + a + 1); else if (msg[2] == 'u') kc_user_seen(u);
+            for (int z = 0; z < (int)sizeof msg; z++) ((volatile char *)msg)[z] = 0;
+        } else if (msg[0] == 1 && msg[1] == 'f' && msg[2] == 's') {            // pantalla completa: la ventana entera para el vídeo
+            js_fs = msg[4] == '1'; js_fs_req = js_fs; J.relayout = 1; J.last_layout = 0;
+        } else { ustrcpy(W->notice, "La página dice: ", 160); ustrcat(W->notice, msg, 160); J.relayout = 1; }
+    }
     static char nav[UMAX + PMAX + 4];
     if (bjs_take_nav(nav, sizeof nav)) {
         if (nav[0] == 1) {                                  // form.submit() con method=post: la dirección y el cuerpo
@@ -1055,12 +1066,6 @@ static int js_poll(void) {
             go(u, 1); ustrcpy(W->post, body, PMAX); W->postlen = ustrlen(W->post); return 1;
         }
         char u[UMAX]; ustrcpy(u, nav, UMAX); go(u, 1); return 1; }
-    char msg[160];
-    if (bjs_take_notify(msg, sizeof msg)) {
-        if (msg[0] == 1 && msg[1] == 'f' && msg[2] == 's') {            // pantalla completa: la ventana entera para el vídeo
-            js_fs = msg[4] == '1'; js_fs_req = js_fs; J.relayout = 1; J.last_layout = 0;
-        } else { ustrcpy(W->notice, "La página dice: ", 160); ustrcat(W->notice, msg, 160); J.relayout = 1; }
-    }
     // 5) si el DOM cambió, volver a dibujar (como mucho 4 veces por segundo)
     if (bjs_dirty()) J.relayout = 1;
     // volver a maquetar cuesta: si la página cambia sin parar (relojes, barras de progreso), se espera
@@ -1383,10 +1388,34 @@ static void rm_layout_paint(void) {
     rm_export();
     W->nsum = -1;
 }
+// Huella de las hojas de estilo de la página (y del tamaño de la ventana, por las @media): si al cambiar el
+// JavaScript algo de la página siguen siendo las mismas, no se vuelven a leer (en Moodle o GitHub, cientos de KB)
+static u64 sty_sig; static void *sty_win;
+static u64 fnv64(u64 h, const void *p, int n) { const u8 *b = p; for (int i = 0; i < n; i++) h = (h ^ b[i]) * 1099511628211ull; return h; }
+static u64 styles_sig(void) {
+    u64 h = 14695981039346656037ull; int vw = W->width, vh = W->vh; h = fnv64(h, &vw, 4); h = fnv64(h, &vh, 4);
+    for (int i = 0; i < R.nn; i++) {
+        struct rnode *r = &R.n[i]; if (r->type != N_ELEM) continue;
+        if (r->tag == T_STYLE) { const char *media = rh_attr(i, "media"); if (media) h = fnv64(h, media, ustrlen(media)); int t = r->first; if (t >= 0 && R.n[t].type == N_TEXT) h = fnv64(h, R.sp + R.n[t].text, R.n[t].tlen); h = fnv64(h, "|s", 2); }
+        else if (r->tag == T_LINK) {
+            const char *rel = rh_attr(i, "rel"), *href = rh_attr(i, "href"), *media = rh_attr(i, "media");
+            if (!rel || !href || !has_sub(rel, "stylesheet")) continue;
+            h = fnv64(h, rel, ustrlen(rel)); h = fnv64(h, href, ustrlen(href)); if (media) h = fnv64(h, media, ustrlen(media));
+            char abs[1100]; resolve_href_n(href, abs, 1100);
+            for (int j = 0; j < nsheets; j++) if (!ustrcmp_(sheets[j].url, abs)) { h = fnv64(h, &sheets[j].state, 4); h = fnv64(h, &sheets[j].len, 4); }
+            h = fnv64(h, "|l", 2);
+        }
+    }
+    return h | 1;
+}
 static void rm_render(const char *h, int n, int level) {   // 2: leer HTML + estilos + maquetar · 1: estilos + maquetar · 0: maquetar
-    if (level >= 2 || !rm_parsed) { rp_svg_reset(); rc_fonts_reset(); bf_web_reset(); fetch_reset(&FF); ff_idx = -1; W->nlinks = 0; W->hreflen = 0; rh_parse(h, n); rm_assign(); rm_parsed = 1; if (R.title[0]) ustrcpy(W->title, R.title, 120); }
+    if (level >= 2 || !rm_parsed) { rp_svg_reset(); W->nlinks = 0; W->hreflen = 0; rh_parse(h, n); rm_assign(); kc_fill_native(); rm_parsed = 1; if (R.title[0]) ustrcpy(W->title, R.title, 120); }
     if (level >= 1) {
-        rm_styles();
+        u64 sg = styles_sig();
+        if (sg != sty_sig || sty_win != W) {                     // estilos nuevos (o página nueva): se leen de cero
+            if (level >= 2) { rc_fonts_reset(); bf_web_reset(); fetch_reset(&FF); ff_idx = -1; }
+            rm_styles(); sty_sig = sg; sty_win = W;
+        }
         float vw = W->width > 200 ? (float)W->width : 1100.0f, vh = W->vh - TOOL_H > 200 ? (float)(W->vh - TOOL_H) : 700.0f;
         rc_compute_all(vw, vh);
     }
@@ -1407,9 +1436,86 @@ static int rm_hold_poll(int busy) {
     if (sheets_pending() && bega_time() / 1000000 - rm_hold_t < 3000) return 1;
     rm_hold = 0; rm_relayout(1); return 1;
 }
+// ---------------- Llavero: guardar y rellenar contraseñas (keys.c) ----------------
+#include "keys.h"
+static struct { int ask; char host[80], user[64], pass[64]; } KC;
+static char ku_last[64], ku_host[80];                // usuario escrito en un paso anterior (entradas en dos pasos)
+static void kc_wipe(void) { for (int i = 0; i < (int)sizeof KC; i++) ((volatile char *)&KC)[i] = 0; }
+static void kc_offer(const char *user, const char *pass) {
+    if (!W || !keys_ready() || !pass[0] || !W->host[0] || ustrlen(pass) >= 64) return;
+    if (!user[0] && ku_last[0] && !ustrcmp_(ku_host, W->host)) user = ku_last;
+    if (keys_never(W->host)) return;
+    int k = keys_known(W->host, user, pass);
+    if (k == 2) { keys_put(W->host, user, pass); return; }       // ya estaba: solo pasa a ser la primera
+    kc_wipe(); KC.ask = k ? 2 : 1;
+    ustrcpy(KC.host, W->host, 80); ustrcpy(KC.user, user, 64); ustrcpy(KC.pass, pass, 64);
+    wdamage();
+}
+static void kc_user_seen(const char *user) { if (W && user[0]) { ustrcpy(ku_last, user, 64); ustrcpy(ku_host, W->host, 80); } }
+static int kc_userish(const char *s) {
+    static const char *w[] = { "user", "login", "mail", "usuari", "nom", "account", "ident", "niu", "dni", 0 };
+    if (!s) return 0; for (int i = 0; w[i]; i++) if (has_sub(s, w[i])) return 1; return 0;
+}
+static int kc_textish(int i) {
+    const char *t = rh_attr(i, "type"); if (!t || !t[0]) return 1;
+    return pfx(t, "text") || pfx(t, "email") || pfx(t, "tel");
+}
+// formulario enviado sin JavaScript: ¿lleva una contraseña?
+static void kc_scan_form(int f) {
+    int pwn = -1, un = -1, anyu = -1;
+    for (int i = f + 1; i < R.nn; i++) {
+        int p = i; while (p >= 0 && p != f) p = R.n[p].parent; if (p != f) break;
+        if (R.n[i].type != N_ELEM || R.n[i].tag != T_INPUT) continue;
+        const char *t = rh_attr(i, "type"), *v = web_field_value(i);
+        if (!v || !v[0]) continue;
+        if (t && pfx(t, "password")) { if (pwn < 0) pwn = i; }
+        else if (kc_textish(i)) { if (anyu < 0) anyu = i; if (un < 0 && (kc_userish(rh_attr(i, "name")) || kc_userish(rh_attr(i, "id")) || kc_userish(rh_attr(i, "autocomplete")))) un = i; }
+    }
+    if (un < 0) un = anyu;
+    char u[64]; u[0] = 0; if (un >= 0) ustrcpy(u, web_field_value(un), 64);
+    if (pwn >= 0) kc_offer(u, web_field_value(pwn)); else kc_user_seen(u);
+}
+// páginas sin JavaScript: rellenar los campos vacíos
+static void kc_fill_native(void) {
+    if (!W || J.active || !keys_ready() || !W->host[0]) return;
+    char u[64], p[64]; if (!keys_get(W->host, u, p, 64)) return;
+    int pwn = -1, npw = 0, un = -1, prev = -1;
+    for (int i = 0; i < R.nn; i++) {
+        if (R.n[i].type != N_ELEM || R.n[i].tag != T_INPUT || rh_attr(i, "disabled") || rh_attr(i, "readonly")) continue;
+        const char *t = rh_attr(i, "type");
+        if (t && pfx(t, "password")) { npw++; if (pwn < 0) { pwn = i; if (un < 0) un = prev; } }
+        else if (kc_textish(i)) { prev = i; if (un < 0 && (kc_userish(rh_attr(i, "name")) || kc_userish(rh_attr(i, "id")) || kc_userish(rh_attr(i, "autocomplete")))) un = i; }
+    }
+    if (npw > 1) pwn = -1;                                        // alta o cambio de contraseña: no tocar
+    if (pwn >= 0) { struct fval *f = fv_get(pwn, 1); if (f && !f->v[0]) { ustrcpy(f->v, p, 256); f->len = ustrlen(f->v); } }
+    if (un >= 0 && u[0]) { struct fval *f = fv_get(un, 1); if (f && !f->v[0]) { ustrcpy(f->v, u, 256); f->len = ustrlen(f->v); } }
+    for (int i = 0; i < 64; i++) ((volatile char *)p)[i] = 0;
+}
+static void kc_jsesc(char *o, int *n, int max, const char *s) {
+    static const char hx[] = "0123456789abcdef";
+    o[(*n)++] = '"';
+    for (; *s && *n < max - 8; s++) {
+        u8 c = (u8)*s;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c >= 0x80) { if (c >= 0x80) { /* UTF-8 tal cual */ } o[(*n)++] = (char)c; }
+        else { o[(*n)++] = '\\'; o[(*n)++] = 'x'; o[(*n)++] = hx[c >> 4]; o[(*n)++] = hx[c & 15]; }
+    }
+    o[(*n)++] = '"';
+}
+static void kc_js_fill(void) {
+    if (!W || !J.active || J.frame || !keys_ready() || !W->host[0]) return;
+    char u[64], p[64]; if (!keys_get(W->host, u, p, 64)) return;
+    char code[400]; int n = 0; const char *h = "__bega_fill&&__bega_fill(";
+    while (*h) code[n++] = *h++;
+    kc_jsesc(code, &n, 380, u); code[n++] = ','; kc_jsesc(code, &n, 380, p); code[n++] = ')'; code[n] = 0;
+    char o[64]; bjs_page_eval(code, o, sizeof o);
+    for (int i = 0; i < (int)sizeof code; i++) ((volatile char *)code)[i] = 0;
+    for (int i = 0; i < 64; i++) ((volatile char *)p)[i] = 0;
+}
+
 static void rm_submit(int node, int submitter) {
     int f = node; while (f >= 0 && !(R.n[f].type == N_ELEM && R.n[f].tag == T_FORM)) f = R.n[f].parent;
     if (f < 0) return;
+    kc_scan_form(f);
     const char *a = rh_attr(f, "action"), *m = rh_attr(f, "method");
     char act[UMAX]; resolve_href(a && a[0] ? a : W->path, act);
     int post = m && (m[0] == 'p' || m[0] == 'P');
@@ -1686,7 +1792,7 @@ static void stop_load(void) {
 static void start_load(void) {
     js_stop();
     W->lstate = L_RESOLVE; W->sock = -1; W->rawlen = 0; W->t0 = bega_time() / 1000000; W->raw_body = 0;
-    imgs_reset();
+    imgs_reset(); sty_sig = 0;
     char s[120] = "Buscando "; ustrcat(s, W->host, 120); ustrcat(s, "...", 120); set_status(s);
 }
 static void hist_push(const char *u) {
@@ -2364,8 +2470,8 @@ int rp_svg_size(const char *t, int n, float *w, float *h); int rp_svg_raster(con
 static int img_svg(int id, const char *t, int n) {
     int k = 0; while (k < n && k < 512 && (t[k] == ' ' || t[k] == '\n' || t[k] == '\r' || t[k] == '\t' || (u8)t[k] == 0xEF || (u8)t[k] == 0xBB || (u8)t[k] == 0xBF)) k++;
     if (k >= n || t[k] != '<' || !has_sub_n(t, n < 4096 ? n : 4096, "<svg")) return 0;
-    float w, h; if (!rp_svg_size(t, n, &w, &h) || w <= 0 || h <= 0) return 0;
-    struct pimg *m = &imgs[id];
+    float w, h; int sr = rp_svg_size(t, n, &w, &h); if (!sr || w <= 0 || h <= 0) return 0;
+    struct pimg *m = &imgs[id]; m->ratio_only = sr == 2;
     int dw, dh; img_disp(id, &dw, &dh);
     float sc = 2;                                              // sin tamaño conocido: al doble para que no se vea borroso
     if (dw > 0 && dh > 0) { float a = dw / w, b = dh / h; sc = a > b ? a : b; }
@@ -2404,6 +2510,7 @@ const u32 *bjs_img_px(const char *url, int *w, int *h) {
     if (id < 0 || imgs[id].state != 2 || !imgs[id].px) return 0;
     *w = imgs[id].pw; *h = imgs[id].ph; return imgs[id].px;
 }
+int web_img_ratio_only(int id) { return id >= 0 && id < nimgs && imgs[id].ratio_only; }
 int web_img_size(int id, int *w, int *h) { if (id < 0 || id >= nimgs || imgs[id].state != 2) return 0; *w = imgs[id].w; *h = imgs[id].h; return 1; }
 const u32 *web_img_scaled(int id, int w, int h) {         // píxeles al tamaño pedido (se guarda el último)
     if (id < 0 || id >= nimgs || imgs[id].state != 2 || w <= 0 || h <= 0) return 0;
@@ -2625,7 +2732,7 @@ static void smooth_by(int px);
 // ---------------- Descargas ----------------
 // Lo que Bega Web no muestra (zip, pdf, programas...) va a la carpeta Descargas.
 #define DLMAX (64 << 20)
-static struct { struct fetch f; char name[64], saved[64]; int state, kb; u64 t_end; } DL;      // state: 0 nada, 1 bajando, 2 hecha, 3 error
+static struct { struct fetch f; char name[64], saved[64]; int state, kb, node; u64 t_end; } DL;      // state: 0 nada, 1 bajando, 2 hecha, 3 error
 static void dl_save(const char *name, const char *data, int len) {
     int h = fs_home(), err; int d = fs_lookup(h, "Descargas"); if (d < 0) d = fs_create(h, "Descargas", 1, &err);
     char nm[64]; ustrcpy(nm, name, 64);
@@ -2637,7 +2744,8 @@ static void dl_save(const char *name, const char *data, int len) {
     }
     int f = d >= 0 ? fs_create(d, nm, 0, &err) : -1;
     if (f < 0 || fs_write(f, data, len, 0) < 0) { DL.state = 3; ustrcpy(DL.saved, name, 64); }
-    else { DL.state = 2; ustrcpy(DL.saved, nm, 64); DL.kb = len / 1024; fs_mark_dirty(); char m[96]; ustrcpy(m, nm, 96); ustrcat(m, " · en Descargas", 96); notify("Descarga completada", m); }
+    else { DL.state = 2; ustrcpy(DL.saved, nm, 64); DL.kb = len / 1024; DL.node = f; fs_mark_dirty(); char m[96]; ustrcpy(m, nm, 96); ustrcat(m, " · en Descargas", 96); notify("Descarga completada", m);
+        extern int viewer_auto(int); if (viewer_auto(f)) open_req = f; }   // PDF, Word, PowerPoint...: se abre solo, como en Chrome
     DL.t_end = bega_time() / 1000000; wdamage();
     if (W && !ustrcmp_(W->title, "Descarga") && DL.f.state) dl_page();      // la página de la descarga se actualiza
 }
@@ -2661,7 +2769,9 @@ static void dl_page(void) {
                "h1{font-size:22px;margin:0 0 8px}p{color:#5f6368}</style></head><body><div class=\"c\"><h1>", 1200);
     ustrcat(b, DL.state == 1 ? "Descargando..." : DL.state == 2 ? "Descargado" : "No se pudo descargar", 1200);
     ustrcat(b, "</h1><p>", 1200); html_esc(b, 1200, DL.state == 1 ? DL.name : DL.saved);
-    ustrcat(b, "</p><p>Se guarda en tu carpeta <b>Descargas</b> (ábrela con la app Archivos).</p></div></body></html>", 1200);
+    ustrcat(b, "</p><p>Se guarda en tu carpeta <b>Descargas</b> (ábrela con la app Archivos).</p>", 1200);
+    if (DL.state == 2) { char z[16]; ustrcat(b, "<p><a style=\"display:inline-block;background:#1a73e8;color:#fff;text-decoration:none;padding:10px 22px;border-radius:20px\" href=\"bega-open:", 1200); ustrcat(b, itoa_u(z, (u64)DL.node), 1200); ustrcat(b, "\">Abrir</a></p>", 1200); }
+    ustrcat(b, "</div></body></html>", 1200);
     W->raw_body = b; W->raw_bl = ustrlen(b); W->raw_plain = 0; layout_page(b, W->raw_bl, 0);
 }
 static void dl_draw(Surf *s, int x, int y, int ww, int hh) {       // aviso abajo, como en Chrome
@@ -3138,6 +3248,19 @@ static void webi_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         else { ustrcpy(r, itoa_u(z, (u64)findn), 48); ustrcat(r, findn == 1 ? " resultado" : " resultados", 48); }
         text(s, &F16, fx + fw - 14 - text_w(&F16, r), fy + 13, r, findl && !findn ? C_ERR : C_TXT3);
     }
+    if (KC.ask) {                                                  // «¿Guardar la contraseña?»
+        int kw = 420, kx = x + w->w - kw - 16, ky = y + TOOL_H + 8 + (finding ? 52 : 0);
+        s_clip(s, ox0, oy0, ox1, oy1);
+        rrect(s, kx + 2, ky + 4, kw, 132, 16, 0x000000, 90); rrect(s, kx, ky, kw, 132, 16, C_PANEL, 255); rrect_line(s, kx, ky, kw, 132, 16, 0xFFFFFF, 40);
+        text(s, &B16, kx + 18, ky + 14, KC.ask == 2 ? "¿Actualizar la contraseña guardada?" : "¿Guardar la contraseña?", C_TXT);
+        char b[160]; ustrcpy(b, KC.host, 160); ustrcat(b, " · ", 160); ustrcat(b, KC.user[0] ? KC.user : "(sin usuario)", 160);
+        int k = ustrlen(b); while (k > 3 && text_w(&F16, b) > kw - 36) { b[--k] = 0; b[k - 1] = b[k - 2] = b[k - 3] = '.'; }
+        text(s, &F16, kx + 18, ky + 40, b, C_TXT2);
+        text(s, &F16, kx + 18, ky + 60, "Se guarda cifrada con tu contraseña de Bega", C_TXT3);
+        rrect(s, kx + kw - 118, ky + 88, 100, 32, 16, C_TXT, 255); text_c(s, &B16, kx + kw - 68, ky + 95, "Guardar", C_BG);
+        rrect(s, kx + kw - 226, ky + 88, 100, 32, 16, C_PANEL2, 255); text_c(s, &F16, kx + kw - 176, ky + 95, "Ahora no", C_TXT);
+        if (KC.ask == 1) { rrect(s, kx + 18, ky + 88, 90, 32, 16, C_PANEL2, 255); text_c(s, &F16, kx + 63, ky + 95, "Nunca", C_TXT2); }
+    }
     if (W->editing && acn) { s_clip(s, ox0, oy0, ox1, oy1); ac_draw(s, x, y); }
     if (con_panel) {                                                 // consola de la página
         int pw = 720, rows = con_n < 22 ? (con_n ? con_n : 1) : 22, ph = 56 + rows * 20, px = x + w->w - pw - 20, py = y + TOOL_H + 6;
@@ -3327,6 +3450,17 @@ static int hit_item(int x, int y) {
 }
 static void webi_click(struct win *w, int x, int y) {
     if (!W) return;
+    if (KC.ask) {                                                    // botones del «¿Guardar la contraseña?»
+        int kw = 420, kx = w->w - kw - 16, ky = TOOL_H + 8 + (finding ? 52 : 0);
+        if (x >= kx && x < kx + kw && y >= ky && y < ky + 132) {
+            if (y >= ky + 88 && y < ky + 120) {
+                if (x >= kx + kw - 118 && x < kx + kw - 18) { keys_put(KC.host, KC.user, KC.pass); kc_wipe(); set_status("Contraseña guardada"); }
+                else if (x >= kx + kw - 226 && x < kx + kw - 126) kc_wipe();
+                else if (KC.ask == 1 && x >= kx + 18 && x < kx + 108) { keys_set_never(KC.host); kc_wipe(); }
+            }
+            damage_win(w); return;
+        }
+    }
     if (con_panel && !(y < TOOL_H && x >= st_x0 && x < st_x1)) { con_panel = 0; wdamage(); if (y >= TOOL_H) return; }
     if (cert_panel && !(y < TOOL_H && x >= 126 && x < 158)) { cert_panel = 0; wdamage(); if (y >= TOOL_H) return; }
     { int ah = ac_hit(x, y); if (ah >= 0) { char u[UMAX]; ustrcpy(u, acl[ah].url, UMAX); ac_clear(); go(u, 1); damage_win(w); return; } }
@@ -3404,6 +3538,7 @@ static void webi_click(struct win *w, int x, int y) {
         if (node >= 0 && R.n[node].tag == T_INPUT && rh_attr(node, "type") && (rh_attr(node, "type")[0] == 's' || rh_attr(node, "type")[0] == 'i') && l < 0) rm_submit(node, node);
         if (l >= 0) {
             const char *href = W->hrefs + W->link_off[l];
+            if (pfx(href, "bega-open:")) { int id = 0; for (const char *q = href + 10; *q >= '0' && *q <= '9'; q++) id = id * 10 + *q - '0'; open_req = id; damage_win(w); return; }   // «Abrir» de una descarga
             if (pfx(href, "bega-click:")) { int id = 0; for (const char *q = href + 11; *q >= '0' && *q <= '9'; q++) id = id * 10 + *q - '0';
                 bjs_click(id); J.relayout = 1; J.last_layout = 0; damage_win(w); return; }
             if (pfx(href, "bega-submit:")) { int nd = 0; for (const char *q = href + 12; *q >= '0' && *q <= '9'; q++) nd = nd * 10 + *q - '0'; rm_submit(nd, nd); damage_win(w); return; }
@@ -3420,6 +3555,7 @@ static void webi_click(struct win *w, int x, int y) {
     W->field_focus = i >= 0 && W->it[i].kind == IT_FIELD;
     if (i >= 0 && W->it[i].link >= 0) {
         char abs[UMAX]; const char *href = W->hrefs + W->link_off[W->it[i].link];
+        if (pfx(href, "bega-open:")) { int id = 0; for (const char *q = href + 10; *q >= '0' && *q <= '9'; q++) id = id * 10 + *q - '0'; open_req = id; damage_win(w); return; }
         if (pfx(href, "bega-click:")) {                           // elemento con JavaScript: se lo decimos a la página
             int id = 0; for (const char *q = href + 11; *q >= '0' && *q <= '9'; q++) id = id * 10 + *q - '0';
             bjs_click(id); J.relayout = 1; J.last_layout = 0; damage_win(w); return;
@@ -3654,6 +3790,7 @@ void win_fullscreen(int app, int on);
 int web_poll(void) {
     if (!eng_started) { if (!W) return 0; eng_start(); if (!eng_started) { int r = 0; bega_lock(&WL); r = webi_poll(); bega_unlock(&WL); return r; } }
     if (js_fs_req >= 0) { int v = js_fs_req; js_fs_req = -1; win_fullscreen(APP_WEB, v); }   // pantalla completa (lo pide el motor)
+    if (open_req >= 0) { int v = open_req; open_req = -1; file_open_node(v); }               // abrir una descarga (en el Visor, Fotos...)
     return eng_busy;
 }
 // Última imagen de la página, para cuando el motor está ocupado

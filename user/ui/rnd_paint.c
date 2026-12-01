@@ -246,6 +246,7 @@ static void draw_canvas(Surf *s, int dx, int dy, int dw, int dh, int id) {
         }
     }
 }
+int web_img_ratio_only(int id);
 static void draw_img(Surf *s, int dx, int dy, int dw, int dh, int id, int fit, int radius, u32 pos, int rep, float ew, float eh) {
     int iw, ih;
     if (dw <= 0 || dh <= 0 || !web_img_size(id, &iw, &ih) || iw <= 0 || ih <= 0) return;
@@ -257,6 +258,7 @@ static void draw_img(Surf *s, int dx, int dy, int dw, int dh, int id, int fit, i
         else if (m == 2) { if ((long)iw * dh > (long)ih * dw) { tw = dw; th = ih * dw / iw; } else { th = dh; tw = iw * dh / ih; } }
         else if (m == 3) { tw = dw; th = dh; }
         else if (m == 4) { if (ew > 0 && eh > 0) { tw = (int)(ew + 0.5f); th = (int)(eh + 0.5f); } else if (ew > 0) { tw = (int)(ew + 0.5f); th = (int)((float)ih * ew / iw + 0.5f); } else if (eh > 0) { th = (int)(eh + 0.5f); tw = (int)((float)iw * eh / ih + 0.5f); } else { tw = iw; th = ih; } if (tw < 1) tw = 1; if (th < 1) th = 1; }
+        else if (web_img_ratio_only(id)) { if ((long)iw * dh > (long)ih * dw) { tw = dw; th = ih * dw / iw; } else { th = dh; tw = iw * dh / ih; } }   // SVG sin tamaño propio: como contain (lo dice la norma)
         else { tw = iw; th = ih; }
         ox = (int)((dw - tw) * px); oy = (int)((dh - th) * py);
         if (pos & 0x80000000u) {                               // posición en píxeles (sprites): se recorta a la caja
@@ -706,7 +708,7 @@ int rp_svg_size(const char *t, int n, float *w, float *h) {
         }
     }
     if (aw > 0 && ah > 0) { *w = aw; *h = ah; }
-    else if (vw > 0 && vh > 0) { if (aw > 0) { *w = aw; *h = aw * vh / vw; } else if (ah > 0) { *h = ah; *w = ah * vw / vh; } else { *w = vw; *h = vh; } }
+    else if (vw > 0 && vh > 0) { if (aw > 0) { *w = aw; *h = aw * vh / vw; } else if (ah > 0) { *h = ah; *w = ah * vw / vh; } else { *w = vw; *h = vh; return 2; } }   // 2: solo proporción (sin tamaño propio)
     else { *w = 300; *h = 150; }
     return 1;
 }

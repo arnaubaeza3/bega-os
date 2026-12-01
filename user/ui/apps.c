@@ -35,6 +35,7 @@ const struct app apps[APP_COUNT] = {
     [APP_TTT]      = { "Tres en raya", "Nada: es un juego", 520, 640, ttt_open, ttt_draw, ttt_key, 0, ttt_click, 0 },
     [APP_BACKUP]   = { "Copias", "Leer y escribir tus archivos\nGuardar copias en el disco\nSin red", 900, 600, backup_open, backup_draw, backup_key, 0, backup_click, backup_scroll },
     [APP_PAINT]    = { "Pizarra", "Guardar dibujos en tu carpeta Imágenes\nSin red", 980, 680, paint_open, paint_draw, paint_key, 0, paint_click, 0, paint_drag },
+    [APP_VIEWER]   = { "Visor", "Leer los archivos que abres (PDF, Word, PowerPoint, Excel, ZIP)\nSin red", 940, 720, viewer_open, viewer_draw, viewer_key, 0, viewer_click, viewer_scroll },
     [APP_CLOCK]    = { "Reloj", "Leer la hora\nPoner avisos con Mei", 860, 560, clock_open, clock_draw, clock_key, clock_tick, clock_click, 0 },
 };
 

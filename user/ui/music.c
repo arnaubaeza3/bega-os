@@ -61,6 +61,13 @@ void music_play_node(int node) {                        // desde Archivos
     win_open(APP_MUSIC);
     extern const struct app apps[]; (void)apps;
 }
+void music_open_node(int node) {                        // abrir un MP3: la Música, sonando esa canción
+    extern void win_open(int a);
+    win_open(APP_MUSIC); struct mus *m = M; if (!m) return;
+    int i = 0; while (i < m->n && m->nodes[i] != node) i++;
+    if (i == m->n) { if (m->n >= NT) return; m->nodes[m->n++] = node; }
+    play(m, i);
+}
 static void tm(char *b, int ms) { char n[16]; int s = ms / 1000; b[0] = 0; ustrcat(b, itoa_u(n, (u64)(s / 60)), 16); ustrcat(b, s % 60 < 10 ? ":0" : ":", 16); ustrcat(b, itoa_u(n, (u64)(s % 60)), 16); }
 #define ROW 40
 static void star(Surf *s, int x, int y, u32 c, int full) {     // estrella de 5 puntas, 20 px

@@ -60,6 +60,13 @@ static void load_big(struct photos *p) {
     struct fnode *f = fs_node(node); int a;
     if (!f || !f->data || bimg_decode((const unsigned char *)f->data, f->size, &p->pv_w, &p->pv_h, &a, &p->pv)) p->pv = 0;
 }
+void photos_open_node(int node) {                       // desde Archivos o el Visor: esa foto, en grande
+    extern void win_open(int a);
+    win_open(APP_PHOTOS); struct photos *p = P; if (!p) return;
+    int i = 0; while (i < p->n && p->nodes[i] != node) i++;
+    if (i == p->n) { if (p->n >= NP) return; p->nodes[p->n] = node; p->ok[p->n] = 0; p->n++; }
+    p->view = i; load_big(p);
+}
 static int cols_of(int ww) { int c = (ww - 40 + 10) / (TS + 10); return c < 1 ? 1 : c; }
 static void blit_fit(Surf *s, const unsigned *px, int iw, int ih, int x, int y, int aw, int ah) {
     if (aw < 4 || ah < 4 || iw <= 0 || ih <= 0) return;

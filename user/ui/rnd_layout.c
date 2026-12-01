@@ -426,7 +426,7 @@ static float lay_lines(int owner, int i0, int i1, float x0, float y0, float widt
         float x = lx0 + indent;
         int ta = cs->talign;
         if (ta == 1) x += (avail - w) / 2; else if (ta == 2) x += avail - w;
-        if (x < lx0 && ta) x = lx0;
+        if (x < lx0 + indent && ta) x = lx0 + indent;          // no cabe: empieza al principio (con su sangría: text-indent:-1000em esconde el texto)
         // reabrir elementos en línea que vienen de la línea anterior
         for (int k = 0; k < nopen; k++) open_x[k] = x;
         for (int k = i; k < e2; k++) {

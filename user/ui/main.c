@@ -430,6 +430,7 @@ static void try_login(void) {
     extern void present(void); present();
     i64 r = bega_call(H_KEYRING, req, (u64)n);
     int ok = r >= 0 && req[0] == 'O' && req[1] == 'K';       // la respuesta llega en req
+    if (ok) { extern void keys_unlock(const char *, const char *, int); keys_unlock(who, pw, pwlen); }   // abre el llavero de las webs
     for (int i = 0; i < (int)sizeof req; i++) ((volatile char *)req)[i] = 0;   // no dejar la clave en memoria
     for (int i = 0; i < pwlen; i++) ((volatile char *)pw)[i] = 0;
     pwlen = 0; pw[0] = 0;
@@ -920,7 +921,7 @@ static void launcher_activate(void) {
         int node = lfile[id - 300]; struct fnode *f = fs_node(node);
         extern void editor_open_node(int), files_reveal(int);
         int text = f && !f->dir && f->size < 400000; if (text && f->data) for (int i = 0; i < f->size && i < 512; i++) { u8 c = (u8)f->data[i]; if (c < 9 || (c > 13 && c < 32)) { text = 0; break; } }
-        if (text) editor_open_node(node); else files_reveal(node);
+        if (text) editor_open_node(node); else { extern void file_open_node(int); file_open_node(node); }
     }
     else { win_open(APP_MEI); mei_ask_from_launcher(q); }
 }

@@ -95,7 +95,7 @@ void date_str(char *out);
 u64  ui_now_secs(void);
 
 // ---- Ventanas y apps (main.c / apps.c) ----
-enum { APP_TERMINAL, APP_MONITOR, APP_MEI, APP_ABOUT, APP_WEB, APP_FILES, APP_SETTINGS, APP_CALC, APP_CLOCK, APP_EDITOR, APP_MUSIC, APP_CALENDAR, APP_STORE, APP_SNAKE, APP_2048, APP_MINES, APP_BLOCKS, APP_WELCOME, APP_NOTES, APP_SOLITAIRE, APP_PHOTOS, APP_TTT, APP_PAINT, APP_BACKUP, APP_COUNT };
+enum { APP_TERMINAL, APP_MONITOR, APP_MEI, APP_ABOUT, APP_WEB, APP_FILES, APP_SETTINGS, APP_CALC, APP_CLOCK, APP_EDITOR, APP_MUSIC, APP_CALENDAR, APP_STORE, APP_SNAKE, APP_2048, APP_MINES, APP_BLOCKS, APP_WELCOME, APP_NOTES, APP_SOLITAIRE, APP_PHOTOS, APP_TTT, APP_PAINT, APP_BACKUP, APP_VIEWER, APP_COUNT };
 struct win;
 struct app {
     const char *name, *perms;              // nombre y permisos que usa (inspector)
@@ -179,6 +179,8 @@ void music_open(struct win *w); void music_draw(struct win *w, Surf *s, int x, i
 void calc_open(struct win *w); void calc_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void calc_click(struct win *w, int x, int y); void calc_key(struct win *w, int cp, int code);
 void clock_open(struct win *w); void clock_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void clock_click(struct win *w, int x, int y); void clock_tick(struct win *w); void clock_key(struct win *w, int cp, int code);
 void sol_open(struct win *w); void sol_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void sol_click(struct win *w, int x, int y); void sol_key(struct win *w, int cp, int code);
+void viewer_open(struct win *w); void viewer_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void viewer_key(struct win *w, int cp, int code); void viewer_click(struct win *w, int x, int y); void viewer_scroll(struct win *w, int d);
+void file_open_node(int node); int viewer_handles(int node); void viewer_open_node(int node); void photos_open_node(int node); void music_open_node(int node);
 void photos_open(struct win *w); void photos_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void photos_key(struct win *w, int cp, int code); void photos_click(struct win *w, int x, int y); void photos_scroll(struct win *w, int d); void photos_tick(struct win *w);
 void notes_open(struct win *w); void notes_draw(struct win *w, Surf *s, int x, int y, int ww, int hh); void notes_key(struct win *w, int cp, int code); void notes_click(struct win *w, int x, int y); void notes_scroll(struct win *w, int d);
 void web_open(struct win *w);

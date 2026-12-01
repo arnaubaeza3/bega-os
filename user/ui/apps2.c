@@ -13,6 +13,11 @@ static void button(Surf *s, int x, int y, int w, int h, const char *t, int on) {
 struct files { int dir, sel, scroll, kids[160], nk, sort; int pv_node, pv_size, pv_w, pv_h; unsigned *pv; int edit, nl, confirm; char nm[64], msg[96]; int showhid; };
 int  bimg_decode(const unsigned char *d, int n, int *w, int *h, int *alpha, unsigned **px);
 void bimg_free(void *p);
+static int is_text_node(const struct fnode *n) {             // ¿se puede enseñar como texto?
+    if (!n || !n->data) return 1; int lim = n->size < 2048 ? n->size : 2048, bad = 0;
+    for (int i = 0; i < lim; i++) { u8 c = (u8)n->data[i]; if (c == 0 || c < 9 || (c > 13 && c < 32 && c != 27)) bad++; }
+    return bad * 50 <= lim;
+}
 static int is_image(const struct fnode *n) {
     if (!n || n->dir || n->size < 8 || !n->data) return 0;
     const u8 *d = (const u8 *)n->data;
@@ -126,6 +131,13 @@ void files_draw(struct win *w, Surf *s, int x, int y, int ww, int hh) {
         text(s, &F16, px + pw - 164 - text_w(&F16, b), ly + 8, b, C_TXT3);
         return;
     }
+    if (viewer_handles(f->sel) || !is_text_node(sn)) {                 // PDF, Word, ZIP, MP3...: no se enseña como texto
+        button(s, px + pw - 150, ly + 2, 150, 30, "Abrir", 0);
+        char b[96], z[16]; ustrcpy(b, itoa_u(z, (u64)((sn->size + 1023) / 1024)), 96); ustrcat(b, " KB", 96);
+        text(s, &F16, px, ly + 40, b, C_TXT3);
+        text(s, &F16, px, ly + 62, "Pulsa «Abrir» (o Intro) para verlo.", C_TXT2);
+        return;
+    }
     button(s, px + pw - 150, ly + 2, 150, 30, "Abrir en Editor", 0);
     int yy = ly + 40, maxy = y + hh - 22, cw = 0, k = 0; char line[160];
     const char *d = sn->data ? sn->data : "";
@@ -205,8 +217,7 @@ void files_key(struct win *w, int cp, int code) {
     else if (code == K_ENTER) {                                       // Intro: entrar en la carpeta o abrir el archivo
         struct fnode *n = fs_node(f->sel);
         if (n && n->dir) { f->dir = f->sel; f->sel = -1; f->scroll = 0; }
-        else if (n && is_image(n)) { }
-        else if (n) { editor_open_node(f->sel); return; }
+        else if (n) { file_open_node(f->sel); return; }
     }
     damage_win(w);
 }
@@ -229,13 +240,14 @@ void files_click(struct win *w, int x, int y) {
         damage_win(w); return;
     }
     { struct fnode *sn = fs_node(f->sel); int pw = w->w - 2 - FLIST_W - 24;
-      if (sn && !sn->dir && !is_image(sn) && inr(x, y, FLIST_W + 12 + pw - 150, 62, 150, 30)) { editor_open_node(f->sel); return; }
+      if (sn && !sn->dir && !is_image(sn) && inr(x, y, FLIST_W + 12 + pw - 150, 62, 150, 30)) { file_open_node(f->sel); return; }
       if (sn && is_image(sn) && inr(x, y, FLIST_W + 12 + pw - 150, 62, 150, 30)) { extern void ui_wallpaper_image(int); ui_wallpaper_image(f->sel); return; } }
     if (x < FLIST_W) {
         int i = f->scroll + (y - 60) / FROW;
         if (y >= 60 && i >= 0 && i < f->nk) {
             int id = f->kids[i];
             if (fs_node(id)->dir && f->sel == id) { f->dir = id; f->sel = -1; f->scroll = 0; }   // carpeta: 1.er clic la elige, 2.º entra
+            else if (f->sel == id) { file_open_node(id); return; }                              // archivo: el 2.º clic lo abre
             else f->sel = id;
         }
     }

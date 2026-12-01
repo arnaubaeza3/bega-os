@@ -384,6 +384,10 @@ void icon_ex(Surf *s, int kind, int x, int y, int n, int active) {
         for (int k = 0; k < L; k++) fill(s, x0 + k, y0 - k, u + 2, u + 2, w);
         rrect(s, x0 - u * 2, y0 - u, u * 4 + 2, u * 4 + 2, u * 2 + 1, w, 255);
         rrect(s, x + n * 62 / 100, y + n * 60 / 100, n / 7, n / 7, n / 14, 0xE5484D, 255); } break;
+    case 25: {                                            // visor: una hoja con la esquina doblada y renglones
+        int L = n * 24 / 100, T = n * 30 / 100; rrect_line(s, x + m - L, y + m - T, 2 * L, 2 * T, u * 2, w, 255);
+        for (int i = 0; i < 3; i++) fill(s, x + m - L / 2, y + m - T / 3 + i * T / 3, L + (i == 2 ? -L / 3 : 0), u + 1, w);
+        rrect(s, x + m + L / 3, y + m - T - u, L * 2 / 3 + u, L * 2 / 3, u, 0xE5484D, 255); } break;
     case 24: {                                            // copias: un reloj con una flecha que vuelve atrás
         int R = n * 26 / 100; rrect_line(s, x + m - R, y + m - R, 2 * R, 2 * R, R, w, 255); rrect_line(s, x + m - R + 1, y + m - R + 1, 2 * R - 2, 2 * R - 2, R - 1, w, 255);
         fill(s, x + m - u / 2, y + m - R * 6 / 10, u, R * 6 / 10, w); fill(s, x + m - u / 2, y + m - u / 2, R / 2, u, w);

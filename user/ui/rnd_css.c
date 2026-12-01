@@ -35,7 +35,7 @@ struct compound {
     int ps; short nth_a, nth_b; int notc, nxt;                    // :not(...) -> índice de otro compuesto
     u8 pse;                                                  // 1 ::before, 2 ::after
 };
-struct rule { int c0, nc; int d0, nd; int spec, order; u8 origin, pse, lay; };
+struct rule { int c0, nc; int d0, nd; int spec, order; u8 origin, pse, lay, nreq; u32 req[4]; };   // req: clases/ids/etiquetas que tiene que haber entre los antepasados
 struct decl { short prop; u8 imp; int name, nl, val, vl; };
 static struct compound *CP; static int ncp, cpcap;
 static struct rule *RU; static int nru, rucap;
@@ -444,9 +444,18 @@ static void add_one(const char *ps, int pl, int d0, int nd, int origin, int sadj
                 RU = g; struct rule *r = &RU[nru];
                 r->c0 = c0; r->nc = nc; r->d0 = d0; r->nd = nd; r->spec = spec - sadj < 0 ? 0 : spec - sadj; r->order = order_ctr++; r->origin = (u8)origin; r->lay = (u8)g_lay; r->pse = CP[c0 + nc - 1].pse;
                 struct compound *k = &CP[c0 + nc - 1];
+                r->nreq = 0;
+                for (int i = c0 + nc - 1; i > c0; i--) {           // de derecha a izquierda, mientras sean antepasados
+                    u8 cb = CP[i].comb; if (cb != ' ' && cb != '>') break;
+                    const struct compound *A = &CP[i - 1];
+                    if (A->id && r->nreq < 4) r->req[r->nreq++] = A->id;
+                    for (int z = 0; z < A->ncls && r->nreq < 4; z++) r->req[r->nreq++] = A->cls[z];
+                    if (A->tag && r->nreq < 4) r->req[r->nreq++] = A->tag;
+                }
                 if (k->id) bk_add(k->id * 3 + 1, nru);
                 else if (k->ncls) bk_add(k->cls[0] * 3 + 2, nru);
                 else if (k->tag) bk_add(k->tag * 3, nru);
+                else if (k->nattr) bk_add((k->at[0].name * 3 + 2) ^ 0xA5A5A5A5u, nru);   // [atributo]: solo para los que lo tienen
                 else if (nuniv < 4096) univ[nuniv++] = nru;
                 nru++;
             }
@@ -610,7 +619,12 @@ void rc_add_sheet(const char *css, int n, int ua) { add_sheet(css, n, ua ? 0 : 1
 // ---------------- Coincidencia ----------------
 static u32 *nh_tag, *nh_id;                  // por nodo: hash de etiqueta e id
 static int nh_cap;
+static u32 *nh_cls; static int *nh_c0; static u8 *nh_cn; static u64 *nh_cb; static int nh_ccap, nh_ncls, nh_nn;   // nh_nn: nodos que había al empezar (los ::before/::after se crean después)   // clases de cada nodo, ya en hash
 static int has_class(int node, u32 h) {
+    if (nh_cb && node < nh_nn) {
+        if (!(nh_cb[node] >> (h & 63) & 1)) return 0;            // filtro rápido: seguro que no la tiene
+        if (nh_cn[node] != 255) { const u32 *c = nh_cls + nh_c0[node]; for (int i = 0; i < nh_cn[node]; i++) if (c[i] == h) return 1; return 0; }
+    }
     const char *c = rh_attr(node, "class"); if (!c) return 0;
     for (int i = 0; c[i]; ) {
         while (c[i] && is_sp(c[i])) i++;
@@ -693,10 +707,17 @@ static int rule_matches(const struct rule *r, int node) {
 // ---------------- Valores ----------------
 struct cvar { u32 h; int val, vl, next; };
 static struct cvar *CV; static int ncv, cvcap;
+// Las variables de cada nodo son una lista que sigue en la de su padre: en páginas con cientos de --variables en
+// :root (GitHub, Bootstrap 5) buscar en ella era lo más lento. Una caché por (lista, nombre) lo evita.
+static struct { int list, res; u32 h, gen; } VC[16384]; static u32 vc_gen = 1;
 static const char *var_get(int list, const char *name, int nl, int *vl) {
     u32 h = hashs(name, nl);
-    for (int v = list; v >= 0; v = CV[v].next) if (CV[v].h == h) { *vl = CV[v].vl; return TX + CV[v].val; }
-    return 0;
+    u32 k = (h ^ ((u32)list * 2654435761u)) & 16383;
+    int res = -1;
+    if (VC[k].gen == vc_gen && VC[k].list == list && VC[k].h == h) res = VC[k].res;
+    else { for (int v = list; v >= 0; v = CV[v].next) if (CV[v].h == h) { res = v; break; } VC[k].gen = vc_gen; VC[k].list = list; VC[k].h = h; VC[k].res = res; }
+    if (res < 0) return 0;
+    *vl = CV[res].vl; return TX + CV[res].val;
 }
 // Sustituye var(--x, reserva) en el valor; el resultado queda en un búfer temporal
 static char vbuf[2][8192];
@@ -1516,11 +1537,35 @@ static struct mdecl *MD; static int mdcap;
 static int cand[8192];
 static int npse, pse_list[64], pse_n;
 static void make_pseudo(int node, const int *rules, int nr);
-static void sort_md(struct mdecl *a, int n) {
-    for (int i = 1; i < n; i++) { struct mdecl t = a[i]; int j = i - 1; while (j >= 0 && a[j].key > t.key) { a[j + 1] = a[j]; j--; } a[j + 1] = t; }
+static struct mdecl *md_tmp; static int md_tcap;
+static void sort_md(struct mdecl *a, int n) {                   // estable (mezcla): con muchas declaraciones, la inserción era cuadrática
+    if (n < 24) { for (int i = 1; i < n; i++) { struct mdecl t = a[i]; int j = i - 1; while (j >= 0 && a[j].key > t.key) { a[j + 1] = a[j]; j--; } a[j + 1] = t; } return; }
+    void *g = grow(md_tmp, &md_tcap, n, sizeof(struct mdecl), 1024); if (!g) { for (int i = 1; i < n; i++) { struct mdecl t = a[i]; int j = i - 1; while (j >= 0 && a[j].key > t.key) { a[j + 1] = a[j]; j--; } a[j + 1] = t; } return; } md_tmp = g;
+    for (int w = 1; w < n; w *= 2) {
+        for (int lo = 0; lo < n; lo += 2 * w) {
+            int mid = lo + w < n ? lo + w : n, hi = lo + 2 * w < n ? lo + 2 * w : n, i = lo, j = mid, o = lo;
+            while (i < mid && j < hi) md_tmp[o++] = a[j].key < a[i].key ? a[j++] : a[i++];
+            while (i < mid) md_tmp[o++] = a[i++]; while (j < hi) md_tmp[o++] = a[j++];
+        }
+        for (int i = 0; i < n; i++) a[i] = md_tmp[i];
+    }
 }
 static void collect(int node, int *nm, u32 key) {
     for (int b = bk_head[key & (NB - 1)]; b >= 0; b = BE[b].next) if (BE[b].key == key && *nm < 8192) cand[(*nm)++] = BE[b].rule;
+}
+static u32 *seen; static int seencap; static u32 seen_stamp;
+// Lo que hay entre los antepasados del nodo que se está calculando (contadores, por si se repite): «.a .b» no se
+// comprueba subiendo por el árbol si ningún antepasado tiene .a
+static unsigned short anc_bf[4096];
+static void anc_node(int n, int d) {
+    if (n < 0 || n >= nh_nn || R.n[n].type != N_ELEM) return;
+    anc_bf[nh_tag[n] & 4095] += d; if (nh_id[n]) anc_bf[nh_id[n] & 4095] += d;
+    if (nh_cb && nh_cn[n] != 255) for (int i = 0; i < nh_cn[n]; i++) anc_bf[nh_cls[nh_c0[n] + i] & 4095] += d;
+}
+static int anc_ok(const struct rule *r) {
+    if (!nh_cb) return 1;
+    for (int i = 0; i < r->nreq; i++) if (!anc_bf[r->req[i] & 4095]) return 0;
+    return 1;
 }
 static void compute(int node, const struct cstyle *ps) {
     struct cstyle *s = &R.cs[R.n[node].st];
@@ -1531,13 +1576,17 @@ static void compute(int node, const struct cstyle *ps) {
     const char *cl = rh_attr(node, "class");
     if (cl) for (int i = 0; cl[i]; ) { while (cl[i] && is_sp(cl[i])) i++; int k = i; while (cl[k] && !is_sp(cl[k])) k++; if (k > i) collect(node, &nc, hashs(cl + i, k - i) * 3 + 2); i = k; }
     collect(node, &nc, nh_tag[node] * 3);
+    { struct rnode *rn = &R.n[node]; for (int i = 0; i < rn->nattr; i++) { const char *nm = R.sp + R.at[rn->attr + i].name; int l = 0; while (nm[l]) l++; collect(node, &nc, (hashs(nm, l) * 3 + 2) ^ 0xA5A5A5A5u); } }
     for (int i = 0; i < nuniv && nc < 8192; i++) cand[nc++] = univ[i];
     // declaraciones que aplican
+    if (seencap < nru) { void *q = realloc(seen, (unsigned long)(nru + 1024) * sizeof(u32)); if (q) { seen = q; for (int z = seencap; z < nru + 1024; z++) seen[z] = 0; seencap = nru + 1024; } }
+    if (++seen_stamp == 0) { for (int z = 0; z < seencap; z++) seen[z] = 0; seen_stamp = 1; }
     int nmd = 0; int pse_rules[64]; npse = 0;
     for (int i = 0; i < nc; i++) {
         int r = cand[i];
-        int dup = 0; for (int j = 0; j < i; j++) if (cand[j] == r) { dup = 1; break; }
-        if (dup) continue;
+        if (r < seencap && seen[r] == seen_stamp) continue;            // repetida (estaba en dos cubos)
+        if (r < seencap) seen[r] = seen_stamp;
+        if (RU[r].nreq && !anc_ok(&RU[r])) continue;
         if (!rule_matches(&RU[r], node)) continue;
         if (RU[r].pse) { if (npse < 64) pse_rules[npse++] = r; continue; }
         for (int k = 0; k < RU[r].nd; k++) {
@@ -1632,7 +1681,9 @@ static void make_pseudo(int node, const int *rules, int nr) {
     }
 }
 static void blockify(struct cstyle *s, const struct cstyle *ps);
-static void walk(int node) {
+static void walk_in(int node);
+static void walk(int node) { anc_node(node, 1); walk_in(node); anc_node(node, -1); }
+static void walk_in(int node) {
     for (int c = R.n[node].first; c >= 0; c = R.n[c].next) {
         if (R.n[c].type != N_ELEM) continue;
         const struct cstyle *ps = &R.cs[R.n[node].st];
@@ -1682,7 +1733,7 @@ void rc_compute_all(float vw, float vh) {
     g_vw = vw; g_vh = vh;
     if (!initial_style.fsize) init_initial();
     rh_unpseudo();
-    ncv = 0;
+    ncv = 0; if (++vc_gen == 0) vc_gen = 1;
     void *q = grow(R.cs, &R.cscap, R.nn + 1, sizeof(struct cstyle), 4096); if (!q) return; R.cs = q;
     if (nh_cap < R.nn) { free(nh_tag); free(nh_id); nh_cap = R.nn + 1024; nh_tag = malloc((unsigned long)nh_cap * 4); nh_id = malloc((unsigned long)nh_cap * 4); if (!nh_tag || !nh_id) { nh_cap = 0; return; } }
     R.ncs = 0;
@@ -1695,6 +1746,28 @@ void rc_compute_all(float vw, float vh) {
             const char *id = rh_attr(i, "id"); if (id && id[0]) { int k = 0; while (id[k]) k++; nh_id[i] = hashs(id, k); } else nh_id[i] = 0;
         } else n->st = -1;
     }
+    // las clases de cada nodo, una vez: comprobar «.x» luego es mirar una lista corta (antes, trocear el texto cada vez)
+    if (nh_ccap < R.nn) { free(nh_c0); free(nh_cn); free(nh_cb); nh_ccap = R.nn + 1024; nh_c0 = malloc((unsigned long)nh_ccap * 4); nh_cn = malloc((unsigned long)nh_ccap); nh_cb = malloc((unsigned long)nh_ccap * 8); if (!nh_c0 || !nh_cn || !nh_cb) { free(nh_c0); free(nh_cn); free(nh_cb); nh_c0 = 0; nh_cn = 0; nh_cb = 0; nh_ccap = 0; } }
+    nh_nn = 0;
+    if (nh_cb) {
+        static int clcap; nh_ncls = 0; nh_nn = R.nn;
+        for (int i = 0; i < R.nn; i++) {
+            nh_cb[i] = 0; nh_cn[i] = 0; nh_c0[i] = nh_ncls;
+            if (R.n[i].type != N_ELEM) continue;
+            const char *c = rh_attr(i, "class"); if (!c) continue;
+            for (int j = 0; c[j]; ) {
+                while (c[j] && is_sp(c[j])) j++;
+                int k = j; while (c[k] && !is_sp(c[k])) k++;
+                if (k > j) {
+                    u32 h = hashs(c + j, k - j); nh_cb[i] |= 1ull << (h & 63);
+                    if (nh_cn[i] < 254) { void *g = grow(nh_cls, &clcap, nh_ncls + 1, 4, 8192); if (g) { nh_cls = g; nh_cls[nh_ncls++] = h; nh_cn[i]++; } else nh_cn[i] = 255; }
+                    else nh_cn[i] = 255;                          // demasiadas: se mira el texto
+                }
+                j = k;
+            }
+        }
+    }
+    for (int i = 0; i < 4096; i++) anc_bf[i] = 0;
     struct cstyle root = initial_style;
     g_rootfs = 16;
     R.cs[R.n[R.root].st] = root;

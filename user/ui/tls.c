@@ -341,6 +341,9 @@ static int gcm_open(const u8 key[16], const u8 iv[12], const u8 *aad, int al, u8
     if (diff) return -1;
     gcm_ctr(rk, iv, 2, d, n); return 0;
 }
+// para el llavero (keys.c)
+int tls_gcm_open(const u8 key[16], const u8 iv[12], const u8 *aad, int al, u8 *d, int n, const u8 tag[16]) { return gcm_open(key, iv, aad, al, d, n, tag); }
+void tls_hmac(const u8 *key, int kl, const u8 *msg, int ml, u8 out[32]) { hmac(key, kl, msg, ml, out); }
 
 // ===================== TLS 1.3 (y 1.2 más abajo) =====================
 enum { TS_HELLO, TS_HANDSHAKE, TS_APP, TS_ERR = -1 };
