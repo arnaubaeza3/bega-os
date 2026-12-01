@@ -1883,7 +1883,40 @@ G.removeEventListener = (t, f) => EventTarget_.prototype.removeEventListener.cal
 G.dispatchEvent = function (ev) { ev.target = G; G._fire(ev); return !ev.defaultPrevented; }; G._fire = EventTarget_.prototype._fire;
 
 // ---------------- acciones por defecto (enlaces, formularios) ----------------
+// llavero de Bega: avisar de la contraseña que se envía (Bega pregunta si guardarla)
+const kcTy = i => String(i.getAttribute('type') || 'text').toLowerCase();
+const kcUserish = i => /user|login|mail|usuari|nom|account|ident|niu|dni/i.test((i.getAttribute('name') || '') + ' ' + (i.getAttribute('id') || '') + ' ' + (i.getAttribute('autocomplete') || ''));
+const kcText = i => ['text', 'email', 'tel', ''].includes(kcTy(i));
+function begaCred(root) {
+  try {
+    const ins = Array.from((root || document).querySelectorAll('input'));
+    const pw = ins.find(i => kcTy(i) === 'password' && i.value);
+    const texts = ins.filter(i => kcText(i) && i.value);
+    const u = ((texts.find(kcUserish) || texts[0]) || {}).value || '';
+    if (pw) B.notify('\u0001cr:' + String(u).slice(0, 63) + '\u0002' + pw.value);
+    else if (u) B.notify('\u0001cu:' + String(u).slice(0, 63));
+  } catch (e) {}
+}
+G.__bega_fill = function (u, p) {
+  let n = 0;
+  const set = (i, v) => { if (i.__begaF || i.value || i.hasAttribute('disabled') || i.hasAttribute('readonly')) return; i.__begaF = 1; i.value = v; try { i.dispatchEvent(new Event_('input', { bubbles: true })); i.dispatchEvent(new Event_('change', { bubbles: true })); } catch (e) {} };
+  const go = () => {
+    try {
+      const ins = Array.from(document.querySelectorAll('input'));
+      const pws = ins.filter(i => kcTy(i) === 'password');
+      let un = ins.find(i => kcText(i) && kcUserish(i));
+      if (pws.length === 1 && !/new-password/.test(pws[0].getAttribute('autocomplete') || '')) {
+        set(pws[0], p);
+        if (!un) { const k = ins.indexOf(pws[0]); for (let j = k - 1; j >= 0; j--) if (kcText(ins[j])) { un = ins[j]; break; } }
+      }
+      if (un && u && pws.length <= 1) set(un, u);
+    } catch (e) {}
+    if (++n < 40) setTimeout(go, 800);       // los inicios de sesión que enseñan la contraseña después (Microsoft)
+  };
+  go(); return 1;
+};
 function formSubmit(f, withEvent, sb) {
+  begaCred(f);
   if (withEvent) { const ev = new Event_('submit', { bubbles: true, cancelable: true }); ev.submitter = sb || null; if (!f.dispatchEvent(ev)) return; }
   const pairs = f.querySelectorAll('input[name],select[name],textarea[name]').filter(i => !i.hasAttribute('disabled') && !['checkbox', 'radio', 'submit', 'button', 'image', 'reset', 'file'].includes(i.getAttribute('type')) || ((i.getAttribute('type') === 'checkbox' || i.getAttribute('type') === 'radio') && i.checked)).map(i => [i.getAttribute('name'), i.value]);
   if (sb && sb.getAttribute('name')) pairs.push([sb.getAttribute('name'), sb.getAttribute('value') || '']);
@@ -1997,6 +2030,7 @@ G.__bega_pointer = function (kind, nid, x, y, cid) {
   const pd = mev('pointerdown', el, x, y, { buttons: 1 }); const md = pd.defaultPrevented ? pd : mev('mousedown', el, x, y, { buttons: 1 });
   if (!md.defaultPrevented && el.focus) { let f = el; while (f && f.nodeType === 1 && !/^(a|button|input|select|textarea)$/.test(f.localName) && !f.hasAttribute('tabindex')) f = f.parentNode; if (f && f.nodeType === 1) setFocus(f); }
   mev('pointerup', el, x, y); mev('mouseup', el, x, y);
+  { const b = el.closest && el.closest('button,input[type=submit],input[type=button],[role=button]'); if (b && !b.closest('form')) begaCred(null); }   // entradas por JavaScript sin formulario
   const ck = mev('click', el, x, y, { detail: 1 });
   if (ck.defaultPrevented) return 1;
   defaultAction(el); return 2;
@@ -2035,7 +2069,7 @@ G.__bega_key = function (nid, key, val) {
   el.dispatchEvent(kev('keyup'));
   if (key === 'Enter' && el.localName === 'input') {
     el.dispatchEvent(new Event_('change', { bubbles: true }));
-    const f = el.form || el.closest('form'); if (!f) return 2;
+    const f = el.form || el.closest('form'); if (!f) { begaCred(null); return 2; }
     const sb = f.querySelector('button:not([type]),button[type=submit],input[type=submit],input[type=image]');
     if (sb) { if (!sb.hasAttribute('disabled')) sb.click(); } else formSubmit(f, true, null);
     return 2;
