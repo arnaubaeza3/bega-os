@@ -171,4 +171,9 @@ int bimg_decode(const unsigned char *d, int n, int *w, int *h, int *alpha, unsig
     return 0;
 }
 void bimg_free(void *p) { stbi_image_free(p); }
+// Datos comprimidos con deflate (PDF, ZIP, DOCX...): zlib=1 con cabecera zlib (PDF), 0 deflate pelado (ZIP)
+unsigned char *bz_inflate(const unsigned char *d, int n, int *outlen, int zlib) {
+    if (!d || n <= 0) return 0;
+    return (unsigned char *)stbi_zlib_decode_malloc_guesssize_headerflag((const char *)d, n, n * 4 + 4096, outlen, zlib);
+}
 int bimg_info(const unsigned char *d, int n, int *w, int *h) { int c; if (webp_is(d, n)) return webp_info(d, n, w, h); return stbi_info_from_memory(d, n, w, h, &c) ? 0 : -1; }

@@ -11,6 +11,7 @@ void bf_web_reset(void);
 int  bimg_decode(const unsigned char *d, int n, int *w, int *h, int *alpha, unsigned **px);   // ARGB
 int  bimg_info(const unsigned char *d, int n, int *w, int *h);
 void bimg_free(void *p);
+unsigned char *bz_inflate(const unsigned char *d, int n, int *outlen, int zlib);   // libérese con bimg_free
 // Vídeo MP4 (H.264 Baseline)
 int  bv_open(const unsigned char *d, long n, int *w, int *h, int *nframes, int *dur_ms);
 const unsigned *bv_at(int t_ms, int *done);       // imagen del instante t (avanza en orden)
